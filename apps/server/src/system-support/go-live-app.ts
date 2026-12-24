@@ -1,7 +1,6 @@
 import {createHash} from 'node:crypto';
 import type {CompilerObject,CompilerPage} from '../page-compiler/compilePage.js';
 import {pageValueRules} from '../page-compiler/code/pageValueRules.js';
-import {MAIN_OBJECTS,MAIN_SAVES} from './go-main-objects.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
 
 /**
@@ -22,9 +21,7 @@ export type GoLiveCode={page:string;variant:string;
  /** Rows the page keeps: which Object, whose child, and the fields its code reads. */
  sets:Record<string,{object:string;parent?:string;parentField?:string;fields?:string[]}>;
  /** Values a person types, and values only page code writes (page-session-values.ts). */
- typed:string[];owned:string[];
- /** Some kept rows are objects only the main server has. */
- main?:true};
+ typed:string[];owned:string[]};
 export type GoLiveApp={files:Array<{path:string;content:string}>;builds:Record<string,GoLiveCode>;issues:string[]};
 
 const said=(error:unknown)=>error instanceof Error?error.message:String(error);
@@ -38,23 +35,11 @@ const ticketOf=(buildId:string)=>createHash('sha256').update('go'+buildId).diges
  */
 export const goEvent=(event:string)=>event.replace(/^([A-Za-z0-9]+)__(yes|no)(?=$|__)/,'$1__box1__$2');
 
-const SAVES=new Set(['CREATERECORD','UPDATERECORD','DELETERECORD']);
-/** Why the main server runs this action, or '' when the Go server does. */
+/** Why the main server runs this action (its formula could not be converted), or '' when the Go server does. */
 function leftToMain(action:unknown):string{
  const {broken,steps}=(action??{}) as {broken?:unknown;steps?:Array<{message?:{value?:unknown}}>};
- if(broken===true)return 'it could not be converted for GO'
-  +String(steps?.[0]?.message?.value??'').replace(/^This action cannot run/,'');
- let why='';
- const walk=(node:unknown):void=>{
-  if(why||!node||typeof node!=='object')return;
-  if(!Array.isArray(node)){
-   const {name,object}=node as {name?:unknown;object?:unknown};
-   if(typeof object==='string'&&(MAIN_OBJECTS.has(object)||SAVES.has(String(name))&&MAIN_SAVES.has(object)))why='it uses '+object;
-  }
-  for(const part of Object.values(node))walk(part);
- };
- walk(action);
- return why;
+ return broken===true?'it could not be converted for GO'
+  +String(steps?.[0]?.message?.value??'').replace(/^This action cannot run/,''):'';
 }
 
 export function goLiveApp(input:GoLiveInput):GoLiveApp{
@@ -84,7 +69,6 @@ export function goLiveApp(input:GoLiveInput):GoLiveApp{
     issues.push('ERROR: '+apiName+' ('+variant+') '+issue.componentId+' '+issue.where+': '+issue.error);
    const rules=pageValueRules(page as unknown as CompilerPage,built.pageCode);
    builds[buildId]={page:apiName,variant,actions,typed:rules.typed,owned:rules.owned,
-    ...(built.pageCode.recordSets.some(set=>MAIN_OBJECTS.has(set.object))?{main:true as const}:{}),
     sets:Object.fromEntries(built.pageCode.recordSets.map(set=>[set.key,{object:set.object,
      ...(set.parent?{parent:set.parent.key,parentField:set.parent.field}:{}),
      ...((set as {fields?:string[]}).fields?{fields:(set as {fields?:string[]}).fields}:{})}]))};

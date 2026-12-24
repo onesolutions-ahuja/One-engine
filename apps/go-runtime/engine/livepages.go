@@ -53,8 +53,8 @@ type liveSet struct {
 type liveAction struct {
 	BindingKey string `json:"bindingKey"`
 	Event      string `json:"event"`
-	// Main: this one is run by the main server (people, rights and till
-	// logins, and anything that could not be converted).
+	// Main: its formula could not be converted, so the main server runs it.
+	// The publish names each one.
 	Main bool `json:"main"`
 }
 
@@ -67,8 +67,6 @@ type liveCode struct {
 	Sets    map[string]liveSet    `json:"sets"`
 	Typed   []string              `json:"typed"`
 	Owned   []string              `json:"owned"`
-	// Main: its kept rows include objects only the main server has.
-	Main bool `json:"main"`
 	// keys finds the live UI's name of a Go action (binding + event).
 	keys map[liveAction]string
 }
@@ -505,9 +503,6 @@ func (server *Server) liveSetsCall(request *http.Request, session Session) (any,
 	if code == nil {
 		return staleAnswer(map[string]any{"sets": map[string]any{}}), nil
 	}
-	if code.Main {
-		return mainAnswer, nil
-	}
 	ctx := withRequestCache(request.Context())
 	sets, err := server.liveSets(ctx, session, code, call.Sets, call.Request.Shown, call.ShownOnly)
 	if err != nil {
@@ -581,16 +576,13 @@ func (server *Server) liveExecute(request *http.Request, session Session) (any, 
 	}
 	changes := server.uiChanges(ctx, session, result.Written)
 	sets := map[string]any{}
-	if len(changes) > 0 && !code.Main {
+	if len(changes) > 0 {
 		if sets, err = server.liveSets(ctx, session, code, call.Sets, call.Request.Shown, false); err != nil {
 			return nil, err
 		}
 	}
 	answer := map[string]any{"ok": true, "changes": changes, "state": liveState(result.Effects),
 		"effects": liveEffects(code, action, result.Effects), "sets": sets}
-	if code.Main && len(changes) > 0 {
-		answer["mainSets"] = true
-	}
 	if len(result.Warnings) > 0 {
 		answer["error"] = strings.Join(result.Warnings, "; ")
 	}

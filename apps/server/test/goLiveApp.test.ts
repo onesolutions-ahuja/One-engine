@@ -12,7 +12,6 @@ import {convertApp} from '../src/go-converter/index.mjs';
 import {readPageSource} from '../src/page-compiler/source/readPageSource.js';
 import {PageScriptService} from '../src/page-compiler/pageScriptService.js';
 import {goEvent,goLiveApp,type GoLiveInput} from '../src/system-support/go-live-app.js';
-import {MAIN_OBJECTS} from '../src/system-support/go-main-objects.js';
 import {goLivePages} from '../src/system-support/go-live-pages.js';
 import {GoAppFolder} from '../src/system-support/go-publish-folder.js';
 import {buildLiveApp,drawnByLiveUi} from '../src/system-support/publish-go-routes.js';
@@ -57,7 +56,6 @@ test('every action has its Go action, or the main server runs it and the report 
   own++;
   const [root]=action.event.split('__');
   assert.ok(bindings[action.bindingKey]?.events?.[root!],key+' '+JSON.stringify(action));
-  assert.ok(![...MAIN_OBJECTS].some(name=>JSON.stringify(bindings[action.bindingKey]!.events![root!]).includes('"object":"'+name+'"')),key);
  }
  assert.ok(own>100,own+' actions');
  assert.deepEqual(app.issues.filter(issue=>issue.startsWith('ERROR')),[]);

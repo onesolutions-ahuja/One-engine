@@ -36,6 +36,13 @@ func (service *dataService) Query(ctx context.Context, session Session, query Qu
 	if query.Object == "" {
 		return QueryResult{}, &Error{Code: CodeValidation, Message: "Query object is required"}
 	}
+	if service.core.isSetupObject(query.Object) {
+		result, err := service.core.querySetup(ctx, session, query)
+		if err != nil {
+			return QueryResult{}, err
+		}
+		return *result, nil
+	}
 	// Shared-query reuse within one request: an identical q<n>
 	// already executed (for example by page preload) is not run
 	// again for a GETRECORD/FOREACH/TABLE read carrying its id.
@@ -285,6 +292,9 @@ func (service *dataService) Aggregate(ctx context.Context, session Session, quer
 func (service *dataService) aggregateUncached(ctx context.Context, session Session, query AggregateQuery) (float64, error) {
 	if err := service.core.services.Permissions.Require(ctx, session, query.Object, PermissionRead); err != nil {
 		return 0, err
+	}
+	if service.core.isSetupObject(query.Object) {
+		return 0, uiInvalid("Totals are not available for " + query.Object)
 	}
 	filter := &Filter{Operator: FilterAnd}
 	for _, criterion := range query.Criteria {

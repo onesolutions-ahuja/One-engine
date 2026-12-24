@@ -33,6 +33,8 @@ type nativeObject struct {
 	// object: it is skipped and logged at load, and only a query or
 	// write that actually needs that field fails (skippedFieldError).
 	skipped map[string]string
+	// columns: rights shown as records have these instead (setuprecords.go).
+	columns map[string]nativeField
 }
 
 // skippedFieldError is the failure for a query/write that needs a
@@ -140,6 +142,10 @@ var systemFieldExpressions = map[string]struct {
 // fieldExpression is the SQL expression reading one field from the
 // native row alias nr, with the runtime's guarded casts for extras.
 func (native *nativeObject) fieldExpression(field string) (string, nativeField, bool) {
+	if native.columns != nil {
+		meta, ok := native.columns[field]
+		return meta.columnName, meta, ok
+	}
 	meta, ok := native.fields[field]
 	if !ok {
 		if system, isSystem := systemFieldExpressions[field]; isSystem {
@@ -507,11 +513,12 @@ func excelWildcardToLike(pattern string) string {
 		case '?':
 			builder.WriteByte('_')
 		case '~':
-			if index+1 < len(runes) {
+			// ~* ~? ~~ are the characters themselves, and so is a ~ alone.
+			builder.WriteString("~")
+			if index+1 < len(runes) && strings.ContainsRune("*?~", runes[index+1]) {
 				index++
-				builder.WriteByte('~')
-				builder.WriteRune(runes[index])
 			}
+			builder.WriteRune(runes[index])
 		case '%', '_':
 			builder.WriteByte('~')
 			builder.WriteRune(runes[index])

@@ -232,7 +232,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    events:Object.fromEntries(Object.entries(bindings).filter(([,item])=>item.events).map(([key,item])=>[key,item.events!]))},
    {uiDir:ui,live:{pages:pageRuntime,apps:new AppRuntime(db),db}} as never);
   await folder.finish(version,{version,appApi:APP,tenantId:tenant,appId,appVersion:1,builtAt:''});
-  assert.deepEqual(built.issues,['The main server runs the action Rights:click on front (Desktop): it uses PermissionSet']);
+  assert.deepEqual(built.issues,[]);
 
   // ---- both servers ----
   main=createSystemServer(db).listen(0,'127.0.0.1');
@@ -287,6 +287,54 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     assert.equal(own.body.total,node.body.total,what);
     assert.deepEqual(own.body.records.map(known).map(plain),node.body.records.map(known).map(plain),what);
    }
+  });
+  await t.test('lists: logic, search, sorting, related lists, saved views and rights as records',async()=>{
+   const f=(field_:string,operator:string,value:unknown)=>({field:field_,operator,value}),json=(value:unknown)=>JSON.stringify(value);
+   await db.query("INSERT INTO md_search_layout_fields(tenant_id,object_api,field_api) SELECT $1,'Item',x FROM unnest(ARRAY['Name','Kind']) x ON CONFLICT DO NOTHING",[tenant]);
+   const three=json([f('Kind','eq','Drink'),f('Price','gt','5'),f('Name','contains','tea')]);
+   const view=(await ask(mainBase,'POST','/api/records/Item/list-views',{label:'Dear drinks',visibility:'all',scope:'my',columns:['Name','Price'],
+    filters:[f('Price','gt','2'),f('Kind','in',['Drink','Food'])],filterLogic:'1 AND 2',sortField:'Price',sortDirection:'desc'})).body;
+   const lists:Array<[string,Record<string,string>]>=[
+    ...['1 AND 2 OR 3','1 AND (2 OR 3)','(1 OR 2) AND 3','1 or 2 or 3','1 AND 2','1 AND 1 AND 2','(1 AND 2','1 XOR 2 AND 3','4 AND 1 AND 2',''].map(filterLogic=>['Item',{filters:three,filterLogic}]as[string,Record<string,string>]),
+    ['Item',{filterLogic:'1'}],['Item',{filters:'nope'}],['Item',{filters:json([f('Name','like','x')])}],['Item',{filters:json([f('Nope','eq','x')])}],['Item',{filters:json([f('Kind','isBlank','x')])}],
+    ...['Name','Price','Stock','Active','Made','Sold','Kind'].flatMap(sortField=>['asc','desc'].map(sortDirection=>['Item',{sortField,sortDirection}]as[string,Record<string,string>])),
+    ['Item',{sortField:'Nope'}],['Item',{sortDirection:'up'}],['Item',{limit:'0'}],['Item',{limit:'2',offset:'1'}],['Item',{limit:'x'}],
+    ['Item',{search:'tea'}],['Item',{search:'te',searchPrefix:'1'}],['Item',{search:'dr co',searchPrefix:'1'}],['Item',{search:'drink -coffee'}],['Item',{search:'zzz'}],['Item',{search:'tea',sortField:'Price'}],['Item',{search:'tea',searchPrefix:'2'}],['Item',{search:'!!',searchPrefix:'1'}],
+    ['Item',{filterField:'Kind',filterValue:'Food'}],['Item',{filterField:'Price',filterValue:'4'}],['Item',{filterField:'Price',filterValue:'x'}],['Item',{filterField:'Kind'}],['Item',{filterField:'Kind',filterValue:'Food',filterOperator:'Includes'}],
+    ['Item',{viewId:view.id??view.view?.id}],['Item',{viewId:view.id??view.view?.id,sortField:'Name'}],['Item',{viewId:'x'}],['Item',{viewId:ids.Tea}],
+    ...['@today','@yesterday','@this_week','@last_month','@this_month','@next_year','@this_year','@someday'].flatMap(day=>['eq','gte','ne','contains'].map(operator=>['Item',{filters:json([f('Made',operator,day)])}]as[string,Record<string,string>])),
+    ['Item',{filters:json([f('Name','eq','@today')])}],['Item',{filters:json([f('Price','eq','@today')])}],['Item',{filters:json([f('Name','matches','*tea*')])}],['Item',{filters:json([f('Name','matches','50% off~_pie')])}],['Item',{filters:json([f('Price','matches','4*')])}],
+    ['Item',{filters:json([f('Price','eq','abc')])}],['Item',{filters:json([f('Made','lt','abc')])}],['Item',{filters:json([f('Price','in',['4','7'])])}],['Item',{filters:json([f('Kind','in',[])])}],['Item',{filters:json([f('Kind','eq',['Food'])])}],
+    ['Item',{filters:json([f('Id','eq','x')])}],['Item',{filters:json([f('Id','ne',ids.Tea!)])}],['Item',{filters:json([f('Id','gt',ids.Tea!)])}],['Item',{filters:json([f('Id','isBlank','')])}],['Item',{filters:json([f('CreatedAt','gte','@today')])}],
+    ['Kinds',{filters:json([f('Double','gt','3')])}],['Kinds',{filters:json([f('Double','isBlank','')])}],['Kinds',{filters:json([f('Tags','includes','x')])}],['Kinds',{filters:json([f('Tags','excludes','x;z')])}],['Kinds',{filters:json([f('Tags','includes','x;x')])}],
+    ['Kinds',{filters:json([f('Secret','eq','hush')])}],['Kinds',{filters:json([f('Item.Kind','eq','Drink')])}],['Kinds',{filters:json([f('Item.Price','lt','3'),f('Yes','eq','true')]),filterLogic:'1 OR 2'}],['Kinds',{filters:json([f('Mail.Name','eq','x')])}],
+    ['Kinds',{relatedField:'Item',relatedId:ids.Tea!}],['Kinds',{relatedField:'Item',relatedId:ids.Cake!,sortField:'No',sortDirection:'desc'}],['Kinds',{relatedField:'Item'}],['Kinds',{relatedField:'Mail',relatedId:ids.Tea!}],['Kinds',{relatedField:'Item',relatedId:'00000000-0000-4000-8000-000000000000'}],
+    ['Kinds',{filterField:'Tags',filterValue:'x;z',filterOperator:'Includes'}],['Kinds',{filterField:'Tags',filterValue:'q',filterOperator:'Includes'}],['Kinds',{filterField:'Tags',filterValue:'x',filterOperator:'Excludes'}],['Kinds',{sortField:'Hour'}],['Kinds',{sortField:'Item'}],['Kinds',{sortField:'Place'}],
+    ['PermissionSet',{}],['PermissionSet',{sortField:'Name',sortDirection:'desc'}],['PermissionSet',{search:'own'}],['PermissionSet',{filters:json([f('Name','eq','owner')])}],['PermissionSet',{sortField:'Nope'}],
+    ['CustomPermission',{}],['UserPermissionSet',{}],['UserPermissionSet',{relatedField:'User',relatedId:owner}],['PermissionSetCustomPermission',{}],
+    ['ObjectAccess',{filters:json([f('Object','eq','Item')])}],['ObjectAccess',{filters:json([f('Object','startsWith','I'),f('Read','eq','true')]),sortField:'PermissionSet'}],['FieldAccess',{filters:json([f('Object','eq','Item'),f('Edit','eq','false')]),limit:'100'}],['FieldAccess',{limit:'3',offset:'2'}],
+    ['User',{}],['Nope',{}]];
+   const differs:string[]=[];
+   for(const [object,query] of lists)for(const as of [token,viewer]){
+    const [node,own]=await both('GET','/records/'+object+'?'+new URLSearchParams(query),undefined,as);
+    const said=({status,body}:{status:number;body:Any})=>status===200?JSON.stringify([body.total,body.records.map(known).map(plain)]):'refused';
+    if(said(node)!==said(own))differs.push([as===token?'owner':'viewer',object,json(query)].join(' ')+'\n   node '+node.status+' '+(node.body?.detail??'')+said(node).slice(0,600)+'\n   go   '+own.status+' '+(own.body?.error??'')+said(own).slice(0,600));
+   }
+   // Page after page, from the last row seen, in every order. (Without a sort the main server gives the last row of a page twice.)
+   for(const [object,query] of [['Item',{sortField:'Price'}],['Item',{sortField:'Kind',sortDirection:'desc'}],['Item',{sortField:'Sold',sortDirection:'desc'}],['Item',{search:'tea'}],['FieldAccess',{}],['FieldAccess',{sortField:'Field'}],['PermissionSet',{}]] as Array<[string,Record<string,string>]>){
+    const pages=await Promise.all([[mainBase,'/api'],[goBase,'/api/go/ui']].map(async([base,start])=>{
+     const seen:string[]=[];
+     for(let cursor='',round=0;round<60;round++){
+      const {body}=await ask(base!,'GET',start+'/records/'+object+'?'+new URLSearchParams({limit:object==='Item'?'2':'9',...query,...(cursor?{cursor}:{})}));
+      seen.push(...(body.records??[]).map((row:Any)=>row.Id));
+      if(!(cursor=body.records?.length?body.nextCursor??'':''))break;
+     }
+     return seen.join();
+    }));
+    if(pages[0]!==pages[1])differs.push('pages of '+object+' '+json(query)+'\n   node '+pages[0]+'\n   go   '+pages[1]);
+   }
+   if(process.env.FORMULA_MIX_OUT)writeFileSync(process.env.FORMULA_MIX_OUT.replace('.txt','-lists.txt'),differs.join('\n')+'\n'+log);
+   assert.deepEqual(differs,[],differs.length+' lists differ');
   });
   await t.test('a filter through a lookup compares numbers as numbers',async()=>{
    for(const [Name,Total] of [['Nine',9],['Ten',10],['Hundred',100.5]] as const){
@@ -457,7 +505,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
   const shape=(changes:Any[])=>{const made=changes.map(change=>change.record.Id);
    return changes.map(({objectApiName,operation,record})=>[objectApiName,operation,plain(Object.fromEntries(Object.entries(known(record))
     .map(([key,value])=>[key,operation==='create'&&made.includes(value)?'#'+made.indexOf(value):value])))]);};
-  for(const [name,,object] of BUTTONS.filter(([id])=>id!=='Rights'))await t.test('button '+name+' does the same on both',async()=>{
+  for(const [name,,object] of BUTTONS)await t.test('button '+name+' does the same on both',async()=>{
    const [node,go]=await run(tap(name,object?ids.Tea:undefined,object??''));
    assert.equal(go.ok,node.ok,JSON.stringify([node,go]));
    if(!node.ok){assert.equal(typeof go.error,'string');return;}
@@ -630,12 +678,21 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    }));
    // In three places of the world: a day starts and the clock moves at another moment. FORMULA_ZONES=all: each formula in each.
    const zones=['UTC','Europe/London','America/New_York'],every=process.env.FORMULA_ZONES==='all';
-   for(let round=0;round<(every?zones.length:1);round++)for(let start=0;start<MIX.length;start+=8)await Promise.all(MIX.slice(start,start+8).map(async(formula,offset)=>{
-    const timeZone=zones[(start+offset+round)%zones.length]!,one=tap('F',ids.Tea,'Item'),sumTap={...one,request:{...one.request,timeZone}};
-    const [a,b]=await both('POST',at+'/page-code/execute',{...sumTap,key:'F'+(start+offset)+':click',buildId:builds[Math.floor((start+offset)/MIX_SIZE)]});
+   const compare=async(place:number,round:number)=>{
+    const formula=MIX[place]!,timeZone=zones[(place+round)%zones.length]!,one=tap('F',ids.Tea,'Item'),sumTap={...one,request:{...one.request,timeZone}};
+    const [a,b]=await both('POST',at+'/page-code/execute',{...sumTap,key:'F'+place+':click',buildId:builds[Math.floor(place/MIX_SIZE)]});
     const said=(answer:Any)=>JSON.stringify(answer.body?.ok?answer.body.effects.map((effect:Any)=>[effect.name,...effect.args]):{ok:answer.body?.ok,main:answer.body?.main,error:!!answer.body?.error});
     if(said(a)!==said(b))wrong.push(formula+' ('+timeZone+')\n     node '+said(a)+' '+(a.body?.error??'')+'\n     go   '+said(b)+' '+(b.body?.error??''));
-   }));
+   };
+   const places=MIX.map((_,place)=>place),pins=places.filter(place=>MIX[place]!.includes('VERIFYPIN')),others=places.filter(place=>!pins.includes(place));
+   for(let round=0;round<(every?zones.length:1);round++){
+    for(let start=0;start<others.length;start+=8)await Promise.all(others.slice(start,start+8).map(place=>compare(place,round)));
+    // Five wrong PINs lock the person on both servers: one at a time, from a clean count.
+    for(const place of pins){
+     await db.query('UPDATE md_users SET till_pin_failures=0,till_pin_locked_until=NULL WHERE tenant_id=$1',[tenant]);
+     await compare(place,round);
+    }
+   }
    if(process.env.FORMULA_MIX_OUT)writeFileSync(process.env.FORMULA_MIX_OUT,wrong.join('\n'));
    assert.equal(wrong.length,0,wrong.length+' of '+MIX.length+' differ:\n'+wrong.slice(0,40).join('\n'));
   });
@@ -660,11 +717,94 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     assert.equal(done.body.changes[0]?.record.Name,'Allowed',JSON.stringify(done.body));
    }
   });
-  await t.test('people and rights stay with the main server, which knows the page by the same id',async()=>{
-   const go=await ask(goBase,'POST','/api/go/ui'+at+'/page-code/execute',tap('Rights'));
-   assert.deepEqual(go.body,{ok:false,main:true});
-   const node=await ask(mainBase,'POST','/api'+at+'/page-code/execute',tap('Rights'));
-   assert.equal(node.body.changes[0].record.Name,'owner');
+  await t.test('people, rights, staff and tills: each change is allowed, refused and written down the same',async()=>{
+   const viewerId=(await db.query<{id:string}>("SELECT id FROM md_users WHERE email='viewer@example.test'")).rows[0]!.id;
+   const setId=async(name:string)=>(await db.query<{id:string}>('SELECT id FROM md_permission_sets WHERE tenant_id=$1 AND api_name=$2',[tenant,name])).rows[0]!.id;
+   const [ownerSet,viewerSet]=[await setId('owner'),await setId('viewer')];
+   await db.query("INSERT INTO md_field_definitions(tenant_id,object_api,api_name,label,data_type) VALUES($1,'User','RefundLimit','Refund limit','currency'),($1,'User','Nickname','Nickname','text') ON CONFLICT DO NOTHING",[tenant]);
+   const said:string[][]=[[],[]];
+   await db.query('DELETE FROM md_staff_pins WHERE tenant_id=$1',[tenant]);
+   for(const [server,base] of [mainBase+'/api',goBase+'/api/go/ui'].entries()){
+    const wide=(await db.query<{id:string}>("INSERT INTO md_permission_sets(tenant_id,api_name) VALUES($1,'wide') RETURNING id",[tenant])).rows[0]!.id;
+    await db.query("INSERT INTO md_permission_rules(tenant_id,permission_set_id,resource,action,effect) VALUES($1,$2,'*','*','allow')",[tenant,wide]);
+    const names=new Map<string,string>([[owner,'owner'],[viewerId,'viewer'],[ownerSet,'ownerSet'],[viewerSet,'viewerSet'],[wide,'wideSet'],[tenant,'tenant']]);
+    const clear=(value:unknown)=>JSON.stringify(plain(value)).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,id=>names.get(id)??'id');
+    const send=async(what:string,method:string,path:string,body?:unknown,as=token,headers:Record<string,string>={})=>{
+     const answer=await fetch(base+path,{method,headers:{authorization:'Bearer '+as,'content-type':'application/json',...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});
+     const value=await answer.json().catch(()=>null) as Any,ok=answer.status<300;
+     // The main server says 503 "SQL service unavailable" for a refusal it has no words for: the reason is in "detail".
+     said[server]!.push(what+' '+(ok?clear(value?.records?[path.startsWith('/records/User')?value.total-server:value.total,value.records.map(known)]:value?.record?[known(value.record),value.recordPermissions&&known(value.recordPermissions)]:value?.ids?value.ids.length:value):'refused '+(value?.detail??value?.error)));
+     if(process.env.FORMULA_MIX_OUT)writeFileSync(process.env.FORMULA_MIX_OUT.replace('.txt','-said'+server+'.txt'),said[server]!.join('\n'));
+     return value;
+    };
+    const row=async(object:string,filters:Any)=>(await ask(mainBase,'GET','/api/records/'+object+'?filters='+encodeURIComponent(JSON.stringify(Object.entries(filters).map(([field_,value])=>({field:field_,operator:'eq',value})))))).body.records?.[0]?.Id as string;
+    // custom permissions
+    for(const values of [{Name:'Till_Refund'},{Name:'Till_Refund'},{Name:'no good'},{Name:'Other',App:'Nope'},{Name:'Other',Label:'x',App:APP.toUpperCase()},{App:APP},{Name:'X',Nope:1}])await send('new right '+JSON.stringify(values),'POST','/records/CustomPermission',values);
+    const refund=await row('CustomPermission',{Name:'Till_Refund'});
+    for(const values of [{App:APP},{App:''},{Label:'x'},{App:'Nope'}])await send('right '+JSON.stringify(values),'PATCH','/records/CustomPermission/'+refund,values);
+    await send('no such right','PATCH','/records/CustomPermission/'+ids.Tea,{App:APP});
+    await send('set is read only','POST','/records/PermissionSet',{Name:'x'});await send('set is read only 2','PATCH','/records/PermissionSet/'+viewerSet,{Name:'x'});
+    // a set's custom permission
+    for(const values of [{PermissionSet:viewerSet,CustomPermission:refund},{PermissionSet:viewerSet,CustomPermission:refund},{PermissionSet:viewerSet},{PermissionSet:ids.Tea,CustomPermission:refund},{PermissionSet:viewerSet,CustomPermission:ids.Tea}])
+     await send('grant '+clear(values),'POST','/records/PermissionSetCustomPermission',values);
+    const grant=await row('PermissionSetCustomPermission',{CustomPermission:refund});
+    await send('take back','DELETE','/records/PermissionSetCustomPermission/'+grant);await send('take back twice','DELETE','/records/PermissionSetCustomPermission/'+grant);
+    // a person's set
+    for(const values of [{User:viewerId,PermissionSet:wide},{User:viewerId,PermissionSet:wide},{User:owner,PermissionSet:viewerSet},{User:5,PermissionSet:viewerSet}])await send('give '+clear(values),'POST','/records/UserPermissionSet',values);
+    await send('viewer has it now','GET','/records/Basket?limit=1&filters='+encodeURIComponent('[{"field":"Name","operator":"eq","value":"none"}]'),undefined,viewer);
+    await send('viewer gives himself','POST','/records/UserPermissionSet',{User:viewerId,PermissionSet:ownerSet},viewer);
+    await send('take away','DELETE','/records/UserPermissionSet/'+await row('UserPermissionSet',{User:viewerId,PermissionSet:wide}));
+    await new Promise(done=>setTimeout(done,2100)); // Go keeps an answer about rights for two seconds
+    await send('viewer has it no more','GET','/records/Basket?limit=1',undefined,viewer);
+    // toggles
+    for(const [object,find] of [['ObjectAccess',{PermissionSet:viewerSet,Object:'Basket'}],['ObjectAccess',{PermissionSet:wide,Object:'Item'}],['FieldAccess',{PermissionSet:wide,Object:'Item',Field:'Price'}]] as const){
+     const at=await row(object,find);
+     for(const values of [{Read:true,Edit:true},{Read:false},{Read:false,Edit:false},{Edit:true},{Read:'yes'},{Nope:true},{},...(object==='ObjectAccess'?[{Create:true,Delete:false}]:[{Create:true}])])await send(object+' '+clear(find)+JSON.stringify(values),'PATCH','/records/'+object+'/'+at,values);
+     await send(object+' by viewer','PATCH','/records/'+object+'/'+at,{Read:true},viewer);
+    }
+    // people and the company
+    for(const as of [token,viewer]){
+     await send('people','GET','/records/User?limit=2',undefined,as);await send('person','GET','/records/User/'+viewerId,undefined,as);await send('nobody','GET','/records/User/'+ids.Tea,undefined,as);
+     await send('company','GET','/records/Tenant',undefined,as);await send('company?','GET','/records/Tenant?search=zzz',undefined,as);await send('company 1','GET','/records/Tenant/'+tenant,undefined,as);await send('other company','GET','/records/Tenant/'+ids.Tea,undefined,as);
+    }
+    for(const values of [{Name:'Vi'},{Email:'bad'},{Email:'viewer@example.test'},{RefundLimit:'12.5',Nickname:'V'},{RefundLimit:'x'},{Nickname:5},{Nickname:''},{Nope:1},{Enabled:'x'},{Enabled:true,IsActive:false},{ReportsToId:owner},{ReportsToId:'x'},{ReportsToId:null},{LandingApp:APP},{LandingApp:'Nope'},{LandingApp:'Setup'},{Password:'x'},{Tenant:ids.Tea},{OwnerId:owner},{Name:''}])
+     await send('person '+clear(values),'PATCH','/records/User/'+viewerId,values);
+    await send('person by viewer','PATCH','/records/User/'+viewerId,{Name:'x'},viewer);await send('self off','PATCH','/records/User/'+owner,{Enabled:false});await send('self away','DELETE','/records/User/'+owner);
+    for(const values of [{Email:'new@example.test'},{Email:'new@example.test',Password:'short'},{Name:'New',Email:'new@example.test',Password:'Long-Enough-1!'},{Email:'new@example.test',Password:'Long-Enough-1!'}])await send('new person '+Object.keys(values),'POST','/records/User',values);
+    const made=(await db.query<{id:string}>("SELECT id FROM md_users WHERE email='new@example.test'")).rows[0]?.id;
+    await send('person away','DELETE','/records/User/'+made);
+    // staff
+    for(const values of [{Name:'Ann',User:owner,Active:true,Pin:'2468'},{Name:'Bob',User:owner,Active:true,Pin:'12'},{Name:'Cid',User:owner,Active:true,Pin:''},{Name:'Dan',User:owner,Active:true,PermissionSet:viewerSet},{Name:'Eve',PermissionSet:ids.Tea}])await send('staff '+clear(values),'POST','/records/StaffMember',values);
+    const ann=(await ask(mainBase,'GET','/api/records/StaffMember?filters='+encodeURIComponent('[{"field":"Name","operator":"eq","value":"Ann"}]'))).body.records[0].Id;
+    names.set(ann,'ann');
+    for(const values of [{Pin:'1357'},{Pin:'x'},{PermissionSet:viewerSet},{PermissionSet:null}])await send('staff '+clear(values),'PATCH','/records/StaffMember/'+ann,values);
+    for(const secret of ['2468','1357'])await send('sign in '+secret,'POST','/me/staff-signin',{userId:ann,secret});
+    // tills
+    const till=await send('till','POST','/records/NamedDevice',{Name:'Till 9',DeviceType:'POS Terminal',DeviceId:'dev-9999-aaaa-bbbb',Active:true});
+    await send('till moves','PATCH','/records/NamedDevice/'+(till.id??till.record?.Id),{DeviceId:'dev-8888-aaaa-bbbb'});await send('till free','PATCH','/records/NamedDevice/'+(till.id??till.record?.Id),{DeviceId:''});
+    // only if nobody else changed it, and a batch that is sent twice
+    const basket=(await send('basket','POST','/records/Basket',{Name:'Guard'})).id,at='/records/Basket/'+basket;
+    for(const [what,time] of [['old','2020-01-01T00:00:00.000Z'],['now',new Date(Date.now()+5000).toISOString()],['bad','x']] as const)await send('save if '+what,'PATCH',at,{Total:3},token,{'if-unmodified-since':time});
+    for(const [what,time] of [['old','2020-01-01T00:00:00.000Z'],['now',new Date(Date.now()+5000).toISOString()]] as const)await send('away if '+what,'DELETE',at,undefined,token,{'if-unmodified-since':time});
+    const batch={batchId:'offline-batch-'+server,writes:[{op:'create',object:'Basket',values:{Name:'Batch'}}]},first=await send('batch','POST','/records-transaction',batch),second=await send('batch again','POST','/records-transaction',batch);
+    assert.deepEqual(second.ids,first.ids);
+    await send('bad batch','POST','/records-transaction',{...batch,batchId:'x'});
+    // what is left in the database
+    for(const sql of ["SELECT p.api_name,r.resource,r.action,r.effect FROM md_permission_rules r JOIN md_permission_sets p ON p.id=r.permission_set_id WHERE r.tenant_id=$1 AND p.api_name IN('viewer','wide') ORDER BY 1,2,3,4",
+     'SELECT name,app_api FROM md_custom_permission_definitions WHERE tenant_id=$1 ORDER BY 1',"SELECT email,display_name,enabled,landing_app_api,reports_to_user_id,custom_fields FROM md_users WHERE tenant_id=$1 AND email NOT LIKE 'zz-gone%' ORDER BY 1",
+     "SELECT created_at>now()-interval '20 seconds' AS fresh,count(*)::int FROM md_records WHERE tenant_id=$1 AND object_api='Basket' AND NOT is_deleted GROUP BY 1 ORDER BY 1",'SELECT count(*)::int FROM md_staff_pins WHERE tenant_id=$1',
+     "SELECT action,subject_user_id,details FROM md_security_events WHERE tenant_id=$1 AND action LIKE ANY(ARRAY['rbac%','user.%']) "]){
+     const {rows}=await db.query(sql,[tenant]);said[server]!.push(clear(sql.includes('count(')?rows:rows.map(item=>JSON.stringify(item)).sort()).replace(/([{,]\\"[a-zA-Z]+\\":)/g,'$1'));
+    }
+    await db.query("DELETE FROM md_records WHERE tenant_id=$1 AND (object_api IN('StaffMember','NamedDevice') OR object_api='Basket' AND id IN(SELECT jsonb_array_elements_text(ids::jsonb)::uuid FROM md_record_batches))",[tenant]);
+    for(const sql of ['DELETE FROM md_session_staff WHERE tenant_id=$1',"DELETE FROM md_permission_rules r USING md_permission_sets p WHERE p.id=r.permission_set_id AND r.tenant_id=$1 AND p.api_name='wide'","DELETE FROM md_permission_assignments a USING md_permission_sets p WHERE p.id=a.permission_set_id AND a.tenant_id=$1 AND p.api_name='wide'","DELETE FROM md_permission_sets WHERE tenant_id=$1 AND api_name='wide'","DELETE FROM md_permission_rules r USING md_permission_sets p WHERE p.id=r.permission_set_id AND r.tenant_id=$1 AND p.api_name='viewer' AND r.resource NOT LIKE 'App:%' AND r.resource NOT IN('Item','Item.Name')",
+     'DELETE FROM md_custom_permission_definitions WHERE tenant_id=$1','DELETE FROM md_staff_pins WHERE tenant_id=$1',"DELETE FROM md_security_events WHERE tenant_id=$1",
+     "UPDATE md_users SET display_name=email,custom_fields='{}',landing_app_api='Setup',reports_to_user_id=NULL WHERE tenant_id=$1 AND email LIKE 'viewer%'","UPDATE md_users SET email='zz-gone'||id WHERE tenant_id=$1 AND email='new@example.test'"])await db.query(sql,[tenant]);
+    await new Promise(done=>setTimeout(done,2100));
+   }
+   const differ=said[0]!.flatMap((one,index)=>one===said[1]![index]?[]:['node '+one+'\n go   '+said[1]![index]]);
+   if(process.env.FORMULA_MIX_OUT)writeFileSync(process.env.FORMULA_MIX_OUT.replace('.txt','-people.txt'),differ.join('\n')+'\n'+log);
+   assert.deepEqual([differ.length,said[1]!.length],[0,said[0]!.length],differ.join('\n'));
   });
   await t.test('totals of a page, one by one and per row, and a chart\'s groups',async()=>{
    const rows=await stock();

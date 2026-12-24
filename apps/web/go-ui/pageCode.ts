@@ -13,7 +13,6 @@ import {businessTimeZone,permissionValue,sessionValue,tenantValue} from '../src/
 import {deviceTillState,deviceTillValue,loadDeviceTill,mirrorDeviceKey,tillDeviceKey} from '../src/core/authentication/TillDevice/deviceTill';
 import type {PageCode,PageCodeModule} from '../src/core/pages/PageCompiler/pageCodeRuntime';
 import {reportPageError} from '../src/core/pages/PageRuntime/pageErrorReporter';
-import {MAIN_OBJECTS} from '../../server/src/system-support/go-main-objects.js';
 import {goApp} from './address';
 
 type Values=Record<string,unknown>;
@@ -85,8 +84,7 @@ function wantedSets(code:PageCode|undefined,request:CodeRequest,changed:Values={
 const readsTill=(code:PageCode|undefined)=>(code?.recordSets??[]).some(set=>/[\w$]\.(?:till|device)\(/.test(String(set.criteria)));
 
 /**
- * The main server runs this one: people, rights and till logins, and an action GO could not
- * convert. It knows a page by the same id as GO, once it has made the page's code itself.
+ * The main server runs this one: an action GO could not convert (the publish names each). It knows a page by the same id as GO, once it has made the page's code itself.
  */
 async function onMain(path:string,body:Values&{buildId?:string},init:RequestInit,fetch:Fetch):Promise<Response>{
  const post=(address:string,value:unknown)=>fetch('/api'+address,{...init,body:JSON.stringify(value)});
@@ -101,12 +99,6 @@ async function onMain(path:string,body:Values&{buildId?:string},init:RequestInit
  return post(path,{...body,buildId:(await made.json() as {buildId?:string}).buildId});
 }
 
-/** Totals: over people or rights they are the main server's, like those rows. */
-export async function totalsCall(path:string,init:RequestInit,fetch:Fetch):Promise<Response>{
- const body=JSON.parse(String(init.body??'{}')) as {items?:Array<{object?:string}>}&Values;
- return (body.items??[]).some(item=>MAIN_OBJECTS.has(String(item.object)))?onMain(path,body,init,fetch):fetch(GO+path,init);
-}
-
 /** /page-code/sets and /page-code/execute of this app. */
 export async function codeCall(path:string,init:RequestInit,fetch:Fetch):Promise<Response>{
  const post=(address:string,value:unknown)=>fetch(GO+address,{...init,body:JSON.stringify(value)});
@@ -118,7 +110,7 @@ export async function codeCall(path:string,init:RequestInit,fetch:Fetch):Promise
  const sets=wantedSets(code,request),setsPath=path.replace(/\/[^/]+$/,'/sets');
  const answer=await post(path,{...body,sets});
  if(!answer.ok)return answer;
- const result=await answer.clone().json() as {ok?:boolean;main?:boolean;mainSets?:boolean;error?:string;needs?:unknown;
+ const result=await answer.clone().json() as {ok?:boolean;main?:boolean;error?:string;needs?:unknown;
   changes?:unknown[];state?:Values;sets?:unknown};
  if(result.main)return onMain(path,body,init,fetch);
  if(!path.endsWith('/execute'))return answer;
@@ -126,9 +118,8 @@ export async function codeCall(path:string,init:RequestInit,fetch:Fetch):Promise
  if(!result.ok||!result.changes?.length||!sets.length)return answer;
  // The action changed a value the kept rows depend on: they are read again with the new one.
  const now=wantedSets(code,request,result.state);
- if(!result.mainSets&&JSON.stringify(now)===JSON.stringify(sets))return answer;
- const read={buildId:body.buildId,request:{...request,state:{...request.state,...result.state}}};
- const again=result.mainSets?await onMain(setsPath,read,init,fetch):await post(setsPath,{...read,sets:now});
+ if(JSON.stringify(now)===JSON.stringify(sets))return answer;
+ const again=await post(setsPath,{buildId:body.buildId,request:{...request,state:{...request.state,...result.state}},sets:now});
  if(again.ok)result.sets=(await again.json() as {sets?:unknown}).sets??{};
  return new Response(JSON.stringify(result),{status:200,headers:{'Content-Type':'application/json'}});
 }

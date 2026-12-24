@@ -6,40 +6,22 @@
  * pictures, flows with screens and live changes. Both read the same sign-in and the same database.
  */
 import {goApp} from './address';
-import {MAIN_OBJECTS,MAIN_SAVES} from '../../server/src/system-support/go-main-objects.js';
-import {codeCall,totalsCall} from './pageCode';
+import {codeCall} from './pageCode';
 
 export const GO='/api/go/ui';
 const MAIN='/api';
-/** The list questions the Go server knows; a search or an older kind of filter goes to the main server. */
-const LIST=new Set(['limit','offset','filters','cursor','sortField','sortDirection']);
 const name=encodeURIComponent(goApp);
 const PAGES=new RegExp('^/apps/'+name+'/(?:home-page|page-script|page-code/groups|(?:pages|in-screen-pages|print-templates)/[^/]+)$');
 
 /** What a formula asks for after the tap: SIGNIN, DEVICE, PAIRDISPLAY, PAIRGUEST, a value or Sub on another screen. */
 const AFTER_TAP=/^\/(?:me\/staff-signin|action-formulas\/device-job|screens\/[a-z-]+)$/;
 
-type Read={object?:string;query?:string};
 const plain=window.fetch.bind(window);
 export const bodyOf=(init?:RequestInit):Record<string,unknown>=>{
  try{return (JSON.parse(String(init?.body??'null'))??{}) as Record<string,unknown>;}catch{return {};}
 };
 export const jsonAnswer=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
-const goReads=(object:string,query:string)=>!MAIN_OBJECTS.has(object)&&[...new URLSearchParams(query).keys()].every(key=>LIST.has(key));
-
-/** A page's lists in one request; some may be the main server's. The answers keep the order asked. */
-async function readBatch(init:RequestInit):Promise<Response>{
- const body=bodyOf(init) as {reads?:Read[]},reads=body.reads??[];
- const here=reads.map(read=>goReads(String(read.object??''),String(read.query??'')));
- const ask=(server:string,wanted:boolean)=>here.includes(wanted)?plain(server+'/records-batch',
-  {...init,body:JSON.stringify({...body,reads:reads.filter((_,index)=>here[index]===wanted)})}):null;
- const [go,main]=await Promise.all([ask(GO,true),ask(MAIN,false)]);
- if(!go||!main)return (go??main)!;
- if(!go.ok)return go;
- if(!main.ok)return main;
- const answers={go:(await go.json() as {answers:unknown[]}).answers,main:(await main.json() as {answers:unknown[]}).answers};
- return jsonAnswer({answers:here.map(isGo=>(isGo?answers.go:answers.main).shift())});
-}
+const UUID=/^[0-9a-f-]{36}$/i;
 
 type Runtime={pages?:Array<{apiName?:string}>};
 /** The app's settings come from the main server; what is said about its pages comes from this version. */
@@ -57,7 +39,7 @@ async function ownPages(runtime:Runtime|undefined,headers:HeadersInit|undefined,
 async function route(path:string,query:string,init?:RequestInit):Promise<Response>{
  const method=(init?.method??'GET').toUpperCase(),toMain=()=>plain(MAIN+path+query,init),toGo=()=>plain(GO+path+query,init);
  if(PAGES.test(path))return toGo();
- if(path.startsWith('/apps/'+name+'/page-code/'))return path.endsWith('/aggregates')?totalsCall(path,init??{},plain):codeCall(path,init??{},plain);
+ if(path.startsWith('/apps/'+name+'/page-code/'))return path.endsWith('/aggregates')?toGo():codeCall(path,init??{},plain);
  if(method==='POST'&&AFTER_TAP.test(path))return toGo();
  // CREATEPDF keeps the PDF the page drew; a picture is checked and resized by the main server.
  if(method==='POST'&&path==='/media-assets'&&bodyOf(init).contentType==='application/pdf')return toGo();
@@ -68,19 +50,13 @@ async function route(path:string,query:string,init?:RequestInit):Promise<Respons
  }
  // The live app can keep all its pages in one file on the device. A GO app's pages are its own version's.
  if(path==='/apps/'+name+'/package')return jsonAnswer({});
- if(path==='/records-batch')return readBatch(init??{});
- if(path==='/records-transaction'){
-  // One save is one transaction, so it is made on one server.
-  const {writes,batchId}=bodyOf(init) as {writes?:Read[];batchId?:unknown};
-  return batchId!==undefined||(writes??[]).some(write=>MAIN_SAVES.has(String(write.object)))?toMain():toGo();
- }
- const [,object,id,part,more]=/^\/records\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?(\/.*)?$/.exec(path)??[];
- if(object&&!more&&!MAIN_OBJECTS.has(decodeURIComponent(object))){
-  if(method==='GET'&&(!id?goReads(object,query):id==='typed-aggregate'&&part||id==='aggregate'&&!part))return toGo();
-  // A guarded save ("only if nobody changed it") is the main server's.
-  const guarded=new Headers(init?.headers).has('if-unmodified-since');
-  if(!part&&!guarded&&!MAIN_SAVES.has(decodeURIComponent(object))&&(method==='POST'&&!id||id&&(method==='PATCH'||method==='DELETE')))return toGo();
- }
+ if(path==='/records-batch'||path==='/records-transaction')return toGo();
+ // Records: every list, total and save. A record opened with its own record page, and that page's
+ // history, activities and views, are the record browser's, which a GO app does not have.
+ const [,object,id,part]=/^\/records\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?$/.exec(path)??[];
+ if(object&&!part&&(method==='GET'?!id||id==='aggregate'||/^(?:User|Tenant)$/.test(object)&&UUID.test(id):
+  method==='POST'?!id:!!id&&UUID.test(id)&&['PATCH','PUT','DELETE'].includes(method)))return toGo();
+ if(object&&id==='typed-aggregate'&&part&&method==='GET')return toGo();
  if(path==='/apps/'+name+'/runtime-metadata'){
   const answer=await toMain();
   if(!answer.ok)return answer;

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -60,9 +59,6 @@ func (server *Server) registerUIRoutes(mux *http.ServeMux) {
 	}
 	handle("POST /records-batch", server.uiRecordsBatch)
 	handle("POST /records-transaction", server.uiRecordsTransaction)
-	handle("GET /records/{object}", func(request *http.Request, session Session) (any, error) {
-		return server.uiList(withRequestCache(request.Context()), session, request.PathValue("object"), request.URL.Query())
-	})
 	handle("GET /records/{object}/aggregate", func(request *http.Request, session Session) (any, error) {
 		query := request.URL.Query()
 		return server.uiSum(request.Context(), session, request.PathValue("object"), query.Get("field"), query.Get("filters"))
@@ -70,9 +66,28 @@ func (server *Server) registerUIRoutes(mux *http.ServeMux) {
 	handle("GET /records/{object}/typed-aggregate/{field}", func(request *http.Request, session Session) (any, error) {
 		return server.uiSum(request.Context(), session, request.PathValue("object"), request.PathValue("field"), "")
 	})
-	handle("POST /records/{object}", server.uiCreate)
-	handle("PATCH /records/{object}/{id}", server.uiUpdate)
-	handle("DELETE /records/{object}/{id}", server.uiDelete)
+	// People and the company are kept in the platform's own tables (people.go).
+	own := func(people, company, record func(*http.Request, Session) (any, error)) func(*http.Request, Session) (any, error) {
+		return func(request *http.Request, session Session) (any, error) {
+			switch object := request.PathValue("object"); {
+			case object == "User" && people != nil:
+				return people(request, session)
+			case object == "Tenant" && company != nil:
+				return company(request, session)
+			}
+			return record(request, session)
+		}
+	}
+	handle("GET /records/{object}", own(server.uiUsers, server.uiTenants, func(request *http.Request, session Session) (any, error) {
+		return server.uiList(withRequestCache(request.Context()), session, request.PathValue("object"), request.URL.Query())
+	}))
+	handle("POST /records/{object}", own(server.uiCreateUser, nil, server.uiCreate))
+	handle("PATCH /records/{object}/{id}", own(server.uiUpdateUser, nil, server.uiUpdate))
+	handle("PUT /records/{object}/{id}", own(server.uiUpdateUser, nil, server.uiUpdate))
+	handle("DELETE /records/{object}/{id}", own(server.uiDeleteUser, nil, server.uiDelete))
+	handle("GET /records/{object}/{id}", own(server.uiUser, server.uiTenant, func(*http.Request, Session) (any, error) {
+		return nil, uiInvalid("A record with its page is opened by the main server")
+	}))
 	handle("POST /till-device/current", server.uiTill)
 	handle("POST /apps/{app}/flows/{flow}/execute", server.uiFlow)
 	handle("POST /action-formulas/device-job", server.uiDeviceJob)
@@ -218,48 +233,23 @@ func (server *Server) uiList(ctx context.Context, session Session, object string
 	if err := uiObject(object); err != nil {
 		return nil, err
 	}
-	// Anything this list does not know is refused, never ignored: a filter
-	// left out would show more rows than were asked for.
-	for name := range query {
-		switch name {
-		case "limit", "offset", "filters", "cursor", "sortField", "sortDirection":
-		default:
-			return nil, uiInvalid("Invalid record list query")
-		}
-	}
-	filter, err := uiFilters(query.Get("filters"))
+	question, err := parseListQuestion(query)
 	if err != nil {
 		return nil, err
 	}
-	read := Query{Object: object, AllFields: true, Filter: filter, Limit: 50, Cursor: query.Get("cursor")}
-	if text := query.Get("limit"); text != "" {
-		if read.Limit, err = strconv.Atoi(text); err != nil || read.Limit < 1 {
-			return nil, uiInvalid("Invalid pagination")
+	if view := query.Get("viewId"); view != "" {
+		if err := server.core.savedView(ctx, session, object, view, question); err != nil {
+			return nil, err
 		}
 	}
-	if text := query.Get("offset"); text != "" {
-		if read.Offset, err = strconv.Atoi(text); err != nil || read.Offset < 0 {
-			return nil, uiInvalid("Invalid pagination")
-		}
+	var result *QueryResult
+	if server.core.isSetupObject(object) {
+		result, err = server.core.listSetupRecords(ctx, session, object, question)
+	} else {
+		result, err = server.core.listRecords(ctx, session, object, question)
 	}
-	if field := query.Get("sortField"); field != "" {
-		if !uiNamePattern.MatchString(field) {
-			return nil, uiInvalid("Invalid sort field")
-		}
-		read.Sort = []SortField{{Field: field, Descending: query.Get("sortDirection") == "desc"}}
-	}
-	if err := server.services.Permissions.Require(ctx, session, object, PermissionRead); err != nil {
-		return nil, err
-	}
-	if err := server.uiMayFilter(ctx, session, object, filter); err != nil {
-		return nil, err
-	}
-	result, err := server.services.Data.Query(ctx, session, read)
 	if err != nil {
 		return nil, err
-	}
-	if result.Records == nil {
-		result.Records = []Record{}
 	}
 	if err := server.uiRecords(ctx, session, object, result.Records...); err != nil {
 		return nil, err
@@ -520,7 +510,11 @@ func (server *Server) uiUpdate(request *http.Request, session Session) (any, err
 	if err != nil {
 		return nil, err
 	}
-	record, err := server.services.Records.Update(withRequestCache(request.Context()), session, object, id, values, UpdateOptions{})
+	options, err := unchangedSince(request)
+	if err != nil {
+		return nil, err
+	}
+	record, err := server.services.Records.Update(withRequestCache(request.Context()), session, object, id, values, options)
 	if err != nil {
 		return nil, err
 	}
@@ -532,7 +526,45 @@ func (server *Server) uiDelete(request *http.Request, session Session) (any, err
 	if err := uiObject(object); err != nil {
 		return nil, err
 	}
-	return nil, server.services.Records.Delete(withRequestCache(request.Context()), session, object, request.PathValue("id"))
+	options, err := unchangedSince(request)
+	if err != nil {
+		return nil, err
+	}
+	ctx, id := withRequestCache(request.Context()), request.PathValue("id")
+	if options.IfUnmodifiedSince == nil {
+		return nil, server.services.Records.Delete(ctx, session, object, id)
+	}
+	return nil, server.services.Transactions.InTransaction(ctx, session, TransactionOptions{}, func(tx Services) error {
+		if err := server.core.stillAsRead(ctx, tx, session, object, id, *options.IfUnmodifiedSince); err != nil {
+			return err
+		}
+		return tx.Records.Delete(ctx, session, object, id)
+	})
+}
+
+// unchangedSince reads If-Unmodified-Since: save only if nobody else did.
+func unchangedSince(request *http.Request) (UpdateOptions, error) {
+	text := request.Header.Get("If-Unmodified-Since")
+	if text == "" {
+		return UpdateOptions{}, nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, http.TimeFormat, time.RFC1123, time.RFC1123Z} {
+		if at, err := time.Parse(layout, text); err == nil {
+			return UpdateOptions{IfUnmodifiedSince: &at}, nil
+		}
+	}
+	return UpdateOptions{}, uiInvalid("Invalid record modification precondition")
+}
+
+func (core *engineCore) stillAsRead(ctx context.Context, tx Services, session Session, object, id string, read time.Time) error {
+	record, err := tx.Records.Get(ctx, session, object, id)
+	if err != nil {
+		return err
+	}
+	if changed, err := time.Parse(time.RFC3339Nano, toText(record["LastModifiedDate"])); err == nil && changed.After(read.Add(999*time.Millisecond)) {
+		return ErrConflict
+	}
+	return nil
 }
 
 type uiWrite struct {
@@ -578,13 +610,24 @@ func (server *Server) uiRecordsTransaction(request *http.Request, session Sessio
 			return nil, uiInvalid("Invalid record transaction")
 		}
 	}
-	if body.BatchID != nil {
-		// Offline batches are remembered by the main server.
-		return nil, uiInvalid("Offline batches are saved by the main server")
-	}
 	ctx := withRequestCache(request.Context())
 	ids := make([]any, len(body.Writes))
-	err := server.services.Transactions.InTransaction(ctx, session, TransactionOptions{}, func(tx Services) error {
+	err := server.core.inTransactionWith(ctx, session, func(txCore *engineCore) error {
+		tx, database := txCore.services, txCore.querierFor(ctx)
+		if body.BatchID != nil {
+			// A till that was offline sends its batch again until it is answered:
+			// one already saved is answered with its saved ids, never saved twice.
+			if _, err := database.query(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, session.tenantID+":"+*body.BatchID); err != nil {
+				return err
+			}
+			saved, err := database.query(ctx, `SELECT ids::text AS ids FROM md_record_batches WHERE tenant_id = $1 AND batch_id = $2`, session.tenantID, *body.BatchID)
+			if err != nil {
+				return err
+			}
+			if len(saved) > 0 {
+				return json.Unmarshal([]byte(rowString(saved[0], "ids")), &ids)
+			}
+		}
 		for index, write := range body.Writes {
 			resolved, err := uiResolve(write.ID, ids, index)
 			if err != nil {
@@ -621,6 +664,14 @@ func (server *Server) uiRecordsTransaction(request *http.Request, session Sessio
 			default:
 				return uiInvalid("Invalid record transaction")
 			}
+		}
+		if body.BatchID != nil {
+			encoded, err := json.Marshal(ids)
+			if err != nil {
+				return err
+			}
+			_, err = database.exec(ctx, `INSERT INTO md_record_batches (tenant_id, batch_id, ids) VALUES ($1, $2, $3::jsonb)`, session.tenantID, *body.BatchID, string(encoded))
+			return err
 		}
 		return nil
 	})

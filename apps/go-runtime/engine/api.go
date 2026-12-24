@@ -121,7 +121,7 @@ var (
 	ErrSessionInvalid   = &Error{Code: CodeSessionInvalid, Message: "Session is not valid"}
 	ErrSessionExpired   = &Error{Code: CodeSessionExpired, Message: "Session has expired"}
 	ErrValidation       = &Error{Code: CodeValidation, Message: "Validation failed"}
-	ErrConflict         = &Error{Code: CodeConflict, Message: "Record was changed by someone else"}
+	ErrConflict         = &Error{Code: CodeConflict, Message: "Record has changed since it was loaded"}
 	ErrUnavailable      = &Error{Code: CodeUnavailable, Message: "Service unavailable"}
 )
 

@@ -83,6 +83,9 @@ func (core *engineCore) withWriteTransaction(ctx context.Context, run func(txCor
 }
 
 func (service *recordService) Create(ctx context.Context, session Session, object string, values map[string]Value) (Record, error) {
+	if service.core.isSetupObject(object) {
+		return service.core.createSetup(ctx, session, object, values)
+	}
 	if err := service.core.guardedSave(ctx, session, object, "", values); err != nil {
 		return nil, err
 	}
@@ -216,6 +219,9 @@ SELECT 1 AS found FROM md_records WHERE tenant_id = $1 AND object_api = 'Company
 }
 
 func (service *recordService) Get(ctx context.Context, session Session, object string, recordID string) (Record, error) {
+	if service.core.isSetupObject(object) {
+		return service.core.getSetup(ctx, session, object, recordID)
+	}
 	if service.core.postgres() {
 		native, err := service.core.nativeMetadata(ctx, session.tenantID, object)
 		if err != nil {
@@ -350,6 +356,9 @@ func (service *recordService) stripRecord(ctx context.Context, session Session, 
 }
 
 func (service *recordService) Update(ctx context.Context, session Session, object string, recordID string, values map[string]Value, options UpdateOptions) (Record, error) {
+	if service.core.isSetupObject(object) {
+		return service.core.updateSetup(ctx, session, object, recordID, values)
+	}
 	if err := service.core.guardedSave(ctx, session, object, recordID, values); err != nil {
 		return nil, err
 	}
@@ -524,6 +533,9 @@ func (service *recordService) updateInternal(ctx context.Context, session Sessio
 func (service *recordService) Delete(ctx context.Context, session Session, object string, recordID string) error {
 	if object == cashLedger {
 		return uiInvalid("CashLedger entries cannot be deleted; post a reversal")
+	}
+	if service.core.isSetupObject(object) {
+		return service.core.deleteSetup(ctx, session, object, recordID)
 	}
 	// A write invalidates shared-query reuse in this request.
 	invalidateRequestCache(ctx)
@@ -838,6 +850,12 @@ type txFrame struct {
 }
 
 func (service *transactionService) InTransaction(ctx context.Context, session Session, options TransactionOptions, run func(services Services) error) error {
+	return service.core.inTransactionWith(ctx, session, func(txCore *engineCore) error { return run(txCore.services) })
+}
+
+// inTransactionWith is InTransaction for code that also reads the database itself.
+func (core *engineCore) inTransactionWith(ctx context.Context, session Session, run func(txCore *engineCore) error) error {
+	service := &transactionService{core: core}
 	if service.core.postgres() {
 		return service.core.querierFor(ctx).transaction(ctx, func(tx querier) error {
 			// A core copy bound to this transaction: every service
@@ -859,14 +877,14 @@ func (service *transactionService) InTransaction(ctx context.Context, session Se
 			}
 			txCore.txFrame = &txFrame{savepoint: savepoint}
 			txCore.services = txCore.buildServices()
-			return run(txCore.services)
+			return run(&txCore)
 		})
 	}
 	txCore := *service.core
 	snapshot := service.core.memory.snapshot()
 	txCore.txFrame = &txFrame{snapshot: snapshot}
 	txCore.services = txCore.buildServices()
-	if err := run(txCore.services); err != nil {
+	if err := run(&txCore); err != nil {
 		service.core.memory.restore(snapshot)
 		return err
 	}

@@ -675,7 +675,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                     offset: const Offset(0, 4),
                     blurRadius: 10)
               ]
-            : smartShadow(calendar.shadow),
+            : smartPageShadow(calendar.shadow),
       ),
       padding: const EdgeInsets.all(10),
       child: ClipRect(

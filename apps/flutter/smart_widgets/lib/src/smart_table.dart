@@ -808,6 +808,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
     final Color selectedFill =
         smartColor(table.selectedRowColor) ?? const Color(0xFFE7F1FF);
     final bool working = bound.working == true;
+    // Nothing is said about an empty list before the page has its data.
+    final bool waiting = bound.loading == true && rows.isEmpty;
 
     TextStyle headerStyle() => smartTextStyle(
           fontSize: headerFontSize,
@@ -817,10 +819,10 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
         ).copyWith(letterSpacing: headerFontSize * 0.02);
     // Headings are shown in capitals.
     String headerCaption(_TableColumn column) =>
-        column.headerText.toUpperCase() +
-        (sortColumn?.key == column.key
-            ? (sortDirection == 'desc' ? ' ▼' : ' ▲')
-            : '');
+        column.headerText.toUpperCase();
+    // The sort sign is drawn: which font has it differs per computer.
+    double signWidth(_TableColumn column) =>
+        sortColumn?.key == column.key ? headerFontSize * 1.33 : 0;
     TextStyle cellStyle(Map<String, Object?> row, _TableColumn column) {
       final Color? own = _cellColor(row, column);
       final TextStyle style = smartTextStyle(
@@ -905,14 +907,28 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
               'right' => Alignment.centerRight,
               _ => Alignment.centerLeft,
             },
-            child: WebText(
-              headerCaption(column),
-              maxLines: table.wrapText ? null : 1,
-              overflow: TextOverflow.clip,
-              textAlign: smartTextAlign(column.align.isNotEmpty
-                  ? column.align
-                  : table.headerAlignment ?? table.labelAlignment),
-              style: headerStyle(),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                Flexible(
+                  child: WebText(
+                    headerCaption(column),
+                    maxLines: table.wrapText ? null : 1,
+                    overflow: TextOverflow.clip,
+                    textAlign: smartTextAlign(column.align.isNotEmpty
+                        ? column.align
+                        : table.headerAlignment ?? table.labelAlignment),
+                    style: headerStyle(),
+                  ),
+                ),
+                if (sorted)
+                  CustomPaint(
+                    size: Size(signWidth(column), headerFontSize * 1.5),
+                    painter: _SortSignPainter(
+                        headerText, headerFontSize, sortDirection == 'desc'),
+                  ),
+              ],
             ),
           ),
         ),
@@ -1110,7 +1126,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                             // list, as high as the table, does not fit either.
                             final double contentHeight = headerHeight +
                                 (sortedRows.isEmpty
-                                    ? (working ? 0 : whole.maxHeight)
+                                    ? (working || waiting ? 0 : whole.maxHeight)
                                     : sortedRows.length * rowHeight);
                             final double bar =
                                 contentHeight > whole.maxHeight + 0.5
@@ -1140,6 +1156,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                     sortedRows.fold<double>(
                                       smartTextWidth(context,
                                               headerCaption(column), heading) +
+                                          signWidth(column) +
                                           headerPad.horizontal,
                                       (double widest,
                                               Map<String, Object?> row) =>
@@ -1183,6 +1200,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                       child: sortedRows.isEmpty
                                           ? (working
                                               ? _loadingState('Loading records')
+                                              : waiting
+                                              ? const SizedBox.shrink()
                                               : SingleChildScrollView(
                                                   controller: _scroll,
                                                   child: SizedBox(
@@ -1528,4 +1547,35 @@ class _RowButtonLook {
         (action.icon.isEmpty || iconOnly ? 0 : 4) +
         (iconOnly ? 0 : smartTextWidth(context, action.label, style));
   }
+}
+
+/// ▲ or ▼ after the heading of the sorted column, a space before it.
+class _SortSignPainter extends CustomPainter {
+  const _SortSignPainter(this.color, this.fontSize, this.down);
+
+  final Color color;
+  final double fontSize;
+  final bool down;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double left = fontSize * 0.326;
+    final double right = left + fontSize * 0.927;
+    final double top = fontSize * (down ? 0.386 : 0.341);
+    final double bottom = fontSize * (down ? 1.16 : 1.114);
+    canvas.drawPath(
+      Path()
+        ..moveTo(left, down ? top : bottom)
+        ..lineTo(right, down ? top : bottom)
+        ..lineTo((left + right) / 2, down ? bottom : top)
+        ..close(),
+      Paint()..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_SortSignPainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.fontSize != fontSize ||
+      oldDelegate.down != down;
 }

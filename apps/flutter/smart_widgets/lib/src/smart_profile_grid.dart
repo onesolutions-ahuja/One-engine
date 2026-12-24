@@ -336,7 +336,9 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
 
     Widget content;
     if (rows.isEmpty) {
-      if (bound.working == true) {
+      if (bound.loading == true) {
+        content = const SizedBox.expand();
+      } else if (bound.working == true) {
         content = _loadingState('Loading cards');
       } else if (bound.error != null && bound.error!.isNotEmpty) {
         content = Center(
@@ -817,11 +819,9 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
       } else if (RegExp(r'^(https?://|/)', caseSensitive: false)
           .hasMatch(image)) {
         // The web app's own pictures are on the same site: /api/...
-        picture = Image.network(
+        picture = smartNetworkPicture(
+          context,
           image,
-          headers: SmartAssetsScope.maybeOf(context)?.headers.isEmpty ?? true
-              ? null
-              : SmartAssetsScope.maybeOf(context)!.headers,
           fit: fit,
           errorBuilder:
               (BuildContext context, Object error, StackTrace? stackTrace) =>
@@ -830,12 +830,14 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
       } else {
         picture = _imagePlaceholder(header);
       }
-    } else if (grid.imageIcon.trim().isNotEmpty &&
+    } else if (grid.imageIcon != 'none' &&
+        grid.imageIcon.trim().isNotEmpty &&
         !grid.imageIcon.startsWith('shape:') &&
         !smartIcons.containsKey(grid.imageIcon.trim())) {
       // An icon that is not in the library leaves the picture area empty.
       picture = const SizedBox.expand();
-    } else if (grid.imageIcon.trim().isNotEmpty &&
+    } else if (grid.imageIcon != 'none' &&
+        grid.imageIcon.trim().isNotEmpty &&
         !grid.imageIcon.startsWith('shape:')) {
       picture = LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {

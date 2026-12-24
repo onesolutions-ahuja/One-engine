@@ -461,7 +461,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
         gradient: fill.gradient,
         border: Border.all(color: borderColor),
         borderRadius: radius,
-        boxShadow: smartShadow(component.shadow),
+        boxShadow: smartPageShadow(component.shadow),
       ),
       child: Padding(
         // A browser's search box keeps room for its clear cross at the end.
@@ -487,7 +487,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                       fontWeight: component.headerBold
                           ? FontWeight.w700
                           : FontWeight.w400,
-                      color: smartHintColor(component.labelColor)),
+                      color: smartPageHint),
                 ),
               ),
             Align(

@@ -1047,6 +1047,9 @@ class SmartPageSession {
 
   /// The page has its data, or [loadError] says why not.
   bool loaded = false;
+
+  // The components that wait for the page's first answer.
+  List<String> _waiting = const <String>[];
   String loadError = '';
 
   /// Nothing is being asked or run now.
@@ -1097,10 +1100,12 @@ class SmartPageSession {
     _schedule = schedule;
     _tabs = tabs;
     if (request.multiPage.isNotEmpty) showTab(request.multiPage, request.tab);
-    for (final String id in ids) {
+    _waiting = ids.toList();
+    for (final String id in _waiting) {
       final String? tap = tapActions[id];
       final String? change = changeActions[id];
       bindingFor(id).update((SmartBinding current) => current.copyWith(
+            loading: true,
             onChange: (Object? value) async {
               changed(id, value);
               if (change != null) await run(id, change, 'change', value);
@@ -1307,6 +1312,11 @@ class SmartPageSession {
       if (!loaded) loadError = error.message;
     }
     loaded = true;
+    for (final String id in _waiting) {
+      bindingFor(id).update(
+          (SmartBinding current) => current.copyWith(loading: null));
+    }
+    _waiting = const <String>[];
   }
 
   // One question at a time; what changed meanwhile goes in the next one.

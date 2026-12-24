@@ -226,8 +226,9 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
     final double fontSize = smartNumber(component.textSize, 16);
     // Page appearance textColor colours the inner input.
     final Color foreground = smartColor(component.textColor) ??
-        smartColor(component.labelColor) ??
         const Color(0xFF1D1D1F);
+    final Color iconColor =
+        smartColor(component.labelColor) ?? const Color(0xFF1D1D1F);
     final fill = smartFill(component.backgroundColor);
     final BorderRadius radius =
         smartShapeRadius(component.shapeId, smartNumber(component.radius, 12));
@@ -252,11 +253,22 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
             child: SizedBox(
               width: fontSize,
               height: fontSize,
-              child: SmartIconGlyph(iconId: 'search', color: foreground),
+              child: SmartIconGlyph(iconId: 'search', color: iconColor),
             ),
           ),
           Expanded(
-            child: Padding(
+            // On a page the text box itself has a fill: the saved one, else
+            // white beside the icon.
+            child: Container(
+              decoration: SmartDecoration(
+                color: component.backgroundColor == '#e9e9ee'
+                    ? const Color(0xFFFFFFFF)
+                    : smartPageFill(component.backgroundColor) ??
+                        const Color(0xFFFFFFFF),
+                borderRadius: BorderRadius.circular(
+                    smartAppearanceNumber(component.radius, 0, 128) ?? 0),
+                boxShadow: smartPageShadow(component.shadow),
+              ),
               // Page appearance padding replaces the fixed 0 .6em.
               padding: smartAppearanceNumber(component.padding, 0, 128) ==
                       null
@@ -283,8 +295,7 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                         style: smartTextStyle(
                             height: 1.5,
                             fontSize: fontSize,
-                            // Hint colour: Label Colour once picked.
-                            color: smartHintColor(component.labelColor),
+                            color: smartPageHint,
                             fontFamily:
                                 smartFontFamily(component.fontFamily)),
                       ),

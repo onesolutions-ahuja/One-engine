@@ -1245,13 +1245,11 @@ class _SmartIdPictureState extends State<_SmartIdPicture> {
     if (source.isNotEmpty && !_failed) {
       // The web app's own pictures have an address on the same site: /api/...
       if (RegExp(r'^(https?://|/)', caseSensitive: false).hasMatch(source)) {
-        image = Image.network(
+        image = smartNetworkPicture(
+          context,
           source,
-          headers: SmartAssetsScope.maybeOf(context)?.headers.isEmpty ?? true
-              ? null
-              : SmartAssetsScope.maybeOf(context)!.headers,
           fit: widget.fit,
-          semanticLabel: widget.alt.isNotEmpty ? widget.alt : null,
+          alt: widget.alt.isNotEmpty ? widget.alt : null,
           errorBuilder:
               (BuildContext context, Object error, StackTrace? stack) {
             WidgetsBinding.instance.addPostFrameCallback((_) {

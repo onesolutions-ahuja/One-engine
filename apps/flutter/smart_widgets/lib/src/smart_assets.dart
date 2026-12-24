@@ -154,6 +154,36 @@ String? smartResolveImageSource(String? source, SmartAssets? assets) {
   return _joinBase(baseUrl, value);
 }
 
+/// A picture by its address. One on another site is asked for without the
+/// app's own headers, and when that site keeps scripts from reading it the
+/// browser shows it itself, as in the published app.
+Widget smartNetworkPicture(
+  BuildContext context,
+  String source, {
+  BoxFit? fit,
+  String? alt,
+  required ImageErrorWidgetBuilder errorBuilder,
+}) {
+  final SmartAssets? assets = SmartAssetsScope.maybeOf(context);
+  final Uri? address = Uri.tryParse(source);
+  final bool elsewhere = address != null &&
+      address.hasAuthority &&
+      address.host != Uri.tryParse(assets?.baseUrl ?? '')?.host &&
+      address.host != Uri.base.host;
+  return Image.network(
+    source,
+    headers: elsewhere || (assets?.headers.isEmpty ?? true)
+        ? null
+        : assets!.headers,
+    webHtmlElementStrategy: elsewhere
+        ? WebHtmlElementStrategy.fallback
+        : WebHtmlElementStrategy.never,
+    fit: fit,
+    semanticLabel: alt,
+    errorBuilder: errorBuilder,
+  );
+}
+
 /// The [ImageProvider] for one source under the host [assets], or null
 /// when unresolvable. data: images decode from base64 (web accepts
 /// png/jpeg/webp/gif data URIs); everything else loads over the

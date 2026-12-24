@@ -207,6 +207,35 @@ List<BoxShadow>? smartShadow(String shadow) => switch (shadow) {
       _ => null,
     };
 
+/// The page's own shadow (pageComponentLayout.ts), which takes the place of
+/// [smartShadow] on buttons, boxes, drop-downs, tabs, menus and containers.
+List<BoxShadow>? smartPageShadow(String shadow) => switch (shadow) {
+      'large' => const [
+          BoxShadow(
+              color: Color(0x2B0F172A), offset: Offset(0, 10), blurRadius: 24)
+        ],
+      'medium' => const [
+          BoxShadow(
+              color: Color(0x240F172A), offset: Offset(0, 4), blurRadius: 12)
+        ],
+      'small' => const [
+          BoxShadow(
+              color: Color(0x1F0F172A), offset: Offset(0, 1), blurRadius: 3)
+        ],
+      _ => null,
+    };
+
+/// A saved fill the page puts on the component's own parts
+/// (pageComponentLayout.ts): a hex colour or a plain colour name.
+Color? smartPageFill(String? value) {
+  final String text = (value ?? '').trim();
+  return RegExp(r'^(?:#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$').hasMatch(text)
+      ? (text.toLowerCase() == 'transparent'
+          ? const Color(0x00000000)
+          : smartColor(text))
+      : null;
+}
+
 /// Web smartShapeAppearance radius: shape:oval is a 50% radius (a capsule
 /// on a wide box), shape:round-rectangle at least 14, shape:rectangle and
 /// 'none' the plain radius. Other shape:* values are whole-surface masks
@@ -435,12 +464,9 @@ bool smartRowPropertyTruth(Map<String, Object?> row, String property) {
   return text.isNotEmpty && text != '0' && text != 'false';
 }
 
-/// The hint inside an empty box: grey until a label colour is picked. The
-/// inherited text colour is what a blank setting is saved as.
-Color smartHintColor(String? labelColor) =>
-    (labelColor ?? '').trim().toLowerCase() == '#1d1d1f'
-        ? const Color(0xFF64748B)
-        : smartColor(labelColor) ?? const Color(0xFF64748B);
+/// The hint inside an empty box on a page: the page's own grey, whatever the
+/// label colour is.
+const Color smartPageHint = Color(0xFF5C5C63);
 
 final Map<Object, double> _textWidths = <Object, double>{};
 

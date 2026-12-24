@@ -1249,7 +1249,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                             return Row(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Expanded(child: grid),
+                                Expanded(
+                                    child: smartWithoutOwnBar(context, grid)),
                                 SmartScrollbar(controller: _scroll, width: bar),
                               ],
                             );

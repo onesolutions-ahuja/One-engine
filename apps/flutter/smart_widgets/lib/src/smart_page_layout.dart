@@ -452,7 +452,8 @@ class SmartPageCanvas extends StatelessWidget {
             availableWidth: width,
             availableHeight: height,
           );
-          if (sizing.scrolls && smartScrollbarWidth() > 0) {
+          final bool longer = canvasHeight * sizing.scale > height + 1;
+          if (sizing.scrolls && longer && smartScrollbarWidth() > 0) {
             // The scrollbar takes its room and the page fits the rest.
             width = math.max(1, width - smartScrollbarWidth());
             sizing = canvasScale(
@@ -481,7 +482,7 @@ class SmartPageCanvas extends StatelessWidget {
           );
           return sizing.scrolls
               ? SmartScrollArea(
-                  page: true,
+                  page: longer,
                   builder: (BuildContext context,
                           ScrollController controller) =>
                       SingleChildScrollView(

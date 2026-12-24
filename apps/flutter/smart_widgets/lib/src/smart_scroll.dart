@@ -17,6 +17,13 @@ double smartScrollbarWidth({bool thin = false}) =>
       _ => 0,
     };
 
+/// Leaves out Flutter's own scrollbar where [SmartScrollbar] stands.
+Widget smartWithoutOwnBar(BuildContext context, Widget child) =>
+    ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: child,
+    );
+
 /// A list with its scrollbar beside it. [builder] gets the controller its
 /// vertical scroll view must use.
 class SmartScrollArea extends StatefulWidget {
@@ -78,7 +85,7 @@ class _SmartScrollAreaState extends State<SmartScrollArea> {
         Expanded(
           child: NotificationListener<ScrollMetricsNotification>(
             onNotification: _measured,
-            child: list,
+            child: smartWithoutOwnBar(context, list),
           ),
         ),
         if (_overflows || widget.page)
@@ -88,6 +95,9 @@ class _SmartScrollAreaState extends State<SmartScrollArea> {
     );
   }
 }
+
+Widget _plain(BuildContext context, double bar, Widget child) =>
+    bar > 0 ? smartWithoutOwnBar(context, child) : child;
 
 /// Cards of a fixed size that may be wider and higher than their component:
 /// both scrollbars stay at its edges, as a browser's `overflow: auto`.
@@ -152,16 +162,20 @@ class _SmartGridScrollState extends State<SmartGridScroll> {
                   top: 0,
                   width: width,
                   height: height,
-                  child: SingleChildScrollView(
-                    controller: _across,
-                    scrollDirection: Axis.horizontal,
-                    physics: across
-                        ? null
-                        : const NeverScrollableScrollPhysics(),
-                    child: SizedBox(
-                      width: listWidth,
-                      height: height,
-                      child: widget.builder(context, _down, listWidth),
+                  child: _plain(
+                    context,
+                    bar,
+                    SingleChildScrollView(
+                      controller: _across,
+                      scrollDirection: Axis.horizontal,
+                      physics: across
+                          ? null
+                          : const NeverScrollableScrollPhysics(),
+                      child: SizedBox(
+                        width: listWidth,
+                        height: height,
+                        child: widget.builder(context, _down, listWidth),
+                      ),
                     ),
                   ),
                 ),

@@ -311,7 +311,6 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
           onTap: onTap,
           // A plain browser button: 1px line, 27 high, no room between two.
           child: Container(
-            padding: const EdgeInsets.all(1),
             decoration: SmartDecoration(
               color: onTap == null
                   ? const Color(0x00000000)
@@ -323,7 +322,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
               borderRadius: BorderRadius.circular(3),
             ),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
               color: onTap == null
                   ? const Color(0x70D8D8D8)
                   : const Color(0xFFEFEFEF),

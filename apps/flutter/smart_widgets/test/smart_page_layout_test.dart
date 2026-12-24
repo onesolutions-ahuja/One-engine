@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_widgets/smart_widgets.dart';
+import 'package:smart_widgets/src/smart_page_layout.dart' show canvasScale;
 
 const Key leaf = ValueKey<String>('leaf');
 

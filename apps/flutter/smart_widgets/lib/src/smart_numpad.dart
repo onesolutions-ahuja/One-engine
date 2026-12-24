@@ -39,6 +39,7 @@ import 'package:flutter/widgets.dart';
 
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 import 'smart_binding.dart';
 import 'smart_types.dart';
 
@@ -1044,7 +1045,10 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
               smartNumber(component.radius, 12, maximum: 128)),
           boxShadow: _shadow(component.shadow),
         ),
-        child: SingleChildScrollView(
+        child: SmartScrollArea(
+          builder: (BuildContext context, ScrollController controller) =>
+              SingleChildScrollView(
+          controller: controller,
           // The room round the keys scrolls with them.
           padding: EdgeInsets.all(padding),
           child: SmartLayerOrigin(child: Column(
@@ -1094,6 +1098,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
               ]),
             ],
           )),
+        ),
         ),
       ),
     );

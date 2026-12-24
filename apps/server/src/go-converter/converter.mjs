@@ -292,6 +292,9 @@ function convertPage(page, report, context = {}) {
       if (type === 'smart_search' && typeof properties.backgroundColor === 'string'
         && !defaults.keys.includes('backgroundColor') && properties.backgroundColor.startsWith('#'))
         properties.backgroundColor = properties.backgroundColor.toUpperCase();
+      // The same for a picture icon saved as none: it leaves the picture area
+      // empty, one never set shows the stripes.
+      if (properties.imageIcon === 'none' && !defaults.keys.includes('imageIcon')) properties.imageIcon = 'None';
       report.defaultedCount = (report.defaultedCount ?? 0) + defaults.keys.length;
     } catch (e) {
       report.linkErrors.push({ page: pageKey, componentId: c.id, property: null,

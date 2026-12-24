@@ -28,6 +28,7 @@ import 'package:flutter/widgets.dart';
 
 import 'smart_binding.dart';
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 import 'smart_types.dart';
 
 part 'smart_tabs.props.g.dart';
@@ -612,8 +613,9 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                   )
                 : const SizedBox.expand();
           } else {
-            body = ListView.builder(
-              controller: vertical ? null : _scroller,
+            Widget list(ScrollController controller) =>
+                ListView.builder(
+              controller: controller,
               scrollDirection: vertical ? Axis.vertical : Axis.horizontal,
               padding: segmented ? const EdgeInsets.all(2) : EdgeInsets.zero,
               itemCount: items.length,
@@ -631,6 +633,13 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                       ),
               ),
             );
+            body = vertical
+                ? SmartScrollArea(
+                    builder: (BuildContext context,
+                            ScrollController controller) =>
+                        list(controller),
+                  )
+                : list(_scroller);
           }
           final Widget shell = DecoratedBox(
             decoration: SmartDecoration(

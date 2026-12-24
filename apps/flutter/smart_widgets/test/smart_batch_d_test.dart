@@ -176,7 +176,7 @@ void main() {
         lessThan(tester.getTopLeft(find.text('Cheeseburger')).dy),
       );
       // Second tap reverses.
-      await tester.tap(find.text('PRICE ▲'));
+      await tester.tap(find.text('PRICE'));
       await tester.pump();
       expect(
         tester.getTopLeft(find.text('Cheeseburger')).dy,

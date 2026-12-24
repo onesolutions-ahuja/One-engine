@@ -17,6 +17,68 @@ double smartScrollbarWidth({bool thin = false}) =>
       _ => 0,
     };
 
+/// A row that scrolls sideways with its bar below it.
+class SmartSideScroll extends StatefulWidget {
+  const SmartSideScroll({super.key, this.thin = false, required this.child});
+
+  final bool thin;
+  final Widget child;
+
+  @override
+  State<SmartSideScroll> createState() => _SmartSideScrollState();
+}
+
+class _SmartSideScrollState extends State<SmartSideScroll> {
+  final ScrollController _controller = ScrollController();
+  bool _overflows = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  bool _measured(ScrollMetricsNotification notification) {
+    if (notification.depth != 0) return false;
+    final bool overflows = notification.metrics.maxScrollExtent > 0.5;
+    if (overflows != _overflows) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _overflows = overflows);
+      });
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double bar = smartScrollbarWidth(thin: widget.thin);
+    final Widget row = NotificationListener<ScrollMetricsNotification>(
+      onNotification: _measured,
+      child: SingleChildScrollView(
+        controller: _controller,
+        scrollDirection: Axis.horizontal,
+        child: widget.child,
+      ),
+    );
+    return Stack(
+      children: <Widget>[
+        Positioned.fill(
+          bottom: _overflows ? bar : 0,
+          child: _plain(context, bar, row),
+        ),
+        if (_overflows && bar > 0)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: bar,
+            child: SmartScrollbar.lying(_controller, bar),
+          ),
+      ],
+    );
+  }
+}
+
 /// Leaves out Flutter's own scrollbar where [SmartScrollbar] stands.
 Widget smartWithoutOwnBar(BuildContext context, Widget child) =>
     ScrollConfiguration(
@@ -193,14 +255,7 @@ class _SmartGridScrollState extends State<SmartGridScroll> {
                     bottom: 0,
                     width: width,
                     height: bar,
-                    // The same bar on its side: its top is the left end.
-                    child: Transform.flip(
-                      flipX: true,
-                      child: RotatedBox(
-                        quarterTurns: 1,
-                        child: SmartScrollbar(controller: _across, width: bar),
-                      ),
-                    ),
+                    child: SmartScrollbar.lying(_across, bar),
                   ),
               ],
             ),
@@ -220,6 +275,16 @@ class SmartScrollbar extends StatelessWidget {
   final ScrollController controller;
   final double width;
   final bool page;
+
+  /// The same bar on its side: its top is the left end.
+  static Widget lying(ScrollController controller, double width) =>
+      Transform.flip(
+        flipX: true,
+        child: RotatedBox(
+          quarterTurns: 1,
+          child: SmartScrollbar(controller: controller, width: width),
+        ),
+      );
 
   void _by(double distance) {
     if (!controller.hasClients) return;

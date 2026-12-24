@@ -1007,11 +1007,9 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       } else if (RegExp(r'^(https?://|/)', caseSensitive: false)
           .hasMatch(image)) {
         // The web app's own pictures are on the same site: /api/...
-        picture = Image.network(
+        picture = smartNetworkPicture(
+          context,
           image,
-          headers: SmartAssetsScope.maybeOf(context)?.headers.isEmpty ?? true
-              ? null
-              : SmartAssetsScope.maybeOf(context)!.headers,
           fit: fit,
           errorBuilder:
               (BuildContext context, Object error, StackTrace? stackTrace) =>
@@ -1020,12 +1018,14 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       } else {
         picture = _imagePlaceholder(header);
       }
-    } else if (grid.imageIcon.trim().isNotEmpty &&
+    } else if (grid.imageIcon != 'none' &&
+        grid.imageIcon.trim().isNotEmpty &&
         !grid.imageIcon.startsWith('shape:') &&
         !smartIcons.containsKey(grid.imageIcon.trim())) {
       // An icon that is not in the library leaves the picture area empty.
       picture = const SizedBox.expand();
-    } else if (grid.imageIcon.trim().isNotEmpty &&
+    } else if (grid.imageIcon != 'none' &&
+        grid.imageIcon.trim().isNotEmpty &&
         !grid.imageIcon.startsWith('shape:')) {
       picture = LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {

@@ -263,7 +263,6 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
             return _TabItem(
               label: (map['label'] ?? '').toString(),
               id: map['id'] ?? map['value'] ?? 'static-tab-$index',
-              record: map,
             );
           }
           final String label = entry?.toString() ??
@@ -475,8 +474,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
           setState(() => _pickedKey = '${item.id}|$index');
         }
         final Object? identifier = item.id ?? index;
-        widget.bound.onChange?.call(identifier);
-        tabs.onChange?.call(<String, Object?>{
+        final Map<String, Object?> pick = <String, Object?>{
           'index': index,
           'value': item.record != null ? identifier.toString() : identifier,
           'record': item.record ??
@@ -484,7 +482,10 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                 'Id': identifier.toString(),
                 'Name': item.label
               },
-        });
+        };
+        widget.bound.onPick?.call(pick);
+        widget.bound.onChange?.call(identifier);
+        tabs.onChange?.call(pick);
       }
 
       return Semantics(

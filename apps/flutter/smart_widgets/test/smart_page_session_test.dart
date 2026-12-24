@@ -186,6 +186,37 @@ void main() {
     }
   });
 
+  testWidgets('a picked tab is known by its caption, with or without an action',
+      (WidgetTester tester) async {
+    final SmartPageSession page = session();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      home: Scaffold(
+        body: SizedBox(
+          width: 600,
+          height: 60,
+          child: SmartTabs(
+            binding: bindingFor('cash'),
+            tabCount: 2,
+            tabs: const <Object?>[
+              <String, Object?>{'id': 'next7', 'label': 'Next 7 days'},
+              <String, Object?>{'id': 'giftcards', 'label': 'Gift cards'},
+            ],
+          ),
+        ),
+      ),
+    ));
+    page.start(ids: <String>['cash']);
+    await tester.pump();
+    await tester.tap(find.text('Gift cards'));
+    await tester.pump(const Duration(milliseconds: 300));
+    final Map<Object?, Object?> held = (page.values.toJson()['ThisPage']!
+        as Map<String, Object?>)['CashBox']! as Map<Object?, Object?>;
+    expect(held['Text'], 'Gift cards');
+    expect((held['Selected']! as Map<Object?, Object?>)['Id'], 'giftcards');
+    expect(bindingFor('cash').value.value, 'giftcards');
+  });
+
   testWidgets('typing replaces a text the page worked out',
       (WidgetTester tester) async {
     await show(tester);

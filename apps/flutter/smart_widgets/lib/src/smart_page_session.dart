@@ -181,7 +181,9 @@ class SmartPageValues {
     final Object? before = _parts[name.toLowerCase()]?['Selected'];
     if (before is Map) {
       // The same pick reported again, with less detail.
-      if (value is! Map && state['Id'] != '' && before['Id'] == state['Id']) {
+      if (value is! Map &&
+          (state['Id'] != '' && before['Id'] == state['Id'] ||
+              before['Value'] == value)) {
         return false;
       }
       if (state.entries.every((MapEntry<String, Object?> entry) =>
@@ -1150,6 +1152,9 @@ class SmartPageSession {
       final String? change = changeActions[id];
       bindingFor(id).update((SmartBinding current) => current.copyWith(
             loading: true,
+            onPick: (Map<String, Object?> pick) {
+              if (!_closed && _publish(id, pick)) unawaited(_refresh());
+            },
             onChange: (Object? value) async {
               changed(id, value);
               if (change != null) await run(id, change, 'change', value);

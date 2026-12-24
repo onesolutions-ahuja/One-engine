@@ -248,6 +248,12 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
     final SmartOption option = _options[index];
     if (option.disabled) return;
     if (!_controlled) setState(() => _active = index);
+    _bound.onPick?.call(<String, Object?>{
+      'index': index,
+      'value': option.value,
+      'label': option.label,
+      'record': option.record,
+    });
     _bound.onChange?.call(option.value);
     _component.onChange?.call(<String, Object?>{
       'index': index,
@@ -264,6 +270,10 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
         .toList();
     final String value =
         chosen.map((SmartOption option) => '${option.value}').join(';');
+    _bound.onPick?.call(<String, Object?>{
+      'value': value,
+      'label': chosen.map((SmartOption option) => option.label).join(', '),
+    });
     _bound.onChange?.call(value);
     _component.onChange?.call(<String, Object?>{
       'value': value,

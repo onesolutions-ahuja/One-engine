@@ -275,6 +275,11 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
     _lastPublished = option.value;
     _setOpened(false);
     setState(() {});
+    _bound.onPick?.call(<String, Object?>{
+      'record': option.record,
+      'value': option.value,
+      'label': option.label,
+    });
     _bound.onChange?.call(option.value);
     _component.onSelect?.call(<String, Object?>{
       'record': option.record ?? _bound.record,

@@ -6,15 +6,13 @@
 - Put all related work in one PR. Do not open many small PRs, one per fix. Do not add to a PR after saying it is ready.
 - If something is truly unclear, ask one short question; otherwise decide and say what you decided.
 
-## GO publish (Go + Flutter): the owner's plan, 2026-12-23
-- Go server + Flutter for web and phone. Do not change this plan or swap in the web components.
-- UI is 1=1: same input (saved value, default, fallback, formula result, parent/theme/screen size) gives the same
-  output as the published app, for every component, its nesting and the page layout. Letter edges are the only exception.
-- UI first, then actions. Goal for actions: every tap shows at once; only outside services and very big saves wait.
-- A setting GO cannot draw is named in the publish warnings. It never blocks and is never dropped silently.
-- What does not match yet is listed in `apps/server/src/go-codegen/ui-parity.json`. After changing any component
-  setting run `node apps/server/src/go-codegen/ui-parity.mjs`. The test `goUiParity.test.mjs` fails when the web app
-  and GO drift apart. The list only shrinks.
-- "Handled" in that list means the widget uses the setting, not that it was compared on screen.
-- If something cannot match, stop and ask the owner. Say plainly what is done, not done and not checked.
-- Font: Inter in the published web app and the GO web app; the GO phone app keeps the phone's own font.
+## Go server for published apps: the owner's plan, 2026-12-24
+Replaces the Go + Flutter plan of 2026-12-23. Only the owner may change this. Read `docs/go-server-handover.md` first.
+- No Flutter. No PublishGO. The app's UI stays the live web UI (TS), the same code: never redraw or convert it.
+- The normal Publish makes each tenant's app as its own version folder, a standalone app that runs on the Go server.
+- Published apps use the Go server only. The TS server is only for the builder, App Studio, publishing and setup.
+  Never send an app's request to TS as a shortcut. If Go cannot answer one yet, stop and tell the owner.
+- Do not touch what runs today. An app moves to Go only when the owner says so, and only the owner moves it back.
+- Prove it on the real saved pages, tabs and pop-ups, live next to Go. Sample data alone is not proof.
+- Never merge, deploy or publish without the owner's yes for that one time.
+- No app names, page names or tenant-specific cases in the code. This repo is public: no real app data in it.

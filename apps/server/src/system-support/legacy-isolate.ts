@@ -28,7 +28,7 @@
 import ivm from 'isolated-vm';
 import {randomBytes} from 'node:crypto';
 import {buildSync} from 'esbuild';
-import {checkScriptCode,takeSandboxSlotNow,withSandboxSlot,SANDBOX_MEMORY_MB,
+import {checkScriptCode,compiledSlot,takeSandboxSlotNow,withSandboxSlot,SANDBOX_MEMORY_MB,
  SANDBOX_TIMEOUT_MS} from './script-sandbox.js';
 
 /** Steps one action may take: each one is a pass of the code. */
@@ -158,11 +158,13 @@ const PRELUDE=`(function () {
  return true;
 })()`;
 
+let preludeSource:string|null=null;
 function preludeText():string{
+ if(preludeSource!==null)return preludeSource;
  const lines=(names:readonly string[],call:'value'|'step')=>names.map(name=>
   ' $.'+name+' = function () { return '+call+'('+JSON.stringify(name)
   +', Array.prototype.slice.call(arguments)); };').join('\n');
- return PRELUDE.replace('@@LIBRARY@@',()=>formulaLibrary())
+ return preludeSource=PRELUDE.replace('@@LIBRARY@@',()=>formulaLibrary())
   .replace('@@READS@@',()=>lines(READS,'value'))
   .replace('@@STEPS@@',()=>lines(STEPS,'step'));
 }
@@ -200,6 +202,29 @@ ${'@@PASS@@'}
  catch (error) { return JSON.stringify({ok: false, error: {message: String(
   error && error.message ? error.message : 'The action failed')}}); }
  return JSON.stringify({ok: true, value: out === undefined ? null : out});
+})()`;
+
+/**
+ * Several of those at once, each on its own: one that fails gives its error and the others still
+ * answer. Every entry starts with no step taken, exactly as in an isolate of its own.
+ */
+const BATCH_DRIVER=`(function () {
+ var entries = [@@ENTRIES@@];
+ var answers = [];
+ for (var at = 0; at < entries.length; at += 1) {
+  globalThis.__une_memo = [];
+  globalThis.__une_calls = 0;
+  globalThis.__une_need = null;
+  if (globalThis.__une_random_reset) globalThis.__une_random_reset();
+  try {
+   var out = entries[at]()(__une_scope);
+   answers.push(JSON.stringify({ok: true, value: out === undefined ? null : out}));
+  } catch (error) {
+   answers.push(JSON.stringify({ok: false, error: {message: String(
+    error && error.message ? error.message : 'The action failed')}}));
+  }
+ }
+ return JSON.stringify(answers);
 })()`;
 
 /** What the module text of a page (published as code files) exports. */
@@ -249,7 +274,7 @@ const DESCRIBE=`(function () {
    described.recordSets.push({key: String(set.key), object: String(set.object),
     parent: set.parent && typeof set.parent === 'object'
      ? {key: String(set.parent.key), field: String(set.parent.field)} : null,
-    fields: Array.isArray(set.fields) ? set.fields.map(String) : null});
+    fields: Array.isArray(set.fields) ? set.fields.map(String) : null, text: String(set.criteria)});
   }
  return JSON.stringify(described);
 })()`;
@@ -318,11 +343,29 @@ type Answer={ok?:boolean;value?:unknown;need?:{index:number;method:string;args:u
  error?:{message?:string}};
 type Memo=Array<{m:string;a:string;v:unknown}>;
 
+type OpenOptions=Pick<LegacyRunOptions,'code'|'host'|'timeoutMs'|'memoryMb'|'filename'>;
+/**
+ * Compile text in an isolate. V8's code cache of the first compile is kept (per text, as
+ * script-sandbox.ts does for a page module), so later isolates skip the parse.
+ */
+function compileKept(isolate:ivm.Isolate,text:string,filename:string):ivm.Script{
+ const slot=compiledSlot(text);
+ const script=isolate.compileScriptSync(text,slot.cached
+  ?{filename,cachedData:new ivm.ExternalCopy(slot.cached) as never}
+  :{filename,produceCachedData:true});
+ if(!slot.cached){
+  // Copied out as plain bytes and released: a live ExternalCopy keeps the isolate's thread alive.
+  const produced=(script as unknown as {cachedData?:{copy:()=>ArrayBuffer;release?:()=>void}}).cachedData;
+  if(produced){slot.cached=produced.copy();produced.release?.();}
+ }
+ return script;
+}
+
 /**
  * One isolate for the whole run: it is disposed when the action ends (a timeout disposes it
  * from the host's clock, so a loop that starts after an `await` stops too).
  */
-function openIsolate(options:LegacyRunOptions){
+function openIsolate(options:OpenOptions){
  const isolate=new ivm.Isolate({memoryLimit:options.memoryMb??SANDBOX_MEMORY_MB});
  const context=isolate.createContextSync();
  context.global.setSync('__une_read',new ivm.Reference((method:unknown,argsJson:unknown)=>{
@@ -338,10 +381,15 @@ function openIsolate(options:LegacyRunOptions){
    return JSON.stringify({ok:false,error:{message:error instanceof Error?error.message:String(error)}});
   }
  }));
- isolate.compileScriptSync(preludeText(),{filename:'une-legacy-sandbox'})
-  .runSync(context,{timeout:options.timeoutMs??SANDBOX_TIMEOUT_MS});
- if(options.code)isolate.compileScriptSync(options.code,{filename:options.filename??'page code'})
-  .runSync(context,{timeout:options.timeoutMs??SANDBOX_TIMEOUT_MS});
+ try{
+  compileKept(isolate,preludeText(),'une-legacy-sandbox')
+   .runSync(context,{timeout:options.timeoutMs??SANDBOX_TIMEOUT_MS});
+  if(options.code)compileKept(isolate,options.code,options.filename??'page code')
+   .runSync(context,{timeout:options.timeoutMs??SANDBOX_TIMEOUT_MS});
+ }catch(error){
+  try{isolate.dispose();}catch{/* already stopped */}
+  throw error;
+ }
  return {isolate,context};
 }
 
@@ -382,6 +430,40 @@ export function runLegacyValue(options:LegacyRunOptions):unknown{
   throw error;
  }finally{
   try{isolate.dispose();}catch{/* a timeout already stopped it */}
+  release?.();
+ }
+}
+
+/** What one entry of a batch gave: its value, or why it failed. */
+export type LegacyAnswer={ok:true;value:unknown}|{ok:false;error:string};
+/**
+ * Several values of the SAME code in ONE isolate (the criteria of a page's record sets). A till
+ * page holds about thirty sets: an isolate each was thirty compiles of the whole page after every
+ * tap, on the server's main thread, so every other request waited for them too. Here the page is
+ * loaded once and the entries run on the isolate's own thread.
+ */
+export async function runLegacyValues(options:OpenOptions&{entries:readonly string[]}):Promise<LegacyAnswer[]>{
+ if(!options.entries.length)return [];
+ const timeout=options.timeoutMs??SANDBOX_TIMEOUT_MS;
+ const release=takeSandboxSlotNow();
+ let isolate:ivm.Isolate|undefined;
+ try{
+  const opened=openIsolate(options);
+  isolate=opened.isolate;
+  const script=await isolate.compileScript(BATCH_DRIVER.replace('@@ENTRIES@@',()=>
+   options.entries.map(entry=>'function () { return ('+entry+'); }').join(',\n')),{filename:'une-legacy-sandbox'});
+  const texts=JSON.parse(String(await script.run(opened.context,{timeout,copy:true}))) as string[];
+  return texts.map(text=>{
+   const answer=answerOf(text);
+   return answer.ok===true?{ok:true as const,value:answer.value}
+    :{ok:false as const,error:answer.error?.message||'The action failed'};
+  });
+ }catch(error){
+  if(error instanceof Error&&stopped.test(error.message))
+   throw new Error('The action took too long and was stopped');
+  throw error;
+ }finally{
+  try{isolate?.dispose();}catch{/* a timeout already stopped it */}
   release?.();
  }
 }
@@ -439,8 +521,10 @@ export type IsolatedAction={key:string;component:string;event:string;data:boolea
 
 /** The module's exports as the page runtime reads them: grouped by component, or flat. */
 export type IsolatedModule={actions:Record<string,unknown>;
- recordSets:Array<{key:string;object:string;parent?:{key:string;field:string};fields?:string[];
- criteria:(scope:unknown)=>unknown}>};
+ recordSets:Array<{key:string;object:string;parent?:{key:string;field:string};fields?:string[];text?:string;
+ criteria:(scope:unknown)=>unknown}>;
+ /** The criteria of several record sets (by position), worked out in one isolate. */
+ criteriaOf:(scope:unknown,positions:readonly number[])=>Promise<LegacyAnswer[]>};
 
 const moduleCode=(code:string)=>'var module = { exports: {} };\nvar exports = module.exports;\n'
  +code+'\nglobalThis.__une_exports = module.exports;';
@@ -453,7 +537,9 @@ const moduleCode=(code:string)=>'var module = { exports: {} };\nvar exports = mo
 export async function loadIsolatedModule(code:string,filename='page code'):Promise<IsolatedModule>{
  checkScriptCode(code,filename);
  const shape=describeModule(code,filename);
- const module:IsolatedModule={actions:{},recordSets:[]};
+ const module:IsolatedModule={actions:{},recordSets:[],
+  criteriaOf:(scope,positions)=>runLegacyValues({code:moduleCode(code),host:legacyHost(scope),filename,
+   entries:positions.map(at=>'__une_exports.recordSets['+at+'].criteria')})};
  for(const entry of shape.entries){
   const action:IsolatedAction={key:entry.key,component:entry.component,event:entry.event,
    data:entry.data,reads:entry.reads,writes:entry.writes,ui:entry.ui,js:entry.js,
@@ -469,7 +555,7 @@ export async function loadIsolatedModule(code:string,filename='page code'):Promi
  shape.recordSets.forEach((set,index)=>{
   module.recordSets.push({key:String(set.key),object:String(set.object),
    ...(set.parent?{parent:{key:set.parent.key,field:set.parent.field}}:{}),
-   ...(set.fields?{fields:set.fields}:{}),
+   ...(set.fields?{fields:set.fields}:{}),text:String(set.text??''),
    criteria:(scope:unknown)=>runLegacyValue({code:moduleCode(code),
     entry:'__une_exports.recordSets['+index+'].criteria',host:legacyHost(scope),filename})});
  });
@@ -479,12 +565,12 @@ export async function loadIsolatedModule(code:string,filename='page code'):Promi
 type ModuleEntry={path:string[];group:string;part:string;flat:boolean;key:string;component:string;
  event:string;data:boolean;reads:string[];writes:string[];ui:string[];js:string};
 type ModuleShape={entries:ModuleEntry[];
- recordSets:Array<{key:string;object:string;parent:{key:string;field:string}|null;fields:string[]|null}>};
+ recordSets:Array<{key:string;object:string;parent:{key:string;field:string}|null;fields:string[]|null;text:string}>};
 
 /** Run the module once and read what it exports (no host value is in there). */
 function describeModule(code:string,filename:string):ModuleShape{
  const release=takeSandboxSlotNow();
- const loaded=openIsolate({entry:'null',host:{read:(method)=>{
+ const loaded=openIsolate({host:{read:(method)=>{
   throw new Error('The page module reads nothing when it loads ('+method+')');
  },step:async()=>{throw new Error('The page module runs no step when it loads')}}});
  const {isolate,context}=loaded;

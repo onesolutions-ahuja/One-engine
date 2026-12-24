@@ -20,7 +20,8 @@ import {COMPONENT_VALUES} from '../../../../../server/src/expression-engine/Page
 import {isConnected} from '../../../../../server/src/expression-engine/FormulaConnections.js';
 import {getTenantBrand} from '../../../component-libraries/shared/TenantBrand.js';
 import {USER_FIELDS,type PageReference} from '../../../../../server/src/expression-engine/PageReferences.js';
-import {optimisticIdPrefix} from '../PageRuntime/optimisticIds';
+import {hasExcelWildcardCriteria} from '../../../../../server/src/expression-engine/FormulaWildcard.js';
+import {isOptimisticId,optimisticIdPrefix} from '../PageRuntime/optimisticIds';
 import {startTap} from './pageTimings';
 import {noteOwnBatch} from './liveChanges';
 import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,onFormulaCompilerReady,sessionValue,tenantValue,companySettingsKnown,permissionValue} from './formulaText';
@@ -109,6 +110,9 @@ export type PageCodeHost={
  shownRows?(object:string):string[];
  /** The record this screen was opened for (SCREEN(page, popup, recordId)), if any. */
  recordId?():string;
+ /** This page hears saves made elsewhere (the live stream is open). When it does not, a tap's
+  * answer brings every held set again, not only those over what the tap changed. */
+ live?():boolean;
  /** Local copy of the held rows (localCopy.ts): drawn at page open while the server answers. */
  local?:{key():string|null;read<T>(key:string):Promise<T|undefined>;write(key:string,value:unknown):void};
 };
@@ -162,13 +166,33 @@ class HeldSets extends Map<string,{rows:Row[];complete:boolean}>{
 /** Tests: forget the rows shared between screens. */
 export function forgetSharedSets(){sharedSets.clear();}
 
+/**
+ * Saves whose popup is already open (Pay opens at once and saves behind). What that popup reads must
+ * have the save in it - the total to pay is worked out by the tap that opened it - so its requests
+ * wait for these. Null: nothing to wait for.
+ */
+const savesBehind=new Set<Promise<void>>();
+export const saveBehindPopup=():Promise<void>|null=>savesBehind.size?Promise.all([...savesBehind]).then(()=>undefined):null;
+/** Requests that start once `before` is over. */
+export const requestAfter=(before:Promise<void>|null,request:Request):Request=>{
+ if(!before)return request;
+ let over=false;
+ void before.then(()=>{over=true;});
+ return async(path,init)=>{if(!over)await before;return request(path,init);};
+};
+
 export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  const sets=new HeldSets(code,host);
  /** Taps sent and not yet answered, in tap order. An answer is the saved state up to its own
   * tap: the predictions of taps still waiting are put back on top, so fast taps never step
   * back (5, 6, 7, 8 never shows 5 again) and the next tap counts from the newest number. */
  const waitingTaps:Array<{seq:number;scope:Scope|null}>=[];
- let tapSeq=0,answeredSeq=0;
+ let tapSeq=0;
+ /** The newest tap whose answer brought each set: an answer carries only the sets over what its own
+  * tap changed, so an older answer arriving late still brings the sets the newer one did not. */
+ const answeredSeq=new Map<string,number>();
+ /** Taps answered and saved so far (a failed tap asks: did another one save since I was made?). */
+ let savedTaps=0;
  /** Provisional Id -> saved Id, once a tap's new row is saved (a later tap may still name it). */
  const savedIds=new Map<string,string>();
  const savedId=(id:string)=>savedIds.get(id)??id;
@@ -212,6 +236,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  const shownCoverage=new Map<string,ReadonlySet<string>>();
  /** Objects held only because shown rows point at them (`@shown:CartLine.Product`). */
  const lookupObjects=new Set(code.recordSets.filter(set=>set.parent?.key.startsWith(SHOWN_ROWS)&&set.parent.key.includes('.')).map(set=>set.object));
+ /** Sets held for the records shown rows point at, and what hangs on them: never in a tap's answer. */
+ const lookupSets=new Set(code.recordSets.filter(set=>set.parent?.key.startsWith(SHOWN_ROWS)&&set.parent.key.includes('.')).map(set=>set.key));
+ for(let size=-1;size!==lookupSets.size;){
+  size=lookupSets.size;
+  for(const set of code.recordSets)if(set.parent&&lookupSets.has(set.parent.key))lookupSets.add(set.key);
+ }
  /** This Id was asked for with the rows on screen and came back without a record. */
  const coveredMissing=(object:string,id:string):boolean=>{
   let covered=false;
@@ -349,6 +379,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   readonly effects:Effect[]=[];
   readonly stateChanges:Record<string,unknown>=Object.create(null);
   private created=0;
+  /** An empty answer was assumed that only the server can confirm: the tap is always sent. */
+  unsure=false;
   constructor(readonly mode:'display'|'tap',private readonly ev:Row={},readonly row:Row={},private readonly batch=''){}
   get sessionId(){return host.sessionId();}
   now(){return new Date();}
@@ -474,8 +506,9 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     // The page read the record this row points at and there is none (or none this user may see).
     if(coveredMissing(object,String(byId[1]??''))&&!this.overlay.get(object)?.has(String(byId[1])))return [];
     const row=this.current(object,String(byId[1]??''),true);
-    return row&&rowMatches(row,criteria)?[row]:[];
+    return row?this.matching(object,[row],criteria):[];
    }
+   if(this.noneCanMatch(object,criteria))return [];
    for(const set of code.recordSets){
     if(set.object!==object)continue;
     const held=sets.get(set.key);
@@ -496,10 +529,53 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     const merged=new Map<string,Row>();
     for(const row of held.rows)merged.set(String(row.Id),row);
     for(const [id,row] of local??[]){if(row)merged.set(id,row);else merged.delete(id);}
-    return [...merged.values()].filter(row=>rowMatches(row,criteria))
+    return this.matching(object,[...merged.values()],criteria)
      .sort((a,b)=>String(a.CreatedAt??'').localeCompare(String(b.CreatedAt??'')));
    }
    return notHeld('Rows of '+object+' are not on this page',object,criteria);
+  }
+  /**
+   * Rows of a parent that cannot exist: "none" (no open cart yet) is no record's Id, and a blank one
+   * has no rows on a page that holds the children of its own parents only. Such a lookup used to
+   * send the first item and every Pay to the server before anything moved on screen.
+   */
+  private noneCanMatch(object:string,criteria:Criteria):boolean{
+   return criteria.some(([field,value])=>{
+    const held=code.recordSets.filter(set=>set.object===object&&set.parent?.field===field&&field!=='Id');
+    if(!held.length)return false;
+    const id=String(value??'');
+    if(id)return !hasExcelWildcardCriteria(id)&&!isRecordId(id)&&!isOptimisticId(id);
+    // Blank: a saved row may still have lost its parent, so the server is asked all the same.
+    if(this.mode!=='tap'||!held.some(set=>{const parent=byKey.get(set.parent!.key);
+     return parent&&parent.object!==object&&sets.get(set.key)?.complete&&sets.get(parent.key)?.complete;}))return false;
+    this.unsure=true;
+    return true;
+   });
+  }
+  /** Rows meeting `criteria`. One across a lookup (Product.AgeRestricted) is read from the record
+   * the row points at, when this page holds it; else the server answers. */
+  private matching(object:string,rows:Row[],criteria:Criteria):Row[]{
+   const own=criteria.filter(([field])=>!field.includes('.')),across=criteria.filter(([field])=>field.includes('.'));
+   const found=rows.filter(row=>rowMatches(row,own));
+   if(!across.length)return found;
+   return found.filter(row=>rowMatches({...row,...Object.fromEntries(across.map(([field])=>[field,this.across(object,row,field)]))},across));
+  }
+  /** One value across a lookup of a held row. */
+  private across(object:string,row:Row,path:string):unknown{
+   const known=fieldValue(row,path);
+   if(known!==undefined)return known;
+   const [lookup,field,...more]=path.split('.');
+   const id=savedId(String(row[lookup]??''));
+   if(!id)return '';
+   if(!more.length){
+    for(const rowsOf of this.overlay.values()){const mine=rowsOf.get(id);if(mine&&Object.prototype.hasOwnProperty.call(mine,field))return mine[field];}
+    for(const set of code.recordSets){
+     const record=sets.get(set.key)?.rows.find(item=>item.Id===id);
+     // A field without a value is not in the row; one the page's code never names is not sent at all.
+     if(record){touch(set.object);return record[field]??'';}
+    }
+   }
+   return notHeld(object+'.'+path+' is not on this page',object,[[path,'']]);
   }
   /** COUNTIFS / SUMIFS / … as the page code writes them: $.count(Object, where), $.sum(Object, field, where). */
   count(object:string,where:unknown){return this.agg('COUNTIFS',object,'',where);}
@@ -599,11 +675,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  const display=new Scope('display');
  const formulaCache=new Map<string,(row:Row,rows?:readonly Row[])=>unknown>();
  /** Held rows after a tap's simulated writes. */
- const applyOverlay=(scope:Scope,overlay:Scope['overlay']=scope.overlay)=>{
+ const applyOverlay=(scope:Scope,overlay:Scope['overlay']=scope.overlay,seq=Infinity)=>{
   for(const set of code.recordSets){
    const local=overlay.get(set.object);
    const held=sets.get(set.key);
-   if(!local||!held)continue;
+   // A set a later tap's answer already brought has this tap's save in it.
+   if(!local||!held||seq<(answeredSeq.get(set.key)??0))continue;
    const criteria=toPairs(set.criteria(scope));
    const rows=new Map(held.rows.map(row=>[String(row.Id),row]));
    for(const [id,row] of local){
@@ -618,7 +695,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   new Map([...rows].map(([id,row])=>[savedId(id),row&&Object.fromEntries(Object.entries(row).map(([key,value])=>[key,mapValue(value)]))]))]));
  /** Put the predictions of taps still waiting (after `seq`) back on top of the held rows. */
  const reapplyWaiting=(seq:number)=>{
-  for(const item of waitingTaps)if(item.seq>seq&&item.scope)applyOverlay(item.scope,savedOverlay(item.scope));
+  for(const item of waitingTaps)if(item.seq>seq&&item.scope)applyOverlay(item.scope,savedOverlay(item.scope),item.seq);
  };
  /** This tap's new rows, saved: provisional Id -> saved Id (per Object, in the order made). */
  const noteSavedIds=(predicted:readonly RecordChange[],saved:readonly RecordChange[])=>{
@@ -650,6 +727,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   timeZone:businessTimeZone()});
 
  let tapGate:Promise<void>=Promise.resolve();
+ /** Reads of the held sets, in the order they were sent, and the newest read (or tap) that brought each set. */
+ let setReads=0;
+ const readSeqOf=new Map<string,number>();
+ /** The read of a few Objects under way (readObjects), and what is asked for after it. */
+ let partRead:Promise<void>|null=null,partNext:Promise<void>|null=null;
+ const partNames=new Set<string>();
  const api={
   code,
   /** The page reads @ThisPage.Till: this device must be set up as a Till. */
@@ -762,7 +845,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    const reread=new Set(withoutRows.map(name=>name.toLowerCase()));
    await Promise.all([
     refreshTotals(names),
-    code.recordSets.some(set=>reread.has(String(set.object).toLowerCase()))?this.loadSets():Promise.resolve()
+    code.recordSets.some(set=>reread.has(String(set.object).toLowerCase()))?readObjects(withoutRows):Promise.resolve()
    ]);
   },
   /** Saved rows pushed live: update the held rows in place (totals over them redraw at once). */
@@ -813,8 +896,28 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    }finally{release();}
   },
  };
+ /** Read the sets over these Objects only (saved by a popup, a Flow, another screen). One read at
+  * a time: what is asked meanwhile is one more read after it. */
+ function readObjects(objects:readonly string[]):Promise<void>{
+  // A full read is under way: one more after it has everything.
+  if(fullRead?.session===host.sessionId())return api.loadSets();
+  objects.forEach(object=>partNames.add(object));
+  if(partNext)return partNext;
+  const run=()=>{
+   partNext=null;
+   const names=[...partNames];partNames.clear();
+   const reading=readSets('',{objects:names});
+   const over=()=>{if(partRead===reading)partRead=null;};
+   partRead=reading;
+   reading.then(over,over);
+   return reading;
+  };
+  if(!partRead)return run();
+  return partNext=partRead.catch(()=>undefined).then(run);
+ }
  /** Read the held rows (one request) and draw them when they changed. */
- async function readSets(rowObject:string,options?:{shownOnly?:boolean;shown?:Record<string,string[]>}):Promise<void>{
+ async function readSets(rowObject:string,options?:{shownOnly?:boolean;shown?:Record<string,string[]>;objects?:readonly string[]}):Promise<void>{
+  const readSeq=++setReads;
   const localKey=host.local?.key()??null;
   // Page open: the held rows from last time show at once (taps and totals work at once too).
   if(localKey&&!sets.size)void host.local!.read<{sets:Record<string,{rows:Row[];complete:boolean}>;coverage:Record<string,string[]>}>(localKey)
@@ -829,7 +932,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   const bundled=[...asked.entries()].slice(0,500);
   for(const [key] of bundled)asked.delete(key);
   const sending=post<{ok:boolean;sets:ServerResult['sets'];values?:unknown[]}>('/page-code/sets',{...host.build,request,
-   ...(options?.shownOnly?{shownOnly:true}:{}),...(bundled.length?{aggregates:bundled.map(([,item])=>item)}:{})});
+   ...(options?.shownOnly?{shownOnly:true}:{}),...(options?.objects?{objects:options.objects}:{}),...(bundled.length?{aggregates:bundled.map(([,item])=>item)}:{})});
   setsLoading=sending;
   let answer:{ok:boolean;sets:ServerResult['sets'];values?:unknown[]};
   try{answer=await sending;}
@@ -839,6 +942,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   if(bundled.length)changed(bundled.map(([,item])=>item.object));
   // The page moved to another session (a new sale) meanwhile: its own read brings its rows.
   if(!options?.shownOnly&&host.sessionId()!==request.sessionId)return;
+  // An older read answered after a newer one: its rows are not newer than what is held.
+  for(const key of Object.keys(answer.sets??{}))if((readSeqOf.get(key)??0)>readSeq)delete answer.sets[key];else readSeqOf.set(key,readSeq);
   // The rows this screen already shows (shared by the screen that opened it, or kept from
   // last time) and the server's are the same: nothing to redraw.
   const same=Object.entries(answer.sets??{}).every(([key,value])=>{
@@ -863,7 +968,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    let tap=new Scope('tap',event,record,batch);
    const timing=startTap(host.page??'',key);
    let predicted=false;
-   const before=new Map(sets);
+   const before=new Map(sets),savedBefore=savedTaps;
    // Nothing in it for the server to save or read (IF(company setting, SCREEN(a), SCREEN(b))): it runs here only.
    const hereOnly=!action.server&&!action.data&&!action.reads.length;
    for(let waited=false;;waited=true){
@@ -885,7 +990,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    // this screen does not hold (COUNTIFS on another Object, say) runs on the server instead.
    // A saving action whose prediction ran in full and saved nothing (its IF took a branch with
    // no save) is screen-only for this tap too: it switches at once instead of waiting for the server.
-   const nothingSaved=Boolean(action.data)&&predicted&&!tap.changes.length;
+   const nothingSaved=Boolean(action.data)&&predicted&&!tap.unsure&&!tap.changes.length;
    // An action that writes a value the server keeps (a hidden field, PAGEVALUE) is always
    // sent: the change still shows at once, and the server's copy is never behind the screen's.
    if(!action.server&&(!action.data||nothingSaved)&&(predicted||!action.reads.length)){
@@ -907,8 +1012,17 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    const seq=++tapSeq;
    waitingTaps.push({seq,scope:predicted?tap:null});
    const answered=()=>{const index=waitingTaps.findIndex(item=>item.seq===seq);if(index>=0)waitingTaps.splice(index,1);};
-   const saving=post<ServerResult>('/page-code/execute',{...host.build,key,request:requestFor(event,rowObject),
+   // Later than every read sent so far, earlier than the next one.
+   const sentAfter=setReads+0.5;
+   // Without the live stream this page only learns of other screens' saves from its own answers.
+   const all=host.live&&!host.live()?{allSets:true}:{};
+   const saving=post<ServerResult>('/page-code/execute',{...host.build,key,...all,request:requestFor(event,rowObject),
     live:predicted&&tap.changes.length?{batch,changes:tap.changes}:{batch}});
+   let saved:()=>void=()=>undefined;
+   if(early.length){
+    const behind=new Promise<void>(resolve=>{saved=resolve;});
+    savesBehind.add(behind);void behind.then(()=>savesBehind.delete(behind));
+   }
    if(predicted){
     applyOverlay(tap);changed();
     io.show({changes:tap.changes,state:{...tap.stateChanges},optimistic:batch});
@@ -925,16 +1039,21 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     for(let round=0;result.needs&&round<5;round++){
      if(!io.device)throw Error(result.needs.name+' is not available here');
      device[result.needs.key]=await io.device(result.needs);
-     result=await post<ServerResult>('/page-code/execute',{...host.build,key,request:{...requestFor(event,rowObject),device},live:{batch}});
+     result=await post<ServerResult>('/page-code/execute',{...host.build,key,...all,request:{...requestFor(event,rowObject),device},live:{batch}});
     }
     if(result.needs)throw Error('Too many device steps in one action');
    }
    catch(error){result={ok:false,error:error instanceof Error?error.message:'The save failed',changes:[],state:{},effects:[],sets:{}};}
    answered();
+   saved();
    if(!result.ok){
     // Undo the screen change: the held rows and lists go back to what SQL has
     // (taps made after this one keep their predictions until their own answers).
-    if(predicted){sets.clear();for(const [k,v] of before)sets.set(k,v);reapplyWaiting(seq);changed();}
+    if(predicted){
+     sets.clear();for(const [k,v] of before)sets.set(k,v);reapplyWaiting(seq);changed();
+     // `before` is from when this tap was made: what other taps saved since is read again.
+     if(savedTaps!==savedBefore)void api.loadSets().catch(reportedAs('Record sets did not load'));
+    }
     io.show({changes:[],state:{},failed:true,replaces:predicted?batch:undefined});
     if(early.length)await io.effects([{name:'CLOSESCREEN',args:[]}]).catch(()=>undefined);
     throw Error(result.error||'The save failed; nothing was saved');
@@ -951,13 +1070,20 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
      if(popups.length)await io.effects(popups.map(()=>({name:'CLOSESCREEN',args:[]}))).catch(()=>undefined);
     }
    }
+   savedTaps++;
    if(predicted)noteSavedIds(tap.changes,result.changes);
    // An older answer arriving after a newer one never replaces the newer saved rows.
-   if(seq>answeredSeq){
-    answeredSeq=seq;
-    for(const [setKey,value] of Object.entries(result.sets))sets.set(setKey,value);
-    reapplyWaiting(seq);
+   for(const [setKey,value] of Object.entries(result.sets))if(seq>(answeredSeq.get(setKey)??0)){
+    answeredSeq.set(setKey,seq);
+    readSeqOf.set(setKey,Math.max(sentAfter,readSeqOf.get(setKey)??0));
+    sets.set(setKey,value);
    }
+   reapplyWaiting(seq);
+   // The prediction changed rows the server did not (it took another branch): what the page holds
+   // of them is a guess nobody saved, so those sets are read again.
+   const guessed=predicted?[...tap.overlay.keys()].filter(object=>code.recordSets.some(set=>set.object===object
+    &&sets.has(set.key)&&!lookupSets.has(set.key)&&!(set.key in result.sets))):[];
+   if(guessed.length)void readObjects(guessed).catch(reportedAs('Record sets did not load'));
    // Records the shown rows point at are not in the answer: the saved rows go into them here.
    for(const change of result.changes)if(lookupObjects.has(change.objectApiName))
     api.applyLiveRows(change.objectApiName,change.operation==='delete'?[]:[change.record],change.operation==='delete'?[String(change.record.Id??'')]:[]);

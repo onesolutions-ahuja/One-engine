@@ -27,6 +27,8 @@ import {trustedFormulaSession,type TrustedFormulaSession} from './formula-data-a
 import {permissionNames} from './tenant-formula-values.js';
 import {loadConnectionSnapshot} from './tenant-connections.js';
 import {withRecordReadScope} from './record-read-scope.js';
+import {dependentObjects,objectLinks,touchedObjects,type ObjectLinks} from './touched-objects.js';
+import {setupObject} from './setup-records.js';
 import {legacyExpression} from './legacy-isolate.js';
 import {randomUUID} from 'node:crypto';
 import {canHold,heldName,heldWrites,loadHeldValues,saveHeldValues,type HeldValues} from './page-session-values.js';
@@ -40,7 +42,7 @@ import type {NamedCredentialService} from './named-credential-service.js';
 
 type Actor={tenant_id:string;user_id:string};
 type Row=Record<string,unknown>;
-type Records=Pick<RecordEngine,'list'|'get'|'create'|'update'|'remove'>&Partial<Pick<RecordEngine,'createMany'|'updateMany'|'removeMany'>>;
+type Records=Pick<RecordEngine,'list'|'get'|'create'|'update'|'remove'>&Partial<Pick<RecordEngine,'createMany'|'updateMany'|'removeMany'|'primeAccess'>>;
 type Sql=Pick<SqlPersistence,'transaction'|'query'>;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const key=/^[A-Za-z][A-Za-z0-9_]{0,79}$/;
@@ -177,6 +179,8 @@ export class ServerScope{
  readonly effects:Array<{name:string;args:unknown[]}>=[];
  readonly stateChanges:Record<string,unknown>=Object.create(null);
  readonly written=new Set<string>();
+ /** Hand-written SQL ran ($.sql): it may have changed any record. */
+ ranSql=false;
  row:Row={};
  private eventRecord:Row={};
  constructor(private readonly records:Records,private readonly actor:Actor,readonly request:PageCodeRequest,
@@ -209,6 +213,7 @@ export class ServerScope{
   const db=this.services.db;
   if(!db)throw Error('$.sql is not available here');
   await this.flush();
+  this.ranSql=true;
   for(const object of [...this.reads.keys()].map(id=>id.split('\u0000')[0]))this.forget(object);
   const result=await db.query(text,params);
   return result.rows as Row[];
@@ -742,13 +747,118 @@ function withChildSets(code:ServerPageCode,first:(set:ServerPageCode['recordSets
  }
  return keys;
 }
-async function loadSets(scope:ServerScope,code:ServerPageCode,only?:ReadonlySet<string>,onlyKeys?:ReadonlySet<string>){
+type RecordSet=ServerPageCode['recordSets'][number];
+/** A set's own text and its parents': what its rows depend on besides the records themselves. */
+function setText(code:ServerPageCode,set:RecordSet):string{
+ const byKey=new Map(code.recordSets.map(item=>[item.key,item]));
+ const texts:string[]=[];
+ for(let at:RecordSet|undefined=set,hops=0;at&&hops<10;at=at.parent?byKey.get(at.parent.key):undefined,hops++)
+  texts.push(at.key,at.text??'');
+ return texts.join(' ');
+}
+// Packed or hand-edited code may name `$` anything: the method names are what is looked for.
+/** Follows the tapped row or what a person typed or picked: may differ at every tap. */
+const FOLLOWS_PAGE=/[\w$]\.(?:componentState|pageValue|component|property|event|f|m|carried)\(|[\w$]\.row\b/;
+/** Today's rows: another day at the next tap. */
+const FOLLOWS_CLOCK=/\.(?:TODAY|NOW|now)\(/;
+const FOLLOWS_STATE=/[\w$]\.state\(/;
+const FOLLOWS_DEVICE=/[\w$]\.(?:till|device)\(/;
+const FOLLOWS_PERSON=/[\w$]\.(?:session|tenant|permission)\(/;
+/**
+ * The held sets a tap's answer carries: those over an Object the action changed (whoever changed
+ * it: the action, a roll-up, a Flow), those whose criteria this tap may have moved, and the sets
+ * held for their rows. The others are what the page already has: another till's save reaches it
+ * through the live stream, as before. `undefined`: every set (what changed cannot be told).
+ */
+async function setsToRead(deps:Deps,actor:Actor,scope:ServerScope,code:ServerPageCode):Promise<Set<string>|undefined>{
+ // A callout or a pause ran outside this transaction, plain SQL ran inside it: both may have
+ // changed any record without this action seeing it.
+ if(!hasDatabase(deps.records)||scope.ranSql||scope.outside.answers.size)return undefined;
+ const touched=touchedObjects(await objectLinks(deps.db,actor.tenant_id),scope.written);
+ if(!touched)return undefined;
+ const moved=Object.keys(scope.stateChanges).length>0;
+ const device=touched.has('NamedDevice'),person=['User','StaffMember','Company'].some(name=>touched.has(name));
+ return withChildSets(code,set=>{
+  if(touched.has(set.object))return true;
+  const text=setText(code,set);
+  return FOLLOWS_PAGE.test(text)||FOLLOWS_CLOCK.test(text)||moved&&FOLLOWS_STATE.test(text)||device&&FOLLOWS_DEVICE.test(text)||person&&FOLLOWS_PERSON.test(text);
+ });
+}
+/** The record engine on a database (a test double has no totals). */
+const hasDatabase=(records:Records)=>typeof (records as {aggregate?:unknown}).aggregate==='function';
+/**
+ * Record Ids the criteria ask for (`Customer.Id = the record this screen was opened for`) and
+ * the Object each one is a record of. One popup page serves twenty boxes and holds a set per
+ * Object it might be opened for: all but one cannot match, and are not read at all.
+ */
+async function askedRecords(db:Sql,tenantId:string,links:ObjectLinks,criteria:ReadonlyArray<{object:string;criteria:Array<[string,unknown]>}>){
+ const ids=new Set<string>();
+ let asking=0;
+ for(const item of criteria){
+  const own=item.criteria.filter(([field,value])=>typeof value==='string'&&uuid.test(value)
+   &&(field==='Id'||links.lookups.get(item.object)?.has(field)));
+  if(own.length)asking++;
+  for(const [,value] of own)ids.add(String(value).toLowerCase());
+ }
+ // One set asking is read as before: knowing the Object first would only add a query.
+ if(asking<2)return null;
+ const {rows}=await db.query<{id:string;object_api:string}>(
+  'SELECT id::text AS id,object_api FROM md_records WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND is_deleted=false',[tenantId,[...ids]]);
+ return new Map(rows.map(row=>[row.id.toLowerCase(),row.object_api]));
+}
+/** No record can match: an Id that is no record (of this Object), a lookup to a record of another Object. */
+function cannotMatch(object:string,criteria:ReadonlyArray<readonly [string,unknown]>,links:ObjectLinks|null,
+ records:ReadonlyMap<string,string>|null):boolean{
+ const own=object.toLowerCase();
+ return criteria.some(([field,value])=>{
+  if(field==='Id'){
+   // As the database list decides it (QueryBuilder.ts): blank or not an Id is no record.
+   if(value===''||value===null||value===undefined)return true;
+   const id=String(value).toLowerCase();
+   if(typeof value!=='string'||hasExcelWildcardCriteria(id))return false;
+   if(!uuid.test(id))return true;
+   return records!==null&&!setupObject(object)&&(records.get(id)??'').toLowerCase()!==own;
+  }
+  const target=links?.lookups.get(object)?.get(field);
+  if(!target||typeof value!=='string'||!uuid.test(value))return false;
+  const found=records?.get(value.toLowerCase());
+  return found!==undefined&&found.toLowerCase()!==target.toLowerCase();
+ });
+}
+async function loadSets(scope:ServerScope,code:ServerPageCode,deps:Deps,actor:Actor,onlyKeys?:ReadonlySet<string>){
  const out:PageCodeResult['sets']={};
  const byKey=new Map(code.recordSets.map(set=>[set.key,set]));
+ const wanted=code.recordSets.filter(set=>!onlyKeys||onlyKeys.has(set.key));
+ // A set held for another set's rows needs those rows too, wanted themselves or not.
+ const needed=new Set<RecordSet>();
+ for(const set of wanted)for(let at:RecordSet|undefined=set;at&&!needed.has(at);at=at.parent?byKey.get(at.parent.key):undefined)needed.add(at);
+ // Every criteria is worked out first, together (one sandbox, not one per set).
+ const list=[...needed];
+ const answers=code.criteriaOf?await code.criteriaOf(scope,list.map(set=>code.recordSets.indexOf(set))):null;
+ const criteriaBy=new Map<string,Array<[string,unknown]>|Error>();
+ list.forEach((set,index)=>{
+  const answer=answers?.[index];
+  if(answer&&!answer.ok){criteriaBy.set(set.key,Error(answer.error));return;}
+  try{criteriaBy.set(set.key,toPairs(answer?answer.value:set.criteria(scope)));}
+  catch(error){criteriaBy.set(set.key,error instanceof Error?error:Error(String(error)));}
+ });
+ const links=hasDatabase(deps.records)&&list.length>1?await objectLinks(deps.db,actor.tenant_id):null;
+ const records=links?await askedRecords(deps.db,actor.tenant_id,links,list.flatMap(set=>{
+  const criteria=criteriaBy.get(set.key);
+  return Array.isArray(criteria)?[{object:set.object,criteria}]:[];
+ })):null;
+ const empty=(set:RecordSet)=>{
+  const criteria=criteriaBy.get(set.key);
+  return Array.isArray(criteria)&&cannotMatch(set.object,criteria,links,records);
+ };
+ // Read rights on every Object about to be listed: one query (each list still checks its own).
+ const listed=new Set(list.filter(set=>!empty(set)).map(set=>set.object));
+ if(listed.size>1)await deps.records.primeAccess?.(actor.tenant_id,actor.user_id,[...listed]);
  const load=async(setKey:string):Promise<{rows:Row[];complete:boolean}>=>{
   if(out[setKey])return out[setKey];
   const set=byKey.get(setKey)!;
-  const criteria=toPairs(set.criteria(scope));
+  const criteria=criteriaBy.get(setKey)!;
+  if(criteria instanceof Error)throw criteria;
   let parentIds:string[]|undefined;
   if(set.parent?.key.startsWith(SHOWN_ROWS)){
    // Held for the rows the page shows (the browser sends their Ids).
@@ -757,17 +867,16 @@ async function loadSets(scope:ServerScope,code:ServerPageCode,only?:ReadonlySet<
    const parent=await load(set.parent.key);
    parentIds=parent.rows.map(row=>String(row.Id??''));
   }
-  out[setKey]=await scope.loadSet(set.object,criteria,set.parent&&parentIds?{field:set.parent.field,ids:parentIds}:undefined);
+  out[setKey]=cannotMatch(set.object,criteria,links,records)?{rows:[],complete:true}
+   :await scope.loadSet(set.object,criteria,set.parent&&parentIds?{field:set.parent.field,ids:parentIds}:undefined);
   return out[setKey];
  };
  // Only the fields the page code reads are sent (an older build without the list: all).
- const used=(set:typeof code.recordSets[number],rows:Row[])=>{
+ const used=(set:RecordSet,rows:Row[])=>{
   if(!set.fields)return rows;
   const keep=new Set(set.fields.map(name=>name.toLowerCase()));
   return rows.map(row=>Object.fromEntries(Object.entries(row).filter(([name])=>keep.has(name.toLowerCase().split(/[^a-z0-9_]/)[0]))));
  };
- const wanted=code.recordSets.filter(set=>(!onlyKeys||onlyKeys.has(set.key))&&(!only||only.has(set.object)
-  ||Boolean(set.parent&&only.has(byKey.get(set.parent.key)?.object??''))));
  // Parents first; independent sets in parallel.
  await Promise.all(wanted.filter(set=>!set.parent).map(set=>load(set.key)));
  for(const set of wanted.filter(set=>set.parent))await load(set.key);
@@ -906,7 +1015,7 @@ export function rowMentionPaths(source:string):string[]{
  return [...new Set([...source.matchAll(/\$\.m\(\$\.row, "([A-Za-z][A-Za-z0-9_.]{0,400})"\)/g)].map(match=>match[1]!))].slice(0,50);
 }
 export async function executePageCodeAction(deps:Deps,actor:Actor,code:ServerPageCode,actionKey:string,
- request:PageCodeRequest,source:string,options:{carried?:Record<string,unknown>}={}):Promise<PageCodeResult>{
+ request:PageCodeRequest,source:string,options:{carried?:Record<string,unknown>;allSets?:boolean}={}):Promise<PageCodeResult>{
  const action=code.actions[actionKey];
  if(!action)return {ok:false,error:'This action is not part of the published page',changes:[],state:{},effects:[],sets:{}};
  const outside:OutsideAnswers={answers:new Map(),slept:0};
@@ -934,17 +1043,22 @@ export async function executePageCodeAction(deps:Deps,actor:Actor,code:ServerPag
     // Related values of the tapped row (@CartLine.Product.Name) are read here, with the
     // user's access: they used to be blank on the server (saved blank) while the screen showed them.
     await scope.loadRowMentions(rowMentionPaths(source),deps.db);
+    // Rights on every Object the action names, asked in one query before its steps ask them one by one.
+    if(new Set([...action.reads??[],...action.writes??[]]).size>1)
+     await deps.records.primeAccess?.(actor.tenant_id,actor.user_id,action.reads??[],action.writes??[]);
     await action.run(scope);
     await scope.flush();
     // What it wrote is kept, in this same transaction (a failed action keeps nothing).
     if(scope.held&&code.values)await saveHeldValues(deps.db,actor.tenant_id,family!,
      heldWrites(code.values.page,request.sessionId,scope.stateChanges,scope.effects,COMPONENT_VALUES,COMPONENT_PROPERTIES));
-    // All held sets: roll-ups and triggers can change Objects the action did not write.
+    // The sets over what this tap changed, roll-ups and Flows included (setsToRead).
     // Not the records the shown rows point at (products of the grid): a tap would read hundreds
     // of them again; the page keeps them current from the saved rows and live changes.
     const lookups=withChildSets(code,set=>isShownLookup(set.parent?.key));
-    const sets=scope.written.size?await loadSets(scope,code,undefined,
-     lookups.size?new Set(code.recordSets.filter(set=>!lookups.has(set.key)).map(set=>set.key)):undefined):{};
+    // `allSets`: this page has no live stream, so its own answers are how it learns of other screens' saves.
+    const readAgain=scope.written.size&&code.recordSets.length&&!options.allSets?await setsToRead(deps,actor,scope,code):undefined;
+    const sets=scope.written.size&&code.recordSets.length?await loadSets(scope,code,deps,actor,
+     new Set(code.recordSets.map(set=>set.key).filter(key=>!lookups.has(key)&&(!readAgain||readAgain.has(key))))):{};
     return {ok:true,changes:scope.changes,state:{...scope.stateChanges},effects:scope.effects,sets};
    })) as PageCodeResult;
   }catch(error){
@@ -1097,14 +1211,20 @@ export function planTotals(items:ReadonlyArray<TotalItem|null>):TotalPlan[]{
 /** All record sets of a page, for page open (with the page's first state). */
 /** `shownOnly`: just the sets held for the rows on screen (another category, a search):
  * the other sets did not change and are not read again. */
+/** `objects`: just the sets over these Objects, and the sets held for their rows (another part of
+ * the page, a popup, saved them). */
 export async function loadPageRecordSets(deps:Deps,actor:Actor,code:ServerPageCode,request:PageCodeRequest,
- options:{shownOnly?:boolean}={}){
+ options:{shownOnly?:boolean;objects?:readonly string[]}={}){
  if(!code.recordSets.length)return {};
  const scope=await scopeFor(deps,actor,request,{identity:setsNeedIdentity(code),connections:false});
  // The page names the shown rows that changed: only their sets are read (the others keep their rows).
+ const names=options.objects?new Set([...dependentObjects(await objectLinks(deps.db,actor.tenant_id),options.objects)]
+  .map(name=>name.toLowerCase())):null;
  const onlyKeys=options.shownOnly?withChildSets(code,set=>Boolean(set.parent?.key.startsWith(SHOWN_ROWS)
-  &&request.shown&&set.parent.key.slice(SHOWN_ROWS.length) in request.shown)):undefined;
- return deps.db.transaction(()=>withRecordReadScope(()=>loadSets(scope,code,undefined,onlyKeys)));
+  &&request.shown&&set.parent.key.slice(SHOWN_ROWS.length) in request.shown))
+  :names?withChildSets(code,set=>names.has(set.object.toLowerCase())):undefined;
+ if(onlyKeys&&!onlyKeys.size)return {};
+ return deps.db.transaction(()=>withRecordReadScope(()=>loadSets(scope,code,deps,actor,onlyKeys)));
 }
 
 /**

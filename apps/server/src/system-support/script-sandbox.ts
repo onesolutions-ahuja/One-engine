@@ -274,15 +274,14 @@ const MAX_COMPILED=50;
 /**
  * One slot per page module (the same text compiles once per build): the V8 code cache the first
  * compile made is kept and handed to every tap, so a tap only pays for the isolate and the run.
+ * Kept under the text itself, never a short hash of it: V8 only checks the text's length, so two
+ * pages that shared a hash would have run each other's code.
  */
-function compiledSlot(code:string):CompiledSlot{
- let hash=0;
- for(let at=0;at<code.length;at+=1)hash=(hash*31+code.charCodeAt(at))|0;
- const key=code.length+':'+hash;
- const hit=compiledCache.get(key);
+export function compiledSlot(code:string):CompiledSlot{
+ const hit=compiledCache.get(code);
  if(hit){hit.uses+=1;return hit;}
  const slot:CompiledSlot={uses:1};
- compiledCache.set(key,slot);
+ compiledCache.set(code,slot);
  if(compiledCache.size>MAX_COMPILED)compiledCache.delete(compiledCache.keys().next().value!);
  return slot;
 }

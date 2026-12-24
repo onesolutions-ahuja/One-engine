@@ -78,5 +78,5 @@ export async function serverCodeFromFiles(files:Record<string,string>,pageApi:st
    objectApiName:'',js:String(entryValue.js??entryValue.run),data:action.data,reads:action.reads,
    writes:action.writes,ui:action.ui});
  }
- return {serverCode:{actions:serverActions,recordSets:sets},actions,codeText};
+ return {serverCode:{actions:serverActions,recordSets:sets,criteriaOf:loaded.criteriaOf},actions,codeText};
 }

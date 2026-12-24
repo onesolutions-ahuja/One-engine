@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -15,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -83,6 +81,7 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/go/apps/{app}/report-principals", server.requireSession(server.handleReportPrincipals))
 	mux.HandleFunc("POST /api/go/apps/{app}/report-preview", server.requireSession(server.handleReportPreview))
 	mux.HandleFunc("GET /api/go/apps/{app}/report-catalog", server.requireSession(server.handleReportCatalog))
+	server.registerUIRoutes(mux)
 	return mux
 }
 
@@ -1011,47 +1010,22 @@ func (server *Server) handleWeb(writer http.ResponseWriter, request *http.Reques
 	server.serveWebBuild(writer, request, pkg, request.URL.Path, "/")
 }
 
-// serveWebBuild serves the Flutter web build (web/build/web) of a package.
-// base is where the app lives on this host; index.html's <base href> is
-// rewritten to it so assets load from the right path.
+// serveWebBuild serves the TS web build (web/) of a package: index.html and
+// app.<hash>.js / .css, each with a .gz beside it. base is where the app
+// lives on this host, written into index.html so its files load from there.
 func (server *Server) serveWebBuild(writer http.ResponseWriter, request *http.Request, pkg *tenantPackage, path string, base string) {
-	webDir := filepath.Join(pkg.dir, "web", "build", "web")
-	if info, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil || info.IsDir() {
-		http.NotFound(writer, request)
-		return
-	}
+	webDir := filepath.Join(pkg.dir, "web")
 	relative := strings.TrimPrefix(filepath.Clean("/"+path), "/")
 	full := filepath.Join(webDir, relative)
-	if relative == "" || !strings.HasPrefix(full, filepath.Clean(webDir)+string(os.PathSeparator)) {
-		full = filepath.Join(webDir, "index.html")
-		relative = "index.html"
-	}
-	if info, err := os.Stat(full); err != nil || info.IsDir() {
-		// SPA fallback.
-		full = filepath.Join(webDir, "index.html")
-		relative = "index.html"
-	}
-	content, err := os.ReadFile(full)
-	if err != nil {
-		http.NotFound(writer, request)
-		return
-	}
-	if relative == "index.html" && base != "/" {
-		content = baseHref.ReplaceAll(content, []byte(`<base href="`+base+`">`))
-	}
-	// The names of these files never change, and browsers and the network in
-	// front keep them for hours: their address changes with each build.
-	if build, err := os.Stat(filepath.Join(webDir, "main.dart.js")); err == nil {
-		stamp := "?v=" + strconv.FormatInt(build.ModTime().UnixNano(), 36)
-		switch relative {
-		case "index.html":
-			for _, name := range []string{"flutter_bootstrap.js", "go_device.js"} {
-				content = bytes.ReplaceAll(content, []byte(`src="`+name+`"`), []byte(`src="`+name+stamp+`"`))
-			}
-		case "flutter_bootstrap.js":
-			content = bytes.ReplaceAll(content, []byte(`"mainJsPath":"main.dart.js"`),
-				[]byte(`"mainJsPath":"main.dart.js`+stamp+`"`))
+	info, err := os.Stat(full)
+	if relative == "" || err != nil || info.IsDir() {
+		// A file of an older build that is gone must say so: the app's
+		// first page in its place would be read as code.
+		if filepath.Ext(relative) == ".js" || filepath.Ext(relative) == ".css" {
+			http.NotFound(writer, request)
+			return
 		}
+		full, relative = filepath.Join(webDir, "index.html"), "index.html"
 	}
 	contentType := mime.TypeByExtension(filepath.Ext(full))
 	if contentType == "" {
@@ -1059,12 +1033,34 @@ func (server *Server) serveWebBuild(writer http.ResponseWriter, request *http.Re
 	}
 	writer.Header().Set("Content-Type", contentType)
 	writer.Header().Set("X-Go-Publish-Version", fmt.Sprint(pkg.app.Version))
+	writer.Header().Set("X-Content-Type-Options", "nosniff")
 	if relative == "index.html" {
+		content, err := os.ReadFile(full)
+		if err != nil {
+			http.NotFound(writer, request)
+			return
+		}
 		writer.Header().Set("Cache-Control", "no-cache")
-	} else if strings.Contains(relative, "/assets/") || hashedAssetName(filepath.Base(relative)) {
+		_, _ = writer.Write(baseHref.ReplaceAll(content, []byte(`<base href="`+base+`">`)))
+		return
+	}
+	if hashedAssetName(filepath.Base(relative)) {
 		writer.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
-		writer.Header().Set("Cache-Control", "public, max-age=3600")
+		writer.Header().Set("Cache-Control", "no-cache")
+	}
+	writer.Header().Set("Vary", "Accept-Encoding")
+	if strings.Contains(request.Header.Get("Accept-Encoding"), "gzip") {
+		if content, err := os.ReadFile(full + ".gz"); err == nil {
+			writer.Header().Set("Content-Encoding", "gzip")
+			_, _ = writer.Write(content)
+			return
+		}
+	}
+	content, err := os.ReadFile(full)
+	if err != nil {
+		http.NotFound(writer, request)
+		return
 	}
 	_, _ = writer.Write(content)
 }

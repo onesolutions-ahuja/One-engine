@@ -103,7 +103,7 @@ func (server *Server) currentParentFilter(ctx context.Context, session Session,
 			return nil
 		}
 	}
-	if published || session.FamilyID() == "" {
+	if published || session.PageSessionID() == "" {
 		return nil
 	}
 	var matches []parent
@@ -122,7 +122,7 @@ func (server *Server) currentParentFilter(ctx context.Context, session Session,
 		}
 		result, err := server.services.Data.Query(ctx, session, Query{
 			ID: "session-parent:" + rule.relatedObject, Object: rule.relatedObject, AllFields: true,
-			Filter: &Filter{Operator: FilterEqual, Field: "SessionKey", Value: session.FamilyID()},
+			Filter: &Filter{Operator: FilterEqual, Field: "SessionKey", Value: session.PageSessionID()},
 			Limit:  sessionParentLimit,
 		})
 		if err != nil || result.Total > sessionParentLimit {

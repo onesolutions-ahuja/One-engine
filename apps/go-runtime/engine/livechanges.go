@@ -26,6 +26,10 @@ type liveEvent struct {
 	object   string
 	client   string
 	screen   string // a paired screen's device key
+	// The saved records, for the TS app's stream (webui.go).
+	ids       []string
+	count     int
+	operation string
 }
 
 type liveHub struct {
@@ -95,21 +99,43 @@ func (hub *liveHub) since(number int64, tenantID, client string) (liveAnswer, <-
 	return answer, hub.wake
 }
 
+// changesSince lists a tenant's saves one by one, for a stream; again is
+// true when some may have been missed.
+func (hub *liveHub) changesSince(number int64, tenantID string) (events []liveEvent, now int64, again bool, wake <-chan struct{}) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if number > 0 && (number < hub.lost || number > hub.number) {
+		return nil, hub.number, true, hub.wake
+	}
+	if number > 0 {
+		for _, event := range hub.events {
+			if event.number > number && event.tenantID == tenantID {
+				events = append(events, event)
+			}
+		}
+	}
+	return events, hub.number, false, hub.wake
+}
+
 // take reads one database notice.
 func (hub *liveHub) take(payload string) {
 	var notice struct {
-		Kind   string `json:"k"`
-		Tenant string `json:"t"`
-		Object string `json:"o"`
-		Client string `json:"c"`
-		Device string `json:"d"`
+		Kind   string   `json:"k"`
+		Tenant string   `json:"t"`
+		Object string   `json:"o"`
+		Client string   `json:"c"`
+		Device string   `json:"d"`
+		IDs    []string `json:"ids"`
+		Count  int      `json:"n"`
+		Op     string   `json:"op"`
 	}
 	if json.Unmarshal([]byte(payload), &notice) != nil || notice.Tenant == "" {
 		return
 	}
 	switch notice.Kind {
 	case "record":
-		hub.add(liveEvent{tenantID: notice.Tenant, object: notice.Object, client: notice.Client})
+		hub.add(liveEvent{tenantID: notice.Tenant, object: notice.Object, client: notice.Client,
+			ids: notice.IDs, count: notice.Count, operation: notice.Op})
 	case "screen":
 		hub.add(liveEvent{tenantID: notice.Tenant, screen: notice.Device})
 	}

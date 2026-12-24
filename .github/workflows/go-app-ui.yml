@@ -1,13 +1,17 @@
 name: GO app UI
 
-# The GO web and phone apps are Flutter: this is where that code is compiled and tested.
+# The Go server, and the phone app (Flutter; not part of Publish GO or the server).
 on:
   pull_request:
     paths:
       - 'apps/flutter/**'
       - 'apps/go-runtime/**'
-      - 'apps/server/src/go-codegen/**'
       - 'apps/server/src/go-converter/**'
+      - 'apps/server/src/page-compiler/standalone/**'
+      - 'apps/server/src/object-engine/**'
+      - 'apps/server/src/system-files/record-engine.ts'
+      - 'apps/server/src/system-support/*go*'
+      - 'apps/server/test/publishGo*'
       - 'apps/web/src/component-libraries/**'
       - '.github/workflows/go-app-ui.yml'
 
@@ -42,14 +46,6 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings
           flutter test
-      - name: Generated web app, built with the real widgets
-        if: always()
-        run: |
-          node apps/server/src/go-codegen/ci-sample.mjs /tmp/go-app
-          cd /tmp/go-app/web
-          flutter pub get
-          flutter analyze --no-fatal-infos --no-fatal-warnings
-          flutter build web --release
 
   go-server:
     runs-on: ubuntu-latest
@@ -79,3 +75,15 @@ jobs:
           go test ./...
         env:
           GO_PUBLISH_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/go_publish_test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Publish GO on a real database; Go and Node give the same answers
+        working-directory: apps/server
+        run: |
+          PGPASSWORD=postgres psql -h localhost -U postgres -c 'CREATE DATABASE go_parity_test'
+          node --import tsx --test test/publishGoSql.test.ts test/publishGoParity.test.ts
+        env:
+          METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/go_parity_test

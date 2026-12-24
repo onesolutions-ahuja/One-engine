@@ -4,7 +4,6 @@
 //   Postgres (throwaway) + platform schema/migrations
 //   -> seed tenant/user/role/permissions/objects/records
 //   -> convert (sample app, or a real PageBuilder export)
-//   -> codegen (generate + go vet + go build; Flutter skipped, fast)
 //   -> build + run the shared Go runtime (GO_PUBLISH_ROOT/DATABASE_URL/PORT)
 //   -> platform refresh token -> POST /api/go/auth/app/session
 //   -> POST /api/go/apps/{app}/pages/{page}/data  (assert: not 503, expect 200)
@@ -14,22 +13,19 @@
 //   node scripts/go-publish/e2e-local.mjs --export <file> # real export, e.g. Quidtill
 //   node scripts/go-publish/e2e-local.mjs --keep          # keep the temp folder
 //   node scripts/go-publish/e2e-local.mjs --page login    # page-data page override
-//   node scripts/go-publish/e2e-local.mjs --skip-codegen-build  # generate only, faster rerun
 //
 // Postgres: uses $DATABASE_URL when set (CI service container; the public
 // schema is dropped/rebuilt only with --reset or GO_E2E_RESET=1, so point
 // it at a throwaway database). Otherwise initdb's a throwaway cluster from
 // $PG_BIN_DIR, ~/workspace/tools/postgres/bin, or PATH. As root, Postgres
 // runs as user "nobody" (it refuses to run as root).
-// Go: $GO_BIN, ~/workspace/tools/go/bin/go, or PATH. Generated code needs
-// go1.24; GOTOOLCHAIN=auto lets an older local Go fetch/use the cached
-// 1.24 toolchain. No secrets: the only token is minted here for the
+// Go: $GO_BIN, ~/workspace/tools/go/bin/go, or PATH. No secrets: the only token is minted here for the
 // throwaway database and never printed.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
-  rmSync, symlinkSync, writeFileSync,
+  rmSync, writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
@@ -46,7 +42,6 @@ const argValue = (name) => {
 const EXPORT_PATH = argValue('--export');
 const PAGE_OVERRIDE = argValue('--page');
 const KEEP = args.includes('--keep');
-const SKIP_CODEGEN_BUILD = args.includes('--skip-codegen-build');
 const ALL_PAGES = args.includes('--all-pages');
 const RESET = args.includes('--reset') || process.env.GO_E2E_RESET === '1';
 
@@ -551,23 +546,6 @@ async function main() {
     }
     writeFileSync(join(publishRoot, 'tenants', TENANT_ID, 'apps', APP_ID, 'current.json'),
       JSON.stringify({ version: 1 }));
-
-    await step('codegen generate + go vet/build (flutter skipped)', async () => {
-      const { generate } = await import(join(REPO, 'apps/server/src/go-codegen/index.mjs'));
-      const { writeFiles } = await import(join(REPO, 'apps/server/src/go-codegen/build.mjs'));
-      const files = generate(pkg);
-      const outDir = join(workDir, 'generated');
-      writeFiles(files, outDir);
-      // Generated go.mod replace is repo-relative (./apps/go-runtime):
-      // link that path to the real runtime, as the codegen test does.
-      mkdirSync(join(outDir, 'apps'), { recursive: true });
-      symlinkSync(join(REPO, 'apps/go-runtime'), join(outDir, 'apps/go-runtime'), 'dir');
-      if (SKIP_CODEGEN_BUILD) return `${files.size} files (vet/build skipped)`;
-      const env = goEnv();
-      run(GO, ['vet', './...'], { cwd: outDir, env, envName: 'GO_BIN' });
-      run(GO, ['build', './...'], { cwd: outDir, env, envName: 'GO_BIN' });
-      return `${files.size} files`;
-    });
 
     const database = await step('postgres start', async () => {
       const started = await startPostgres(workDir);

@@ -249,6 +249,27 @@ func (native *nativeObject) filterSQL(filter *Filter, builder *sqlBuilder, tenan
 			return "true", nil
 		}
 	}
+	// A plain day on a Date/Time field is the whole day in UTC, as in the
+	// main server (QueryBuilder.ts): "= today" is every time of today.
+	if day, ok := filter.Value.(string); ok && meta.sqlType == "timestamptz" && wholeDayText.MatchString(day) {
+		// Bound only where used: Postgres refuses a parameter nobody reads.
+		start := func() string { return "(" + builder.bind(day) + "::date)::timestamp AT TIME ZONE 'UTC'" }
+		end := func() string { return "(" + builder.bind(day) + "::date + 1)::timestamp AT TIME ZONE 'UTC'" }
+		switch filter.Operator {
+		case FilterEqual:
+			return fmt.Sprintf("(%s >= %s AND %s < %s)", expression, start(), expression, end()), nil
+		case FilterNotEqual:
+			return fmt.Sprintf("(NOT (%s) OR %s < %s OR %s >= %s)", present, expression, start(), expression, end()), nil
+		case FilterLess:
+			return fmt.Sprintf("%s < %s", expression, start()), nil
+		case FilterLessEqual:
+			return fmt.Sprintf("%s < %s", expression, end()), nil
+		case FilterGreater:
+			return fmt.Sprintf("%s >= %s", expression, end()), nil
+		case FilterGreaterEq:
+			return fmt.Sprintf("%s >= %s", expression, start()), nil
+		}
+	}
 	switch filter.Operator {
 	case FilterEqual:
 		if isBlankValue(filter.Value) {
@@ -313,6 +334,61 @@ func (native *nativeObject) filterSQL(filter *Filter, builder *sqlBuilder, tenan
 	return "", &Error{Code: CodeValidation, Message: "Unsupported filter operator " + string(filter.Operator)}
 }
 
+// typeRelatedFilters copies a filter with the type of every field it reads
+// through a lookup (Basket.Total). One it cannot tell stays text.
+func (core *engineCore) typeRelatedFilters(ctx context.Context, session Session, object string, filter *Filter) (*Filter, error) {
+	if filter == nil {
+		return nil, nil
+	}
+	typed := *filter
+	if filter.Child != nil {
+		child, err := core.typeRelatedFilters(ctx, session, object, filter.Child)
+		if err != nil {
+			return nil, err
+		}
+		typed.Child = child
+	}
+	typed.Children = nil
+	for _, one := range filter.Children {
+		child, err := core.typeRelatedFilters(ctx, session, object, one)
+		if err != nil {
+			return nil, err
+		}
+		typed.Children = append(typed.Children, child)
+	}
+	if len(filter.RelationshipPath) == 0 {
+		return &typed, nil
+	}
+	rules, err := core.loadObjectRules(ctx, session, object, false)
+	if err != nil {
+		return nil, err
+	}
+	if rules == nil || rules.fields[filter.RelationshipPath[0]] == nil {
+		return &typed, nil
+	}
+	related := rules.fields[filter.RelationshipPath[0]].relatedObject
+	if related == "" {
+		return &typed, nil
+	}
+	relatedRules, err := core.loadObjectRules(ctx, session, related, false)
+	if err != nil {
+		return nil, err
+	}
+	if relatedRules != nil && relatedRules.fields[filter.Field] != nil {
+		switch relatedRules.fields[filter.Field].dataType {
+		case "number", "currency", "percent":
+			typed.relatedType = "numeric"
+		case "boolean":
+			typed.relatedType = "boolean"
+		case "date":
+			typed.relatedType = "date"
+		case "datetime":
+			typed.relatedType = "timestamptz"
+		}
+	}
+	return &typed, nil
+}
+
 func (native *nativeObject) leafExpression(filter *Filter, builder *sqlBuilder, tenantID string) (string, nativeField, bool) {
 	if len(filter.RelationshipPath) > 0 {
 		lookup := filter.RelationshipPath[0]
@@ -330,6 +406,11 @@ func (native *nativeObject) leafExpression(filter *Filter, builder *sqlBuilder, 
 			"md_record_field(%s, CASE WHEN md_record_field(%s, r.id, %s) ~ '^[0-9a-fA-F-]{36}$' THEN md_record_field(%s, r.id, %s)::uuid END, %s)",
 			builder.bind(tenantID), builder.bind(tenantID), builder.bind(lookup),
 			builder.bind(tenantID), builder.bind(lookup), builder.bind(filter.Field))
+		switch filter.relatedType {
+		case "numeric", "boolean", "date", "timestamptz":
+			// Compared as what it is: 10 is more than 9, not less.
+			return "NULLIF(" + expression + ", '')::" + filter.relatedType, nativeField{sqlType: filter.relatedType}, true
+		}
 		return expression, nativeField{sqlType: "text"}, true
 	}
 	return native.fieldExpression(filter.Field)
@@ -354,6 +435,8 @@ func blankOperatorValue(filter *Filter) bool {
 var (
 	uuidText = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	dateText = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
+
+	wholeDayText = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 )
 
 // valueFits reports whether the database can read the value as the field's type.
@@ -420,29 +503,28 @@ func excelWildcardToLike(pattern string) string {
 	return builder.String()
 }
 
-// recordAccessPredicate copies the record engine's list predicate:
-// fast path when the platform function allows it, full sharing check
-// otherwise. List queries ask md_object_access_fast once and pass
-// the answer in, exactly as the main runtime's decidedRecordAccess
-// does: evaluating it per row makes real RBAC cost ~10ms a record.
-func recordAccessPredicate(builder *sqlBuilder, tenantID, userID, object string) string {
-	tenant := builder.bind(tenantID)
-	user := builder.bind(userID)
-	objectParam := builder.bind(object)
-	return fmt.Sprintf(`CASE WHEN md_object_access_fast(%s, %s, %s, 'read')
-  THEN (r.record_type_id IS NULL OR md_rbac_allowed(%s, %s, 'RecordType:' || r.object_api || '.' || r.record_type_id, 'read'))
-  ELSE md_record_access(%s, %s, r.id, 'read') END`,
-		tenant, user, objectParam, tenant, user, tenant, user)
-}
-
-func decidedRecordAccessPredicate(builder *sqlBuilder, tenantID, userID string, fast bool) string {
-	tenant := builder.bind(tenantID)
-	user := builder.bind(userID)
-	fastParam := builder.bind(fast)
-	return fmt.Sprintf(`CASE WHEN %s::boolean
-  THEN (r.record_type_id IS NULL OR md_rbac_allowed(%s, %s, 'RecordType:' || r.object_api || '.' || r.record_type_id, 'read'))
-  ELSE md_record_access(%s, %s, r.id, 'read') END`,
-		fastParam, tenant, user, tenant, user)
+// recordAccess is the record engine's read predicate (decidedRecordAccess in
+// record-access-fast.ts). md_object_access_fast is asked once per user and
+// object, not per row, and so are the object's record types: the main server
+// asks md_rbac_allowed for the type of every row, which made a list of 2,000
+// records take a quarter of a second. A type the object does not define is
+// still asked row by row, so the answer is the same.
+func (core *engineCore) recordAccess(ctx context.Context, builder *sqlBuilder, session Session, object string) (string, error) {
+	fast, err := core.objectAccessFast(ctx, session.tenantID, session.userID, object)
+	if err != nil {
+		return "", err
+	}
+	tenant, user := builder.bind(session.tenantID), builder.bind(session.userID)
+	if !fast {
+		return fmt.Sprintf(`md_record_access(%s, %s, r.id, 'read')`, tenant, user), nil
+	}
+	types := fmt.Sprintf(`SELECT k.record_type_id FROM md_object_record_types k WHERE k.tenant_id = %s AND k.object_api = %s`,
+		tenant, builder.bind(object))
+	allowed := func(typeID string) string {
+		return fmt.Sprintf(`md_rbac_allowed(%s, %s, 'RecordType:' || %s || '.' || %s, 'read')`, tenant, user, builder.bind(object), typeID)
+	}
+	return fmt.Sprintf(`(r.record_type_id IS NULL OR r.record_type_id = ANY(ARRAY(%s AND %s))
+  OR (r.record_type_id <> ALL(ARRAY(%s)) AND %s))`, types, allowed("k.record_type_id"), types, allowed("r.record_type_id")), nil
 }
 
 // objectAccessFast asks the platform fast-path function once for
@@ -482,15 +564,18 @@ func (service *dataService) queryPostgres(ctx context.Context, session Session, 
 	builder := &sqlBuilder{}
 	tenantParam := builder.bind(session.tenantID)
 	objectParam := builder.bind(query.Object)
-	filterPredicate, err := native.filterSQL(query.Filter, builder, session.tenantID)
+	typedFilter, err := service.core.typeRelatedFilters(ctx, session, query.Object, query.Filter)
 	if err != nil {
 		return QueryResult{}, err
 	}
-	fast, err := service.core.objectAccessFast(ctx, session.tenantID, session.userID, query.Object)
+	filterPredicate, err := native.filterSQL(typedFilter, builder, session.tenantID)
 	if err != nil {
 		return QueryResult{}, err
 	}
-	accessPredicate := decidedRecordAccessPredicate(builder, session.tenantID, session.userID, fast)
+	accessPredicate, err := service.core.recordAccess(ctx, builder, session, query.Object)
+	if err != nil {
+		return QueryResult{}, err
+	}
 	searchPredicate := "true"
 	if query.Search != "" {
 		// Search runs over configured search fields only, as today.
@@ -665,15 +750,18 @@ func (service *dataService) aggregatePostgres(ctx context.Context, session Sessi
 	builder := &sqlBuilder{}
 	tenantParam := builder.bind(session.tenantID)
 	objectParam := builder.bind(query.Object)
+	filter, err = service.core.typeRelatedFilters(ctx, session, query.Object, filter)
+	if err != nil {
+		return 0, err
+	}
 	filterPredicate, err := native.filterSQL(filter, builder, session.tenantID)
 	if err != nil {
 		return 0, err
 	}
-	fast, err := service.core.objectAccessFast(ctx, session.tenantID, session.userID, query.Object)
+	accessPredicate, err := service.core.recordAccess(ctx, builder, session, query.Object)
 	if err != nil {
 		return 0, err
 	}
-	accessPredicate := decidedRecordAccessPredicate(builder, session.tenantID, session.userID, fast)
 	aggregate := "count(*)"
 	if query.Function != AggregateCount {
 		expression, _, ok := native.fieldExpression(query.ValueField.Field)

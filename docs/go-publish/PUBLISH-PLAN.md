@@ -1,3 +1,6 @@
+> **Replaced on 2026-12-24.** Publish GO no longer uses Flutter or generated Go code: it publishes the
+> normal TS app into tenant folders, run by the shared Go server. See `DEPLOY.md`. Kept for history.
+
 # GO Publish — full publish pipeline plan (approved)
 
 Status: approved by owner 2026-12-20, with decisions: `current`

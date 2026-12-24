@@ -141,6 +141,7 @@ func IsPermissionDenied(err error) bool { return errors.Is(err, ErrPermissionDen
 // platform does not put them in a session; permission checks resolve
 // them from SQL at check time.
 type Session struct {
+	pageSession     string
 	tenantID        string
 	userID          string
 	staffID         string
@@ -171,8 +172,18 @@ func (session Session) withoutStaff() Session {
 	return session
 }
 
-func (session Session) StaffName() string       { return session.staffName }
-func (session Session) FamilyID() string        { return session.familyID }
+func (session Session) StaffName() string { return session.staffName }
+func (session Session) FamilyID() string  { return session.familyID }
+
+// PageSessionID is @ThisPage.Session.Id. The TS app keeps one per page and
+// tab and sends it with each call; every other client is its sign-in.
+func (session Session) PageSessionID() string {
+	if session.pageSession != "" {
+		return session.pageSession
+	}
+	return session.familyID
+}
+
 func (session Session) AppAPI() string          { return session.appAPI }
 func (session Session) ProfileAPI() string      { return session.profileAPI }
 func (session Session) DisplayName() string     { return session.displayName }
@@ -375,6 +386,10 @@ type Filter struct {
 	// whose records it tests, and the page values it may read.
 	// Unexported because only the package-data converter builds
 	// these; filterFingerprint covers them for cache keys.
+	// relatedType is the SQL type of a field read through a lookup, set
+	// just before the filter becomes SQL (typeRelatedFilters).
+	relatedType string
+
 	expression       *exprNode
 	expressionObject string
 	expressionValues map[string]Value
@@ -682,9 +697,20 @@ type ActionResult struct {
 	Warnings []string
 	Needs    *NeedsInput
 	Wait     *WaitRequest
+	// Written: every record this action saved or removed, in order. The
+	// TS app draws them without reading its lists again.
+	Written []WrittenRecord `json:"-"`
 	// Created: the rows the action's own steps made, in order, so a
 	// page that already drew them knows their saved ids.
 	Created []CreatedRecord
+}
+
+// WrittenRecord names one saved record; Operation is create, update or
+// delete.
+type WrittenRecord struct {
+	Object    string
+	ID        string
+	Operation string
 }
 
 type CreatedRecord struct {

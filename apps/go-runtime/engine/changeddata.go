@@ -33,6 +33,49 @@ func noteWrittenObject(ctx context.Context, object string) {
 	cache.mu.Unlock()
 }
 
+func noteWrittenRecord(ctx context.Context, object, recordID, operation string) {
+	cache := requestCacheFrom(ctx)
+	if cache == nil || recordID == "" {
+		return
+	}
+	cache.mu.Lock()
+	cache.written = append(cache.written, WrittenRecord{Object: object, ID: recordID, Operation: operation})
+	cache.mu.Unlock()
+}
+
+// forgetWritten: a rolled back try saved nothing.
+func forgetWritten(ctx context.Context) {
+	if cache := requestCacheFrom(ctx); cache != nil {
+		cache.mu.Lock()
+		cache.written = nil
+		cache.mu.Unlock()
+	}
+}
+
+// writtenRecords lists each record once: made and then changed is made,
+// and one removed later is removed.
+func writtenRecords(ctx context.Context) []WrittenRecord {
+	cache := requestCacheFrom(ctx)
+	if cache == nil {
+		return nil
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	at := map[string]int{}
+	var out []WrittenRecord
+	for _, item := range cache.written {
+		key := item.Object + "/" + item.ID
+		index, seen := at[key]
+		if !seen {
+			at[key] = len(out)
+			out = append(out, item)
+		} else if item.Operation == "delete" {
+			out[index].Operation = "delete"
+		}
+	}
+	return out
+}
+
 func writtenObjects(ctx context.Context) map[string]bool {
 	cache := requestCacheFrom(ctx)
 	if cache == nil {

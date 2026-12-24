@@ -13,11 +13,10 @@ const dist = (path) => fileURLToPath(new URL(`../dist-system/${path}`, import.me
 
 test('dist-system carries GO Publish modules and the server imports from it', async () => {
   execFileSync('npm', ['run', 'build:system'], { cwd: serverDir, stdio: 'pipe' });
-  for (const file of ['go-codegen/index.mjs', 'go-codegen/build.mjs',
-    'go-codegen/widget-catalog.json', 'go-converter/index.mjs']) {
+  for (const file of ['go-converter/index.mjs', 'system-support/go-ts-app.js',
+    'system-support/go-publish-folder.js']) {
     assert.ok(existsSync(dist(file)), `${file} missing from dist-system`);
   }
-  assert.ok(!existsSync(dist('go-codegen/__golden__')), 'golden fixtures must not ship');
   await import(pathToFileURL(dist('system-support/publish-go-routes.js')).href);
   await import(pathToFileURL(dist('system-support/server.js')).href);
 });

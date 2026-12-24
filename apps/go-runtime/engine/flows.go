@@ -127,6 +127,7 @@ func (service *flowService) executeOnce(ctx context.Context, session Session, ap
 				Message: "The action took too long and was stopped"}
 		}
 		queue := &postCommitQueue{}
+		forgetWritten(ctx)
 		actionContext := context.WithValue(ctx, postCommitContextKey{}, queue)
 		actionContext = context.WithValue(actionContext, calloutCacheContextKey{}, calloutCache)
 		var result ActionResult
@@ -177,6 +178,7 @@ func (service *flowService) executeOnce(ctx context.Context, session Session, ap
 			return ActionResult{}, err
 		}
 		notePageValues(ctx, inputs.Values)
+		result.Written = writtenRecords(ctx)
 		// Needs returns through needsSignal above, after rollback.
 		result.Warnings = append(result.Warnings, queue.run()...)
 		if result.Wait != nil {

@@ -3,7 +3,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { convertApp } from '../src/go-converter/converter.mjs';
-import { generate } from '../src/go-codegen/index.mjs';
 import { readBundle } from '../src/go-converter/sql-input/reader.mjs';
 import * as Q from '../src/go-converter/sql-input/queries.mjs';
 
@@ -26,20 +25,11 @@ const convert = (formula, extra = {}, app = {}) => convertApp({
 const links = (result) => [...result.report.linkErrors, ...result.report.unsupported.filter((u) => u.kind === 'page-link')]
   .map((u) => u.reason);
 
-test('a print template becomes paper, but never a screen, route or first page', () => {
+test('a print template is kept as paper, but never the first page', () => {
   const result = convert('PRINT(a_paper, "1")');
   assert.deepEqual(links(result), []);
   assert.equal(result.packages.ui.homePageApiName, 'front');
   assert.equal(result.packages.ui.pages.find((p) => p.apiName === 'a_paper').pageType, 'Print Template');
-  const files = generate(result.packages);
-  const text = [...(files.files ?? files).entries()].filter(([name]) => name.startsWith('web/'))
-    .map(([name, body]) => name + body).join('\n');
-  assert.match(text, /'front': \(context\)/);
-  assert.doesNotMatch(text, /'a_paper': \(context\)|'a_paper': GeneratedScreen|a_paper_desktop_page/);
-  // Only PRINT and CREATEPDF reach it.
-  assert.match(text, /_papers =[^;]*'a_paper': \(BuildContext context, SmartScreenRequest request\)/);
-  assert.match(text, /SmartPaperCanvas\(\s*canvasWidth: 400,\s*canvasHeight: 300,/);
-  assert.match(text, /src="go_device.js"/);
 });
 
 test('only the layouts a page is made for are kept', () => {

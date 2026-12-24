@@ -1,7 +1,10 @@
 # GO Publish runtime (Agent 2)
 
-Shared Go server for every tenant. Generated code calls the
-interfaces in `engine/api.go`; the Flutter shell uses the HTTP API.
+Shared Go server for every tenant. It serves each published TS app
+(`web/` of its version folder) and answers that app's calls under
+`/api/go/ui` (`engine/webui.go`) exactly as the main server does;
+`apps/server/test/publishGoParity.test.ts` holds the two together.
+The older phone shell uses the rest of the HTTP API.
 
 ## Layout
 

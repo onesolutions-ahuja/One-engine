@@ -572,6 +572,8 @@ class _SmartTextFieldState extends State<_SmartTextField> {
                   child: WebText(
                     widget.placeholder,
                     textAlign: widget.textAlign,
+                    // A long hint is cut at the edge, not after a word.
+                    softWrap: widget.rows > 1,
                     maxLines: 1,
                     overflow: TextOverflow.clip,
                     style: widget.placeholderStyle,

@@ -601,8 +601,8 @@ const (
 // Effect is one client-side effect. Only the fields its Kind uses are
 // set: screen uses Page, Mode, RecordID, Tab and Seconds; set-value
 // and set-property use Component, Property and Value; device uses
-// DeviceType, DeviceCommand and Text; print uses Template and
-// RecordID; info-screen uses Message.
+// Device, DeviceCommand and Text; print uses Template, RecordID and
+// Device; info-screen uses Message.
 type Effect struct {
 	Kind          EffectKind
 	Page          string
@@ -614,7 +614,7 @@ type Effect struct {
 	Component     string
 	Property      string
 	Value         Value
-	DeviceType    string
+	Device        string // the Named Device's Id or name
 	DeviceCommand string
 	Text          string
 	Template      string

@@ -394,27 +394,28 @@ test('payment connector manifests declare valid operations',async()=>{
  }
 });
 
-test('Card.* runs the default reader connector, chains before-steps and normalises Result',async()=>{
+test('a card provider is the one named: chains before-steps and normalises Result, no hidden default',async()=>{
  const dojo=(await import('../../../connectors/dojo/scripts/install.mjs')).default;
  const sent=[];
  const deps={
   rbac:{require:async()=>{}},
-  query:{find:async(_t,_u,object,conditions)=>object==='NamedDevice'
-   ?[{DeviceType:'Card Reader',Connector:'DojoConnector',DeviceId:'tm_1',IsDefault:true,Active:true}]:[]},
   db:{query:async(sql,params)=>/md_named_credentials/.test(sql)?{rows:[{id:'00000000-0000-4000-8000-000000000009'}]}
-   :{rows:[{api_name:'DojoConnector',properties:{operations:dojo.operations,credentialName:'onesys_dojo'}}]}},
+   :{rows:params[1].includes('dojoconnector')?[{api_name:'DojoConnector',properties:{operations:dojo.operations,credentialName:'onesys_dojo'}}]:[]}},
   callout:async(_t,_u,config,variables)=>{sent.push([config.path,{...variables}]);
    return config.path==='payment-intents'?{status:200,body:'{"id":"pi_1","status":"Created"}'}
     :config.path==='terminal-sessions'?{status:200,body:'{"id":"ts_1","status":"InitiateRequested"}'}
     :{status:200,body:'{"status":"Captured"}'};}
  };
- const start=await runActionCallout(deps,'t','u','Card.StartPayment',{Amount:9.99,Reference:'S9'},'key-12345678');
+ await assert.rejects(runActionCallout(deps,'t','u','Card.StartPayment',{Amount:9.99,Reference:'S9'},'key-1'),/Connector Card is not installed/);
+ await assert.rejects(runActionCallout(deps,'t','u','DojoConnector.StartPayment',{Amount:9.99,Reference:'S9'},'key-1'),/needs the card machine/);
+ sent.length=0;
+ const start=await runActionCallout(deps,'t','u','DojoConnector.StartPayment',{Amount:9.99,Reference:'S9',DeviceId:'tm_1'},'key-12345678');
  assert.deepEqual(sent.map(item=>item[0]),['payment-intents','terminal-sessions']);
  assert.equal(sent[1][1].IntentId,'pi_1');
  assert.equal(sent[1][1].DeviceId,'tm_1');
  assert.equal(sent[0][1].AmountMinor,999);
  assert.equal(start.PaymentId,'ts_1');
- const check=await runActionCallout(deps,'t','u','Card.CheckStatus',{PaymentId:'ts_1',OrderId:''},'key-87654321');
+ const check=await runActionCallout(deps,'t','u','DojoConnector.CheckStatus',{PaymentId:'ts_1',OrderId:''},'key-87654321');
  assert.equal(check.Result,'Paid');
 });
 
@@ -423,7 +424,6 @@ test('Stripe connector: start, tap, decline and form body',async()=>{
  const {formEncodeHttpBody,prepareFlowHttpRequest}=await import('../../src/system-files/flow-http-mapping.ts');
  const sent=[];let intent={id:'pi_1',status:'requires_payment_method',last_payment_error:null};
  const deps={rbac:{require:async()=>{}},
-  query:{find:async()=>[{DeviceType:'Card Reader',Connector:'StripeConnector',DeviceId:'tmr_1',IsDefault:true,Active:true}]},
   db:{query:async(sql)=>/md_named_credentials/.test(sql)?{rows:[{id:'00000000-0000-4000-8000-000000000009'}]}
    :{rows:[{api_name:'StripeConnector',properties:{operations:stripe.operations,credentialName:'onesys_stripe'}}]}},
   callout:async(_t,_u,config,variables)=>{
@@ -431,19 +431,19 @@ test('Stripe connector: start, tap, decline and form body',async()=>{
    sent.push([config.method,request.path,config.bodyFormat==='form'?decodeURIComponent(formEncodeHttpBody(request.body)):undefined]);
    return {status:200,body:JSON.stringify(request.path.includes('/readers/')
     ?{id:'tmr_1',status:'online',action:{status:'in_progress',process_payment_intent:{payment_intent:'pi_1'}}}:intent)};}};
- const start=await runActionCallout(deps,'t','u','Card.StartPayment',{Amount:12.5,Reference:'S1'},'key-12345678');
+ const start=await runActionCallout(deps,'t','u','Stripe.StartPayment',{Amount:12.5,Reference:'S1',DeviceId:'tmr_1'},'key-12345678');
  assert.equal(start.PaymentId,'pi_1');
  assert.deepEqual(sent,[
   ['POST','v1/payment_intents','amount=1250&currency=GBP&allowed_payment_method_types[0]=card_present&capture_method=automatic&metadata[reference]=S1'],
   ['POST','v1/terminal/readers/tmr_1/process_payment_intent','payment_intent=pi_1']]);
- const check=async()=>(await runActionCallout(deps,'t','u','Card.CheckStatus',{PaymentId:'pi_1',OrderId:''},'key-87654321')).Result;
+ const check=async()=>(await runActionCallout(deps,'t','u','Stripe.CheckStatus',{PaymentId:'pi_1',OrderId:''},'key-87654321')).Result;
  assert.equal(await check(),'Pending','waiting for the card is not paid');
  intent={...intent,last_payment_error:{code:'card_declined'}};
  assert.equal(await check(),'Failed');
  intent={...intent,status:'succeeded'};
  assert.equal(await check(),'Paid');
  intent={id:'pi_1',status:'canceled'};
- assert.equal((await runActionCallout(deps,'t','u','Card.Cancel',{PaymentId:'pi_1',OrderId:''},'key-11111111')).Status,'canceled');
+ assert.equal((await runActionCallout(deps,'t','u','Stripe.Cancel',{PaymentId:'pi_1',OrderId:'',DeviceId:'tmr_1'},'key-11111111')).Status,'canceled');
  assert.equal(sent.at(-2)[1],'v1/terminal/readers/tmr_1/cancel_action');
 });
 
@@ -519,12 +519,12 @@ test('a card machine refusal is answered with its reason; an unsure one stops th
 test('Revolut is Paid only when the payment itself succeeded',async()=>{
  const revolut=(await import('../../../connectors/revolut/scripts/install.mjs')).default;
  const paths=[];let intent={state:'processing'},payment={state:'declined'};
- const deps={rbac:{require:async()=>{}},query:{find:async()=>[{DeviceType:'Card Reader',Connector:'RevolutConnector',DeviceId:'t1',IsDefault:true,Active:true}]},
+ const deps={rbac:{require:async()=>{}},
   db:{query:async(sql)=>/md_named_credentials/.test(sql)?{rows:[{id:'00000000-0000-4000-8000-000000000009'}]}
    :{rows:[{api_name:'RevolutConnector',properties:{operations:revolut.operations,credentialName:'onesys_revolut'}}]}},
   callout:async(_t,_u,config)=>{paths.push(config.path);
    return {status:200,body:JSON.stringify(config.path.startsWith('api/payment-intents')?intent:payment)};}};
- const check=async()=>(await runActionCallout(deps,'t','u','Card.CheckStatus',{PaymentId:'pi_1',OrderId:'o_1'},'key-12345678')).Result;
+ const check=async()=>(await runActionCallout(deps,'t','u','Revolut.CheckStatus',{PaymentId:'pi_1',OrderId:'o_1'},'key-12345678')).Result;
  assert.equal(await check(),'Pending');assert.equal(paths.length,1,'no payment to read yet');
  intent={state:'cancelled'};assert.equal(await check(),'Failed');
  intent={state:'completed'};assert.equal(await check(),'Pending','a finished request alone is never Paid');
@@ -534,7 +534,7 @@ test('Revolut is Paid only when the payment itself succeeded',async()=>{
 
 test('DEVICE compiles and builds ESC/POS print, drawer and cut bytes',async()=>{
  const {escPos}=await import('../../src/expression-engine/ActionDevices.ts');
- const plan=compileActionPlan('ACTIONS(DEVICE("Receipt Printer","Print","Total £5"),DEVICE("Cash Drawer","Open"))');
+ const plan=compileActionPlan('ACTIONS(DEVICE(@ThisTenant.Company.ReceiptPrinter,"Print","Total £5"),DEVICE("Front drawer","Open"))');
  assert.deepEqual(plan.map(step=>step.name),['DEVICE','DEVICE']);
  const print=[...escPos('Print','£1')];
  assert.deepEqual(print.slice(0,2),[0x1b,0x40]);

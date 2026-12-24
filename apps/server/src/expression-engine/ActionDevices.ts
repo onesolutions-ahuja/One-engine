@@ -1,4 +1,5 @@
-/** DEVICE(DeviceType, Command, Text): send a command to the default Named Device of a type.
+/** DEVICE(Device, Command, Text): send a command to a Named Device (its Id or name: the one
+ * chosen in the app settings, never a hidden default).
  * Runs in the browser. USB, Serial and Bluetooth use the browser's device APIs (Chrome/Edge,
  * permission given once in Setup → Named Devices). Network printers use Star CloudPRNT: the job
  * is queued on our server and the printer collects it. Commands: Print, Open (cash drawer), Cut. */
@@ -70,43 +71,33 @@ export function escPosRaster(bits:Uint8Array,bytesPerRow:number,height:number,ba
  return new Uint8Array(out);
 }
 
-/** This till's own Named Device id (set by the browser once it knows which till it is), or ''. */
-export function currentTillId():string{
- const id=(globalThis as {__uneTillId?:unknown}).__uneTillId;
- return typeof id==='string'?id:'';
-}
-/** The device to use: the one attached to THIS till; else the tenant default; else the only one. */
-export function pickDevice(devices:readonly Device[],tillId=currentTillId()):Device|undefined{
- if(tillId){
-  const own=devices.filter(item=>(item as {AttachedTill?:unknown}).AttachedTill===tillId);
-  if(own.length)return own.find(item=>item.IsDefault===true)??own[0];
- }
- return devices.find(item=>item.IsDefault===true)??(devices.length===1?devices[0]:undefined);
-}
-// Devices change rarely: one read per type per 30 s, not one per print (a till prints a lot).
-const deviceCache=new Map<string,{at:number;devices:Promise<Device[]>}>();
+const recordId=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** A lookup field may arrive as the whole record: its Id is meant. */
+const deviceRef=(value:unknown):string=>value&&typeof value==='object'?String((value as {Id?:unknown}).Id??'').trim()
+ :value===null||value===undefined?'':String(value).trim();
+// Devices change rarely: one read per device per 30 s, not one per print (a till prints a lot).
+const deviceCache=new Map<string,{at:number;device:Promise<Device|undefined>}>();
 export function clearDeviceCache(){deviceCache.clear();}
-async function listDevices(request:Request,kind:string):Promise<Device|undefined>{
+/** The active Named Device with this Id or name. */
+export async function findNamedDevice(request:Request,chosen:unknown):Promise<Device>{
+ const ref=deviceRef(chosen);
+ if(!ref)throw Error('No device chosen. Pick one in the app settings.');
  const now=Date.now();
- let held=deviceCache.get(kind);
+ let held=deviceCache.get(ref);
  if(!held||now-held.at>30_000){
-  const filters=[{field:'DeviceType',operator:'eq',value:kind},{field:'Active',operator:'eq',value:'true'}];
-  const devices=request<{records?:Device[]}>('/records/NamedDevice?limit=100&filters='+encodeURIComponent(JSON.stringify(filters)))
-   .then(result=>result.records??[]);
-  held={at:now,devices};
-  deviceCache.set(kind,held);
-  devices.catch(()=>deviceCache.delete(kind));
+  const filters=[{field:recordId.test(ref)?'Id':'Name',operator:'eq',value:ref},{field:'Active',operator:'eq',value:'true'}];
+  const device=request<{records?:Device[]}>('/records/NamedDevice?limit=2&filters='+encodeURIComponent(JSON.stringify(filters)))
+   .then(result=>{
+    const found=result.records??[];
+    if(found.length>1)throw Error('Several Named Devices are called '+ref+'. Give each its own name.');
+    return found[0];
+   });
+  held={at:now,device};
+  deviceCache.set(ref,held);
+  device.then(found=>{if(!found)deviceCache.delete(ref);},()=>deviceCache.delete(ref));
  }
- return pickDevice(await held.devices);
-}
-/** The active Named Device of a type for this till (or the tenant default), or undefined. */
-export async function findDefaultDevice(request:Request,type:string):Promise<Device|undefined>{
- return listDevices(request,type);
-}
-async function findDevice(request:Request,type:string):Promise<Device>{
- // A cash drawer normally hangs off the receipt printer (RJ11 kick port).
- const device=await listDevices(request,type)??(type==='Cash Drawer'?await listDevices(request,'Receipt Printer'):undefined);
- if(!device)throw Error('No '+type+' for this till. In Setup → Named Devices attach one to this till, or make one the default.');
+ const device=await held.device;
+ if(!device)throw Error((recordId.test(ref)?'The chosen device':'Named Device '+ref)+' was not found or is not active. Check Setup → Named Devices.');
  return device;
 }
 
@@ -192,12 +183,11 @@ async function sendBluetooth(address:string,bytes:Uint8Array){
  throw Error('No writable printer service found on this Bluetooth device');
 }
 
-export async function runDeviceCommand(request:Request,type:unknown,command:unknown,text:unknown):Promise<{Device:string;Connection:string}>{
- if(typeof type!=='string'||!type.trim())throw Error('DEVICE needs a device type, for example "Receipt Printer"');
+export async function runDeviceCommand(request:Request,chosen:unknown,command:unknown,text:unknown):Promise<{Device:string;Connection:string}>{
  if(typeof command!=='string'||!COMMANDS.includes(command.toUpperCase()))throw Error('DEVICE command must be Print, Open or Cut');
  const body=text===undefined||text===null?'':String(text);
  if(body.length>20000)throw Error('DEVICE text is limited to 20,000 characters');
- const device=await findDevice(request,type.trim());
+ const device=await findNamedDevice(request,chosen);
  const connection=String(device.Connection??'');
  const address=String(device.Address??'');
  if(connection==='Network'){
@@ -208,7 +198,7 @@ export async function runDeviceCommand(request:Request,type:unknown,command:unkn
   if(connection==='USB')await sendUsb(address,bytes);
   else if(connection==='Serial')await sendSerial(address,bytes,baudRate(device));
   else if(connection==='Bluetooth')await sendBluetooth(address,bytes);
-  else throw Error(String(device.Name??type)+' is a '+connection+' device; DEVICE works with USB, Serial, Bluetooth or Network devices');
+  else throw Error(String(device.Name??'Device')+' is a '+connection+' device; DEVICE works with USB, Serial, Bluetooth or Network devices');
  }
  return {Device:String(device.Name??''),Connection:connection};
 }

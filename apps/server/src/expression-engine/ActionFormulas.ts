@@ -5,6 +5,7 @@ import {FLOW_MARKER,isFlowMarker,isBrowserOnlyReference,parsePageReference,assig
 import {validateFormulaFunctions} from './FormulaFunctionRegistry.js';
 import {actionFormulaFunctions} from './FormulaCategories.js';
 import {serializeFormulaSqlExpression} from './FormulaCategories.js';
+import {isNameValue,joinNames,literalText} from './nameArgument.js';
 import {removedFormulaError} from '../page-compiler/code/removedFormulas.js';
 
 const recordIdPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -74,7 +75,9 @@ export type ActionStep={
  guards?:readonly {condition:Expression;expected:boolean}[];
  /** FOREACH: the loop body, and a TABLE()/COLLECTION() source instead of record criteria. */
  body?:ActionStep[];source?:Expression;
- elseBody?:ActionStep[]
+ elseBody?:ActionStep[];
+ /** The step's name (object) comes from a value instead of being typed: a setting, a variable, a nested formula. */
+ nameValue?:Expression
 };
 const reservedAliases=['state','event','session','constructor','prototype','repeat'];
 
@@ -87,6 +90,12 @@ export function compileActionPlan(source:string):ActionStep[] {
   if(aliases.has(alias))throw Error('Duplicate result variable '+alias);
   aliases.add(alias);
   return alias;
+ };
+ /** A typed name, or the value it comes from. */
+ const named=(node:Expression|undefined,label:string):{object:string;nameValue?:Expression}=>{
+  if(!isNameValue(node,name=>aliases.has(name)))return {object:nameOf(node,label)};
+  validateFormulaFunctions(node!,'ribbon_binding');
+  return {object:'',nameValue:node!};
  };
  function add(steps:ActionStep[],node:Expression,guards:ActionStep['guards'],loop:boolean){
   if(node.kind==='literal'&&(node.value===''||node.value===null))return;
@@ -120,23 +129,29 @@ export function compileActionPlan(source:string):ActionStep[] {
   }
   if(node.name==='PAIRDISPLAY'){
   if(args.length!==1)throw Error('PAIRDISPLAY needs the page the screen shows');
-  steps.push({name:node.name,object:nameOf(args[0],'PAIRDISPLAY page'),fields:new Map(),guards});
+  steps.push({name:node.name,...named(args[0],'PAIRDISPLAY page'),fields:new Map(),guards});
   return;
  }
  if(node.name==='PAGEVALUE'||node.name==='RUNONPAGE'){
   // PAGEVALUE(Page, Component, Property, Value) / RUNONPAGE(Page, Sub): another page, on the screens showing it.
   const value=node.name==='PAGEVALUE';
   if(args.length!==(value?4:2))throw Error(value?'PAGEVALUE needs the page, component, property and value':'RUNONPAGE needs the page and the Sub');
-  const names=args.slice(0,value?3:2).map((arg,index)=>nameOf(arg,node.name+' '+['page','component','property'][index]));
+  // The property (Value, Caption...) is always typed; the page, component and Sub may be values.
+  const names=args.slice(0,value?3:2).map((arg,index)=>{
+   const label=node.name+' '+['page',value?'component':'Sub','property'][index];
+   return index===2?{object:nameOf(arg,label)}:named(arg,label);
+  });
   if(value)validateFormulaFunctions(args[3],'ribbon_binding');
-  steps.push({name:node.name,object:names.join('.'),values:value?[args[3]]:[],fields:new Map(),guards});
+  steps.push({name:node.name,...(names.some(item=>'nameValue' in item)
+    ?{object:'',nameValue:joinNames(names.map(item=>('nameValue' in item?item.nameValue:undefined)??literalText(item.object)))}
+    :{object:names.map(item=>item.object).join('.')}),values:value?[args[3]]:[],fields:new Map(),guards});
   return;
  }
  if(node.name==='PAIRGUEST'){
   // PAIRGUEST(App, RecordId): pair a tablet as that record's guest (App Manager > Guest access).
   if(args.length!==2)throw Error('PAIRGUEST needs the app and the record');
   validateFormulaFunctions(args[1],'ribbon_binding');
-  steps.push({name:node.name,object:nameOf(args[0],'PAIRGUEST app'),values:[args[1]],fields:new Map(),guards});
+  steps.push({name:node.name,...named(args[0],'PAIRGUEST app'),values:[args[1]],fields:new Map(),guards});
   return;
  }
  if(node.name==='SIGNIN'){
@@ -145,7 +160,7 @@ export function compileActionPlan(source:string):ActionStep[] {
   // A third argument is the page of this app a correct PIN opens.
   if(args.length!==2&&args.length!==3)throw Error('SIGNIN needs the person and their PIN or password');
   args.slice(0,2).forEach(arg=>validateFormulaFunctions(arg,'ribbon_binding'));
-  steps.push({name:node.name,object:args.length===3?nameOf(args[2],'SIGNIN page'):'',values:[args[0]!,args[1]!],fields:new Map(),guards});
+  steps.push({name:node.name,...(args.length===3?named(args[2],'SIGNIN page'):{object:''}),values:[args[0]!,args[1]!],fields:new Map(),guards});
   return;
  }
  if(node.name==='CLOSESCREEN'||node.name==='LOCKSCREEN'){
@@ -282,8 +297,8 @@ export function compileActionPlan(source:string):ActionStep[] {
    return;
   }
   if(node.name==='DEVICE'){
-   // DEVICE("Receipt Printer", "Print", text) / DEVICE("Cash Drawer", "Open"): default Named Device.
-   if(args.length<2||args.length>3)throw Error('DEVICE requires a device type, a command and optional text');
+   // DEVICE(device, "Print", text) / DEVICE(device, "Open"): the Named Device given (its Id or name).
+   if(args.length<2||args.length>3)throw Error('DEVICE requires a device, a command and optional text');
    args.forEach(arg=>validateFormulaFunctions(arg,'ribbon_binding'));
    steps.push({name:'DEVICE',object:'',values:args,fields:new Map(),guards});
    return;
@@ -292,8 +307,10 @@ export function compileActionPlan(source:string):ActionStep[] {
    // CALLOUT('Connector.Operation', 'Field', Value, ..., AS(result)): the connector app holds
    // the URL, keys, method, path and body template; the formula only fills named blanks.
    const target=args.shift();
-   const operation=target?.kind==='literal'||target?.kind==='reference'?String(target.value):'';
-   if(!/^[A-Za-z][A-Za-z0-9_]{0,79}\.[A-Za-z][A-Za-z0-9_]{0,79}$/.test(operation))
+   const fromValue=isNameValue(target,name=>aliases.has(name));
+   if(fromValue)validateFormulaFunctions(target!,'ribbon_binding');
+   const operation=!fromValue&&(target?.kind==='literal'||target?.kind==='reference')?String(target.value):'';
+   if(!fromValue&&!/^[A-Za-z][A-Za-z0-9_]{0,79}\.[A-Za-z][A-Za-z0-9_]{0,79}$/.test(operation))
     throw Error("CALLOUT needs 'Connector.Operation', for example 'SumUp.StartPayment'");
    let alias:string|undefined;
    const last=args.at(-1);
@@ -306,10 +323,13 @@ export function compileActionPlan(source:string):ActionStep[] {
     validateFormulaFunctions(args[i+1],'ribbon_binding');
     fields.set(field,args[i+1]);
    }
-   steps.push({name:'CALLOUT',object:operation,fields,alias,guards});
+   steps.push({name:'CALLOUT',object:operation,...(fromValue?{nameValue:target}:{}),fields,alias,guards});
    return;
   }
-  const object=nameOf(args.shift(),'object API name');
+  const outsideName=['PRINT','CREATEPDF','EMAIL','WHATSAPP','SMS','FLOW','SCREEN'].includes(node.name);
+  const {object,nameValue}=outsideName?named(args.shift(),node.name+' name')
+   :{object:nameOf(args.shift(),'object API name'),nameValue:undefined};
+  const byValue=nameValue?{nameValue}:{};
   if(node.name==='GETRECORD'){
    const alias=takeAlias(args.at(-1),'GETRECORD requires AS(variable) for the found record');
    args.pop();
@@ -323,15 +343,15 @@ export function compileActionPlan(source:string):ActionStep[] {
    args.forEach(arg=>validateFormulaFunctions(arg,'ribbon_binding'));
    if(node.name==='SCREEN'){
     // Any order after the page; kept as [mode, record, multiPage, tab, seconds] (blank = not given).
-    const {mode,modeGiven,record:screenRecord,multiPage,tab,seconds}=screenArguments(args);
+    const {mode,modeGiven,record:screenRecord,multiPage,tab,seconds,multiPageValue,tabValue,secondsValue}=screenArguments(args);
     const none:Expression={kind:'literal',value:null};
-    steps.push({name:node.name,object,fields:new Map(),guards,values:[
+    steps.push({name:node.name,object,...byValue,fields:new Map(),guards,values:[
      modeGiven?{kind:'reference',value:mode}:none,screenRecord??none,
-     multiPage!==undefined?{kind:'literal',value:multiPage}:none,tab!==undefined?{kind:'literal',value:tab}:none,
-     ...(seconds!==undefined?[{kind:'literal' as const,value:seconds}]:[])]});
+     multiPage!==undefined?{kind:'literal',value:multiPage}:multiPageValue??none,tab!==undefined?{kind:'literal',value:tab}:tabValue??none,
+     ...(seconds!==undefined?[{kind:'literal' as const,value:seconds}]:secondsValue?[secondsValue]:[])]});
     return;
    }
-   steps.push({name:node.name,object,values:args,fields:new Map(),guards});
+   steps.push({name:node.name,object,...byValue,values:args,fields:new Map(),guards});
    return;
   }
   const id=node.name==='CREATERECORD'?undefined:args.shift();
@@ -344,6 +364,9 @@ export function compileActionPlan(source:string):ActionStep[] {
    alias=takeAlias(last,'AS requires one variable');
    args.pop();
   }
+  // PRINT(template, record, printer): the Named Device chosen in the app settings.
+  const printer=node.name==='PRINT'?args.shift():undefined;
+  if(printer)validateFormulaFunctions(printer,'ribbon_binding');
   if(['PRINT','CREATEPDF','DELETERECORD'].includes(node.name)&&args.length)
    throw Error('Unexpected extra arguments for '+node.name);
   if(node.name==='PRINT'&&alias)throw Error('PRINT does not capture a result; use CREATEPDF');
@@ -357,7 +380,7 @@ export function compileActionPlan(source:string):ActionStep[] {
    validateFormulaFunctions(args[i+1],'ribbon_binding');
    fields.set(field,args[i+1]);
   }
-  steps.push({name:node.name,object,id,fields,alias,guards});
+  steps.push({name:node.name,object,...byValue,id,...(printer?{values:[printer]}:{}),fields,alias,guards});
  }
  const steps:ActionStep[]=[];
  add(steps,new Parser(tokenize(source,PAGE_FORMULA_LIMITS),PAGE_FORMULA_LIMITS.tokens).parse(),[],false);
@@ -411,18 +434,22 @@ export function parseScreenAction(source:string){
  const node=new Parser(tokenize(source,PAGE_FORMULA_LIMITS),PAGE_FORMULA_LIMITS.tokens).parse();
  if(node.kind!=='call'||node.name!=='SCREEN'||node.args.length<1)
   throw Error('SCREEN requires a page API name, then optional mode, record and MultiPage tab (any order)');
- const page=nameOf(node.args[0],'page API name');
+ const fromValue=isNameValue(node.args[0],()=>false);
+ const page=fromValue?'':nameOf(node.args[0],'page API name');
  // After the page: mode, record and MultiPage tab in any order (see screenArguments).
- const {mode,modeGiven,record:recordNode,multiPage,tab,seconds}=screenArguments(node.args.slice(1));
+ const {mode,modeGiven,record:recordNode,multiPage,tab,seconds,multiPageValue,tabValue,secondsValue}=screenArguments(node.args.slice(1));
+ // Names and numbers that come from values: the caller evaluates them, as it does the record.
+ const byValue=Object.fromEntries(Object.entries({pageValue:fromValue?node.args[0]:undefined,multiPageValue,tabValue,secondsValue})
+  .flatMap(([key,value])=>value?[[key,serializeFormulaSqlExpression(value)]]:[])) as {pageValue?:string;multiPageValue?:string;tabValue?:string;secondsValue?:string};
  // The record the screen opens with, e.g. SCREEN(Payment,popup,@ThisPage.Cart2.recordId).
  // The caller evaluates it.
  if(recordNode)validateFormulaFunctions(recordNode,'ribbon_binding');
  const record=recordNode?serializeFormulaSqlExpression(recordNode):undefined;
  // modeGiven only matters with a tab: SCREEN(page, Pages, n) switches, SCREEN(page, current, Pages, n) may also open.
- return {page,mode,record,...(multiPage!==undefined?{multiPage,tab:tab!,modeGiven}:{}),...(seconds!==undefined?{seconds}:{})};
+ return {page,...byValue,mode,record,...(multiPage!==undefined||multiPageValue?{multiPage,tab,modeGiven}:{}),...(seconds!==undefined?{seconds}:{})};
 }
 
-const stepNodes=(step:ActionStep):Expression[]=>[...(step.id?[step.id]:[]),...step.fields.values(),
+const stepNodes=(step:ActionStep):Expression[]=>[...(step.nameValue?[step.nameValue]:[]),...(step.id?[step.id]:[]),...step.fields.values(),
  ...(step.values??[]),...(step.source?[step.source]:[])];
 
 /** A previous record write was confirmed before a later plan step failed.

@@ -156,8 +156,8 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
   const custom=validate?.(next);
   if(custom)return custom;
   if(flowReferences&&isScreenAction(next)){
-   try{const {page,mode}=parseScreenAction(next);
-    if(!actionPages.some(item=>item.apiName===page&&item.status!=='Inactive'&&(item.pageType==='App Page'||(mode==='popup'||mode==='fullscreen'||mode==='forced')&&item.pageType==='In-Screen Page')))return 'Choose a page available for this window mode (In-Screen pages open as popup or full screen)';
+   try{const {page,mode,pageValue}=parseScreenAction(next);
+    if(!pageValue&&!actionPages.some(item=>item.apiName===page&&item.status!=='Inactive'&&(item.pageType==='App Page'||(mode==='popup'||mode==='fullscreen'||mode==='forced')&&item.pageType==='In-Screen Page')))return 'Choose a page available for this window mode (In-Screen pages open as popup or full screen)';
     return null;}catch(error){return error instanceof Error?error.message:'Invalid screen';}
   }
   if(flowReferences&&isActionPlan(next)){
@@ -168,6 +168,8 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
       if(!object)return 'Unknown object: '+step.object;
       for(const field of step.fields.keys())if(!object.fields.some(item=>item.apiName===field))return 'Unknown field: '+step.object+'.'+field;
      }
+     // A name that comes from a setting or variable is only known when it runs.
+     if(step.nameValue)continue;
      if(['PRINT','CREATEPDF'].includes(step.name)&&!actionPages.some(item=>item.apiName===step.object&&item.pageType==='Print Template'&&item.status==='Active'))return 'Unknown published Print Template: '+step.object;
      if(step.name==='FLOW'&&!flowReferences.some(item=>item.apiName===step.object))return 'Unknown active Flow: '+step.object;
      if(['EMAIL','SMS','WHATSAPP'].includes(step.name)&&!actionCredentials.some(item=>item.apiName===step.object))return 'Choose an enabled Named Credential';

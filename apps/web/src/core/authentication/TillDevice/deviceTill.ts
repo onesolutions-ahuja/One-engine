@@ -25,8 +25,6 @@ let state:DeviceTillState={status:'unknown',till:null,tills:[]};
 const listeners=new Set<()=>void>();
 const publish=(next:DeviceTillState)=>{
  state=next;
- // Printers and drawers attached to this till are picked first (ActionDevices.currentTillId).
- if(typeof globalThis!=='undefined')(globalThis as {__uneTillId?:string}).__uneTillId=next.till?.Id??'';
  listeners.forEach(listener=>listener());
 };
 let loading:Promise<DeviceTillState>|null=null;

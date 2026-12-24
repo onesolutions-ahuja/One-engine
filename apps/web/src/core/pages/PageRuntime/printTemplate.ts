@@ -1,14 +1,14 @@
 import {renderTemplateCanvas} from '../../../../../server/src/expression-engine/renderTemplatePages.js';
 import {printPageCss,printPageSize,type PrintPageSize} from './printPaper';
 import {openTemplateRender} from './createTemplatePdf';
-import {DIRECT_PRINT_CONNECTIONS,designedWidthToDots,findDefaultDevice,printImageOnDevice,rasterBits}
+import {DIRECT_PRINT_CONNECTIONS,designedWidthToDots,findNamedDevice,printImageOnDevice,rasterBits}
  from '../../../../../server/src/expression-engine/ActionDevices.js';
 
 /**
- * PRINT(template, record): one click prints.
- * - A receipt-size template (roll paper) goes straight to the default Receipt Printer in
- *   Setup → Named Devices (USB, Serial, Bluetooth or Network): no preview, no print window.
- * - Otherwise (no printer, an A4-size template, or the printer cannot be reached) the browser's
+ * PRINT(template, record, [printer]): one click prints.
+ * - A receipt-size template (roll paper) goes straight to the printer given (a Named Device, e.g.
+ *   the one chosen in the app settings; USB, Serial, Bluetooth or Network): no preview, no print window.
+ * - Otherwise (no printer given, an A4-size template, or the printer cannot be reached) the browser's
  *   own print window opens directly; it already shows a preview, so there is no second one.
  * Either way the template prints at exactly the size it was designed (never scaled to fit).
  */
@@ -24,10 +24,10 @@ const pngBase64=(canvas:HTMLCanvasElement)=>new Promise<string>((resolve,reject)
  },'image/png');
 });
 
-/** Send the rendered receipt to the default Receipt Printer. False when there is none to use. */
-async function printOnReceiptPrinter(root:HTMLElement,width:number,request:Request):Promise<boolean>{
- const device=await findDefaultDevice(request,'Receipt Printer').catch(()=>undefined);
- if(!device||!DIRECT_PRINT_CONNECTIONS.includes(String(device.Connection??'')))return false;
+/** Send the rendered receipt to the chosen printer. False when it is not one that prints directly. */
+async function printOnReceiptPrinter(root:HTMLElement,width:number,request:Request,printer:unknown):Promise<boolean>{
+ const device=await findNamedDevice(request,printer);
+ if(!DIRECT_PRINT_CONNECTIONS.includes(String(device.Connection??'')))return false;
  const dots=designedWidthToDots(width);
  const canvas=await renderTemplateCanvas(root,dots);
  const ctx=canvas.getContext('2d');
@@ -105,14 +105,14 @@ export async function printInBrowser(root:HTMLElement,size:PrintPageSize){
 }
 
 /** PRINT(): render the template invisibly, then print it on the receipt printer or in the browser. */
-export async function printTemplate(template:string,request:Request,openRender:()=>Promise<unknown>){
+export async function printTemplate(template:string,request:Request,openRender:()=>Promise<unknown>,printer?:unknown){
  const {dialog,root,close}=await openTemplateRender(template,openRender);
  try{
   const width=Number(root.dataset.printWidth)||root.getBoundingClientRect().width;
   const size=printPageSize(width,root.getBoundingClientRect().height,Number(root.dataset.printHeight));
-  if(size.roll){
+  if(size.roll&&printer!==undefined&&printer!==null&&printer!==''){
    try{
-    if(await printOnReceiptPrinter(root,size.width,request))return;
+    if(await printOnReceiptPrinter(root,size.width,request,printer))return;
    }catch(error){
     // The printer could not be reached: print through the browser instead, so the receipt is not lost.
     console.warn('Receipt printer failed; opening the print window instead',error);

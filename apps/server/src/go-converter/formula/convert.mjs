@@ -155,9 +155,24 @@ function assignedTarget(node, aliases) {
   return null;
 }
 
-function screenStep(args, stats) {
+// A name typed in the formula, or one that comes from a value (a setting, a variable,
+// a nested formula): the same rule as the runtime (expression-engine/nameArgument.ts).
+export function isNameValue(node, aliases) {
+  if (!node) return false;
+  if (node.kind === 'call' || node.kind === 'binary') return true;
+  if (node.kind !== 'reference') return false;
+  const path = String(node.value).replace(/^@/, '').split('.');
+  return aliases.has(path[0]) || /^This(?:Page|Tenant)$/i.test(path[0]) || path.length > 2;
+}
+const literalText = (value) => ({ kind: 'literal', value });
+const joinNames = (parts) => parts.reduce((left, right) => ({ kind: 'binary', operator: '&',
+  left: { kind: 'binary', operator: '&', left, right: literalText('.') }, right }));
+
+function screenStep(args, stats, aliases) {
   // SCREEN(Page, [mode|record|MultiPage,tab,seconds] any order, blanks skipped)
-  const page = nameOf(args[0], 'SCREEN page API name');
+  const byValue = isNameValue(args[0], aliases);
+  const page = byValue ? '' : nameOf(args[0], 'SCREEN page API name');
+  const nameValue = byValue ? { nameValue: convertExpression(args[0], stats) } : {};
   const rest = args.slice(1);
   if (rest.length > 5) blocked('SCREEN takes the page and up to 5 more: mode, record, MultiPage, tab and seconds', 'SCREEN');
   let mode; let record; let multiPage; let tab; let seconds;
@@ -170,6 +185,33 @@ function screenStep(args, stats) {
     const v = n?.kind === 'reference' ? String(n.value)
       : n?.kind === 'literal' && typeof n.value === 'string' ? n.value : '';
     return /^[A-Za-z][A-Za-z0-9_]*$/.test(v) && !SCREEN_MODES.includes(v.toLowerCase()) ? v : null;
+  };
+  // Names and numbers that come from values go by position:
+  // [mode], [record], MultiPage, tab, [seconds] (runtime screenTarget.ts byPosition).
+  const byPosition = () => {
+    let word;
+    const given = rest.filter((arg) => {
+      if (arg.kind === 'literal' && arg.value === null) return false;
+      const text = arg.kind === 'reference' || (arg.kind === 'literal' && typeof arg.value === 'string')
+        ? String(arg.value).toLowerCase() : '';
+      if (!word && SCREEN_MODES.includes(text)) { word = text; return false; }
+      return true;
+    });
+    if (given.length < 2 || given.length > 4) blocked('SCREEN takes the page, then mode, record, MultiPage, tab and seconds', 'SCREEN');
+    const [row, section, opened, time] = given.length === 2 ? [undefined, ...given] : given;
+    const typed = plainName(section); const number = whole(opened); const shown = whole(time);
+    if (shown !== null && (shown < 1 || shown > 60)) blocked('SCREEN seconds are 1-60', 'SCREEN');
+    const read = (node) => convertExpression(node, stats);
+    return {
+      name: 'SCREEN', object: page, ...nameValue,
+      screen: {
+        page, mode: word ?? 'current', modeGiven: Boolean(word),
+        ...(row ? { record: read(row) } : {}),
+        ...(typed ? { multiPage: typed } : { multiPageValue: read(section) }),
+        ...(number !== null ? { tab: number } : { tabValue: read(opened) }),
+        ...(shown !== null ? { seconds: shown } : time ? { secondsValue: read(time) } : {}),
+      },
+    };
   };
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
@@ -191,13 +233,13 @@ function screenStep(args, stats) {
       if (mode) blocked('SCREEN has two modes', 'SCREEN');
       mode = asMode; continue;
     }
-    if (whole(arg) !== null) blocked('SCREEN needs the MultiPage name before the tab number', 'SCREEN');
-    if (record) blocked('SCREEN has two records', 'SCREEN');
+    if (whole(arg) !== null && !record) blocked('SCREEN needs the MultiPage name before the tab number', 'SCREEN');
+    if (record) return byPosition();
     record = convertExpression(arg, stats);
   }
   if (seconds !== undefined && mode && mode !== 'current') blocked('SCREEN seconds only switch a tab where the page shows', 'SCREEN');
   return {
-    name: 'SCREEN', object: page,
+    name: 'SCREEN', object: page, ...nameValue,
     screen: {
       page, mode: mode ?? 'current', modeGiven: Boolean(mode),
       ...(record ? { record } : {}),
@@ -218,6 +260,8 @@ export function convertActionSteps(ast, stats) {
     return alias;
   };
   const expr = (n) => convertExpression(n, stats);
+  const named = (node, label) => (isNameValue(node, aliases)
+    ? { object: '', nameValue: expr(node) } : { object: nameOf(node, label) });
   const fieldsOf = (args, label, allowDuplicate = false) => {
     if (args.length % 2) blocked(`${label} expects field and value pairs`);
     const fields = [];
@@ -286,10 +330,10 @@ export function convertActionSteps(ast, stats) {
         args.forEach((a) => add(steps, a, guards, loop));
         return;
       }
-      case 'SCREEN': step(screenStep(args, stats)); return;
+      case 'SCREEN': step(screenStep(args, stats, aliases)); return;
       case 'FLOW': {
         if (args.length !== 1) blocked('FLOW requires one Flow API name', name);
-        step({ name, object: nameOf(args[0], 'Flow API name') });
+        step({ name, ...named(args[0], 'Flow API name') });
         return;
       }
       case 'CLOSESCREEN': case 'LOCKSCREEN': {
@@ -319,25 +363,28 @@ export function convertActionSteps(ast, stats) {
       case 'PAGEVALUE': case 'RUNONPAGE': {
         const value = name === 'PAGEVALUE';
         if (args.length !== (value ? 4 : 2)) blocked(`${name} argument count`, name);
-        const names = args.slice(0, value ? 3 : 2)
-          .map((a, i) => nameOf(a, `${name} ${['page', 'component', 'property'][i]}`));
-        step({ name, object: names.join('.'), values: value ? [expr(args[3])] : [] });
+        const parts = args.slice(0, value ? 3 : 2);
+        const label = (i) => `${name} ${['page', value ? 'component' : 'Sub', 'property'][i]}`;
+        const target = parts.some((a, i) => i < 2 && isNameValue(a, aliases))
+          ? { object: '', nameValue: expr(joinNames(parts.map((a, i) => (i < 2 && isNameValue(a, aliases) ? a : literalText(nameOf(a, label(i))))))) }
+          : { object: parts.map((a, i) => nameOf(a, label(i))).join('.') };
+        step({ name, ...target, values: value ? [expr(args[3])] : [] });
         return;
       }
       case 'PAIRDISPLAY': {
         if (args.length !== 1) blocked('PAIRDISPLAY needs the page the screen shows', name);
-        step({ name, object: nameOf(args[0], 'PAIRDISPLAY page') });
+        step({ name, ...named(args[0], 'PAIRDISPLAY page') });
         return;
       }
       case 'PAIRGUEST': {
         if (args.length !== 2) blocked('PAIRGUEST needs the app and the record', name);
-        step({ name, object: nameOf(args[0], 'PAIRGUEST app'), values: [expr(args[1])] });
+        step({ name, ...named(args[0], 'PAIRGUEST app'), values: [expr(args[1])] });
         return;
       }
       case 'SIGNIN': {
         if (args.length !== 2 && args.length !== 3) blocked('SIGNIN needs the person and their PIN or password', name);
         step({
-          name, object: args.length === 3 ? nameOf(args[2], 'SIGNIN page') : '',
+          name, ...(args.length === 3 ? named(args[2], 'SIGNIN page') : { object: '' }),
           values: [expr(args[0]), expr(args[1])],
         });
         return;
@@ -371,7 +418,7 @@ export function convertActionSteps(ast, stats) {
         const alias = takeAlias(args.at(-1), 'GUESTLINK requires AS(variable) for the link');
         args.pop();
         if (args.length !== 2) blocked('GUESTLINK requires the app and the record Id', name);
-        step({ name, object: '', values: args.map(expr), alias });
+        step({ name, ...named(args[0], 'GUESTLINK app'), values: [expr(args[1])], alias });
         return;
       }
       case 'FOREACH': {
@@ -415,19 +462,20 @@ export function convertActionSteps(ast, stats) {
         return;
       }
       case 'DEVICE': {
-        if (args.length < 2 || args.length > 3) blocked('DEVICE requires a device type, a command and optional text', name);
+        if (args.length < 2 || args.length > 3) blocked('DEVICE requires a device, a command and optional text', name);
         step({ name, object: '', values: args.map(expr) });
         return;
       }
       case 'CALLOUT': {
         const target = args.shift();
-        const operation = target?.kind === 'literal' || target?.kind === 'reference' ? String(target.value) : '';
-        if (!/^[A-Za-z][A-Za-z0-9_]{0,79}\.[A-Za-z][A-Za-z0-9_]{0,79}$/.test(operation)) {
+        const byValue = isNameValue(target, aliases);
+        const operation = !byValue && (target?.kind === 'literal' || target?.kind === 'reference') ? String(target.value) : '';
+        if (!byValue && !/^[A-Za-z][A-Za-z0-9_]{0,79}\.[A-Za-z][A-Za-z0-9_]{0,79}$/.test(operation)) {
           blocked("CALLOUT needs 'Connector.Operation'", name);
         }
         let alias;
         if (args.at(-1)?.kind === 'call' && args.at(-1).name === 'AS') alias = takeAlias(args.pop(), 'AS requires one variable');
-        step({ name, object: operation, fields: fieldsOf(args, 'CALLOUT', true), ...(alias ? { alias } : {}) });
+        step({ name, object: operation, ...(byValue ? { nameValue: expr(target) } : {}), fields: fieldsOf(args, 'CALLOUT', true), ...(alias ? { alias } : {}) });
         return;
       }
       case 'EMAIL': case 'WHATSAPP': case 'SMS': {
@@ -437,8 +485,8 @@ export function convertActionSteps(ast, stats) {
           alias = takeAlias(args.pop(), 'AS requires one variable');
         // First arg is the named credential (object), rest are values.
         if (args.length - 1 < bounds[0] || args.length - 1 > bounds[1]) blocked(`Invalid ${name} arguments`, name);
-        const object = nameOf(args.shift(), `${name} named credential`);
-        step({ name, object, values: args.map(expr), ...(alias ? { alias } : {}) });
+        const credential = named(args.shift(), `${name} named credential`);
+        step({ name, ...credential, values: args.map(expr), ...(alias ? { alias } : {}) });
         return;
       }
       case 'GETRECORD': {
@@ -450,11 +498,14 @@ export function convertActionSteps(ast, stats) {
       }
       case 'CREATERECORD': case 'UPDATERECORD': case 'DELETERECORD':
       case 'PRINT': case 'CREATEPDF': {
-        const object = nameOf(args.shift(), 'object API name');
+        const target = ['PRINT', 'CREATEPDF'].includes(name)
+          ? named(args.shift(), 'Print Template') : { object: nameOf(args.shift(), 'object API name') };
         const id = name === 'CREATERECORD' ? undefined : args.shift();
         if (name !== 'CREATERECORD' && !id) blocked('Record ID is required', name);
         let alias;
         if (args.at(-1)?.kind === 'call' && args.at(-1).name === 'AS') alias = takeAlias(args.pop(), 'AS requires one variable');
+        // PRINT(template, record, printer): the Named Device chosen in the app settings.
+        const printer = name === 'PRINT' && args.length ? args.shift() : undefined;
         if (['PRINT', 'CREATEPDF', 'DELETERECORD'].includes(name) && args.length) {
           blocked(`Unexpected extra arguments for ${name}`, name);
         }
@@ -464,8 +515,9 @@ export function convertActionSteps(ast, stats) {
           blocked('Expected field and value pairs', name);
         }
         step({
-          name, object,
+          name, ...target,
           ...(id ? { id: expr(id) } : {}),
+          ...(printer ? { values: [expr(printer)] } : {}),
           fields: fieldsOf(args, name),
           ...(alias ? { alias } : {}),
         });

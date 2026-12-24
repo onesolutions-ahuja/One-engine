@@ -76,29 +76,14 @@ const needs=(operation:Operation)=>{
  return found;
 };
 
-async function findProvider(deps:{db:SqlPersistence;query:FlowRecordQuery},tenantId:string,userId:string,connector:string):Promise<Provider>{
- const lower=connector.toLowerCase();
- // 'Card' = the connector of the default (or only) active card reader in Named Devices;
- // 'QR' = the installed QR payment connector. Till formulas then work with any provider.
- if(lower==='card'){
-  const devices=await deps.query.find(tenantId,userId,'NamedDevice',[
-   {field:'DeviceType',operator:'Equals',value:'Card Reader'},
-   {field:'Active',operator:'Equals',value:true}],undefined,{limit:20}) as Record<string,unknown>[];
-  const chosen=devices.find(device=>device.IsDefault===true)??(devices.length===1?devices[0]:undefined);
-  if(!chosen||typeof chosen.Connector!=='string'||!chosen.Connector)
-   throw Error('Set a default card reader in Company Settings → Payments');
-  connector=chosen.Connector;
- }
- const {rows}=await deps.db.query<Provider>(lower==='qr'?`
-  SELECT api_name,properties FROM md_system_definitions
-  WHERE tenant_id=$1 AND kind='connector-providers' AND enabled=true
-    AND properties->>'providerType'='QR Payment' ORDER BY api_name LIMIT 1`:`
+async function findProvider(deps:{db:SqlPersistence},tenantId:string,connector:string):Promise<Provider>{
+ const {rows}=await deps.db.query<Provider>(`
   SELECT api_name,properties FROM md_system_definitions
   WHERE tenant_id=$1 AND kind='connector-providers' AND enabled=true
     AND lower(api_name)=ANY($2::text[])
   ORDER BY length(api_name) LIMIT 1`,
-  lower==='qr'?[tenantId]:[tenantId,[connector.toLowerCase(),(connector+'Connector').toLowerCase()]]);
- if(!rows[0])throw Error((lower==='qr'?'A QR payment connector':'Connector '+connector)+' is not installed. Install it from AppExchange.');
+  [tenantId,[connector.toLowerCase(),(connector+'Connector').toLowerCase()]]);
+ if(!rows[0])throw Error('Connector '+connector+' is not installed. Install it from AppExchange.');
  return rows[0];
 }
 
@@ -110,7 +95,7 @@ export async function runActionCallout(
   throw Error("CALLOUT needs 'Connector.Operation', for example 'SumUp.StartPayment'");
  const [,connector,operationName]=reference.exec(operationRef)!;
  await deps.rbac.require(tenantId,userId,'HTTPCallout','execute');
- const provider=await findProvider(deps,tenantId,userId,connector);
+ const provider=await findProvider(deps,tenantId,connector);
  const label=provider.api_name.replace(/Connector$/,'');
  const operations=provider.properties?.operations??{};
  const operation=operations[operationName];
@@ -136,17 +121,9 @@ export async function runActionCallout(
  for(const [index,step] of chain.entries()){
   if(index>0&&step.skipWhenBlank&&!variables[step.skipWhenBlank])break;
   const required=needs(step);
-  // The card reader / terminal comes from Named Devices when the formula does not name one:
-  // the default Active device for this connector, or the only Active one.
-  if(required.has('DeviceId')&&(variables.DeviceId===undefined||variables.DeviceId===null||variables.DeviceId==='')){
-   const devices=await deps.query.find(tenantId,userId,'NamedDevice',[
-    {field:'Connector',operator:'Equals',value:provider.api_name},
-    {field:'Active',operator:'Equals',value:true}],undefined,{limit:20}) as Record<string,unknown>[];
-   const chosen=devices.find(device=>device.IsDefault===true)??(devices.length===1?devices[0]:undefined);
-   if(!chosen||typeof chosen.DeviceId!=='string'||!chosen.DeviceId)
-    throw Error('Set a default '+label+' device in Setup → Named Devices');
-   variables.DeviceId=chosen.DeviceId;
-  }
+  // The machine is always given (the one chosen in the app settings): never a hidden default.
+  if(required.has('DeviceId')&&!variables.DeviceId)
+   throw Error('CALLOUT '+label+'.'+operationName+' needs the card machine: give its Device ID in DeviceId');
   for(const blankName of required){
    if(blankName.startsWith('public_'))continue;
    if(!Object.hasOwn(variables,blankName))throw Error('CALLOUT '+label+'.'+operationName+' needs the field '+blankName);
@@ -213,16 +190,5 @@ export async function listActionCallouts(db:SqlPersistence,rbac:RbacEngine,tenan
     fields:[...fields],outputs:[...Object.keys(definition.outputs??{}),...(definition.results||definition.refused?['Result']:[]),...(definition.refused?['Error']:[])]};
   });
  });
- // Provider-neutral names for any app: Card.* uses the default card reader's connector,
- // QR.* the installed QR payment connector.
- const generic=[
-  ['Card.StartPayment','Card reader: start payment',['Amount','Reference'],['PaymentId','OrderId','Status']],
-  ['Card.CheckStatus','Card reader: check payment',['PaymentId','OrderId'],['Status','Result']],
-  ['Card.Cancel','Card reader: cancel payment',['PaymentId','OrderId'],['Status']],
-  ['QR.CreateOrder','QR payment: create order',['Amount','Reference'],['Id','Status','QrLink']],
-  ['QR.GetOrder','QR payment: check order',['OrderId'],['Status','Result']],
-  ['QR.CaptureOrder','QR payment: capture order',['OrderId'],['Status','Result','CaptureId']]
- ].map(([apiName,label,fields,outputs])=>({apiName:apiName as string,label:label as string,
-  fields:fields as string[],outputs:outputs as string[]}));
- return [...generic,...list];
+ return list;
 }

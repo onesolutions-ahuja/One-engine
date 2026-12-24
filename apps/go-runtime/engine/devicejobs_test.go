@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"image"
 	"image/png"
 	"os"
@@ -14,23 +15,40 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func TestPickDeviceForATill(t *testing.T) {
-	devices := []Record{
-		{"Id": "a", "IsDefault": true},
-		{"Id": "b", "AttachedTill": "till-1"},
-		{"Id": "c", "AttachedTill": "till-1", "IsDefault": true},
+// A name may come from a setting or a variable, in every step that has one.
+func TestStepNamesComeFromValues(t *testing.T) {
+	run := func(steps string) []Effect {
+		t.Helper()
+		var list []*step
+		if err := json.Unmarshal([]byte(steps), &list); err != nil {
+			t.Fatal(err)
+		}
+		state := &actionState{variables: map[string]Value{"t": "Receipt", "m": Record{"Id": "printer-1"}},
+			inputs: ActionInputs{Values: map[string]Value{}}}
+		if err := state.runSteps(context.Background(), list); err != nil {
+			t.Fatal(err)
+		}
+		return state.effects
 	}
-	if got := pickDevice(devices, "till-1"); got["Id"] != "c" {
-		t.Fatalf("this till's own: %v", got)
+	variable := func(name string) string {
+		return `{"kind":"reference","scope":"variable","path":["` + name + `"],"raw":"` + name + `"}`
 	}
-	if got := pickDevice(devices, "till-2"); got["Id"] != "a" {
-		t.Fatalf("the default: %v", got)
+	got := run(`[{"name":"PRINT","nameValue":` + variable("t") + `,"id":{"kind":"literal","value":"i1"},"values":[` + variable("m") + `]},
+		{"name":"RUNONPAGE","nameValue":{"kind":"literal","value":"Till.Refresh"}},
+		{"name":"DEVICE","values":[` + variable("m") + `,{"kind":"literal","value":"Open"}]}]`)
+	if got[0].Template != "Receipt" || got[0].Device != "printer-1" {
+		t.Fatalf("print: %+v", got[0])
 	}
-	if got := pickDevice(devices[1:2], ""); got["Id"] != "b" {
-		t.Fatalf("the only one: %v", got)
+	if got[1].Page != "Till" || got[1].Component != "Refresh" {
+		t.Fatalf("run on page: %+v", got[1])
 	}
-	if got := pickDevice([]Record{{"Id": "x"}, {"Id": "y"}}, ""); got != nil {
-		t.Fatalf("never a guess: %v", got)
+	if got[2].Device != "printer-1" || got[2].DeviceCommand != "Open" {
+		t.Fatalf("device: %+v", got[2])
+	}
+	state := &actionState{variables: map[string]Value{}, inputs: ActionInputs{Values: map[string]Value{}}}
+	blank := &step{Name: "PRINT", NameValue: &exprNode{Kind: "literal", Value: ""}}
+	if err := state.runStep(context.Background(), blank); err == nil || !strings.Contains(err.Error(), "blank") {
+		t.Fatalf("a blank setting says so: %v", err)
 	}
 }
 

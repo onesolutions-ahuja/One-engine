@@ -55,6 +55,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):{};
   const send=(status:number,value:unknown,headers:Record<string,string>={})=>{answer.writeHead(status,{'content-type':'application/json',...headers});answer.end(JSON.stringify(value));};
   if(request.url==='/api/apps/quidtill/runtime-metadata')return send(200,{app:'quidtill',settings:{theme:'dark'}});
+  if(request.url==='/smart-icons/lock.svg'){answer.writeHead(200,{'content-type':'image/svg+xml'});answer.end('<svg id="lock"/>');return;}
   if(request.url==='/api/auth/app/refresh'&&mainDb){
    const found=(await mainDb.query("SELECT tenant_id,user_id,family_id FROM md_refresh_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()",
     [createHash('sha256').update(String(body.refresh_token)).digest('hex')])).rows[0];
@@ -308,7 +309,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
      writeFileSync(join(dir,name),JSON.stringify({...JSON.parse(readFileSync(join(sample,name),'utf8')),tenantId:tenant,appId,version}));
     // The app's customer display (PAIRDISPLAY): the till pairs its own second screen with it.
     const functions=JSON.parse(readFileSync(join(dir,'functions.json'),'utf8'));
-    writeFileSync(join(dir,'functions.json'),JSON.stringify({...functions,note:'PAIRDISPLAY("cust_display")'}));
+    writeFileSync(join(dir,'functions.json'),JSON.stringify({...functions,note:'$.ui("PAIRDISPLAY", "home")'}));
     writeFileSync(join(dir,'web','index.html'),'<p>same in every version</p>');
     const manifest=JSON.parse(readFileSync(join(sample,'manifest.json'),'utf8'));
     writeFileSync(join(dir,'manifest.json'),JSON.stringify({...manifest,tenantId:tenant,appId,appApiName:'TILL',version}));
@@ -429,7 +430,12 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal((await ask(linked.base,cashierP,'POST','/api/till-device/current',{})).status,200);
    const paired=await ask(linked.base,cashierP,'POST','/api/go/till-sync/pair-display',{code:shown2.code,app:'TILL'});
    assert.equal(paired.status,200,JSON.stringify(paired.body));
+   // By the app's name, as the app itself pairs one: the screen then opens this app's own address.
+   assert.equal(paired.body?.appId,'TILL',JSON.stringify(paired.body));
    assert.equal((await ask(linked.base,cashierP,'POST','/api/go/till-sync/pair-display',{code:'0000',app:'TILL'})).status>=400,true);
+   // The UI's icons come from the platform (the dock and buttons show them).
+   const icon=await fetch(linked.base+'/smart-icons/lock.svg');
+   assert.equal(icon.status,200);assert.equal(await icon.text(),'<svg id="lock"/>');
   });
  }catch(error){console.log(log.slice(-4000));throw error;}
  finally{

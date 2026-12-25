@@ -78,7 +78,8 @@ async function open() {
   window.webContents.on('will-navigate', (event, url) => { if (!mine(url)) event.preventDefault(); });
   window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
   window.webContents.on('render-process-gone', () => window.reload());
-  window.webContents.setVisualZoomLevelLimits(1, 1);
+  // Started while the last window was still closing: this must not stop the till from opening.
+  window.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
   window.webContents.on('dom-ready', () => {
     try { window.webContents.executeJavaScript(keyboard).catch(() => {}); } catch { /* the page went away */ }
   });

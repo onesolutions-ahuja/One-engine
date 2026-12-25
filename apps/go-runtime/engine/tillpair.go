@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -446,7 +447,76 @@ func (server *Server) handleOwnTillCurrent(writer http.ResponseWriter, request *
 	writeJSON(writer, http.StatusOK, map[string]any{"till": till, "tills": []any{}, "mirrorKey": mirrorKey})
 }
 
-var pairDisplayPage = regexp.MustCompile(`PAIRDISPLAY\(\s*\\?"?([A-Za-z][A-Za-z0-9_]{0,79})`)
+// pairDisplayApp: the app as a screen names it, by its API name (as the app
+// itself pairs one): the screen then opens this app's own address.
+func pairDisplayApp(pkg *tenantPackage) string {
+	if pkg.manifest.AppAPIName != "" {
+		return pkg.manifest.AppAPIName
+	}
+	return pkg.app.AppID
+}
+
+var pairDisplayNear = regexp.MustCompile(`PAIRDISPLAY.{0,160}`)
+var pageWord = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_]{0,79}`)
+
+// pairDisplayPage: the page this app's PAIRDISPLAY shows (its customer
+// display). The app's files say it in several forms (formula text, page code,
+// steps), so the first page of this app named soon after the word counts.
+func (pkg *tenantPackage) pairDisplayPage() string {
+	pages := map[string]string{}
+	for _, page := range pkg.ui.Pages {
+		pages[strings.ToLower(page.APIName)] = page.APIName
+	}
+	for _, name := range pkg.manifest.Pages {
+		if _, known := pages[strings.ToLower(name)]; !known {
+			pages[strings.ToLower(name)] = name
+		}
+	}
+	found := ""
+	_ = filepath.WalkDir(pkg.dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || found != "" {
+			return nil
+		}
+		if entry.IsDir() {
+			if entry.Name() == "web" { // the shared UI, not this app
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if ext := filepath.Ext(path); ext != ".json" && ext != ".js" {
+			return nil
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		for _, near := range pairDisplayNear.FindAll(content, -1) {
+			for _, word := range pageWord.FindAll(near[len("PAIRDISPLAY"):], -1) {
+				if name, known := pages[strings.ToLower(string(word))]; known {
+					found = name
+					return nil
+				}
+			}
+		}
+		return nil
+	})
+	if found != "" {
+		return found
+	}
+	// No PAIRDISPLAY in the app: its customer display page, by name.
+	names := make([]string, 0, len(pages))
+	for _, name := range pages {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		plain := strings.ReplaceAll(strings.ToLower(name), "_", "")
+		if strings.Contains(plain, "customerdisplay") {
+			return name
+		}
+	}
+	return ""
+}
 
 // handleTillPairDisplay (till): the till's own second screen is paired with
 // the till by itself, showing the page the app's PAIRDISPLAY shows. The
@@ -467,15 +537,7 @@ func (server *Server) handleTillPairDisplay(writer http.ResponseWriter, request 
 		writeError(writer, &Error{Code: CodeNotFound, Message: "App package is not published"})
 		return
 	}
-	page := ""
-	for _, name := range []string{"live.json", "ui.json", "functions.json"} {
-		if content, err := os.ReadFile(filepath.Join(pkg.dir, name)); err == nil {
-			if match := pairDisplayPage.FindSubmatch(content); match != nil {
-				page = string(match[1])
-				break
-			}
-		}
-	}
+	page := pkg.pairDisplayPage()
 	if page == "" {
 		writeError(writer, &Error{Code: CodeValidation, Message: "The app has no customer display page (PAIRDISPLAY)"})
 		return
@@ -487,5 +549,5 @@ func (server *Server) handleTillPairDisplay(writer http.ResponseWriter, request 
 	}
 	// The second screen got its code from the platform: the platform pairs it.
 	server.screenApproveOnPlatform(writer, request, screenApproveRequest{
-		Code: body.Code, DeviceKey: own, AppID: pkg.app.AppID, Page: page, Name: "Customer display"})
+		Code: body.Code, DeviceKey: own, AppID: pairDisplayApp(pkg), Page: page, Name: "Customer display"})
 }

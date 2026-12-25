@@ -166,6 +166,11 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 			server.till.whoAsks(request) // copies a sign-in made on the platform
 			tillCurrent(writer, request)
 		})
+		// The shared UI's own files that the platform serves beside every app
+		// (icons, fonts): from the platform, and kept for when there is no internet.
+		for _, path := range []string{"/smart-icons/{path...}", "/fonts/{path...}", "/frontend-release.json"} {
+			mux.Handle("GET "+path, proxy)
+		}
 		for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
 			mux.HandleFunc(method+" /api/{path...}", func(writer http.ResponseWriter, request *http.Request) {
 				if !tillProxies(request.URL.Path) {

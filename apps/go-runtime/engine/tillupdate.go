@@ -248,8 +248,12 @@ func (till *tillSync) update(ctx context.Context) error {
 			firstErr = err
 		}
 	}
+	tenant := till.tenantID()
+	if tenant == "" {
+		return nil // the first copy has not brought the company yet
+	}
 	for _, app := range answer.Apps {
-		appsDir := filepath.Join(till.root, "tenants", till.tenantID(), "apps")
+		appsDir := filepath.Join(till.root, "tenants", tenant, "apps")
 		current := currentVersion(appsDir, app.AppID)
 		if current == app.Version {
 			continue
@@ -308,7 +312,7 @@ func (till *tillSync) tenantID() string {
 	}
 	rows, err := till.database.query(context.Background(), `SELECT id::text AS id FROM md_tenants LIMIT 2`)
 	if err != nil || len(rows) != 1 {
-		return "unknown"
+		return ""
 	}
 	known = rowString(rows[0], "id")
 	till.stateMu.Lock()

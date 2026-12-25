@@ -16,7 +16,7 @@ import (
 // 30 minutes; it gives the till its key (an older key of that till stops
 // working). Everything else the installer needs comes in the one file.
 
-//go:embed till/install.sh till/app/main.js till/app/package.json till/logo.png
+//go:embed till/install.sh till/app/main.js till/app/keyboard.js till/app/package.json till/logo.png
 var tillInstallFiles embed.FS
 
 const tillInstallLife = 30 * time.Minute
@@ -112,7 +112,7 @@ func tillInstaller(platform, token, app string) (string, error) {
 	var script strings.Builder
 	script.WriteString("#!/usr/bin/env bash\n# >>> this till\n")
 	fmt.Fprintf(&script, "PLATFORM='%s'\nTOKEN='%s'\nTILL_APP='%s'\n", platform, token, app)
-	for name, file := range map[string]string{"app_main_js": "till/app/main.js", "app_package_json": "till/app/package.json", "logo_png": "till/logo.png"} {
+	for name, file := range map[string]string{"app_main_js": "till/app/main.js", "app_keyboard_js": "till/app/keyboard.js", "app_package_json": "till/app/package.json", "logo_png": "till/logo.png"} {
 		content, err := tillInstallFiles.ReadFile(file)
 		if err != nil {
 			return "", err

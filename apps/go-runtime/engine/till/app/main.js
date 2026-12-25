@@ -3,8 +3,11 @@
 // screen. Printers, drawers and scales on USB, serial or Bluetooth are allowed
 // for the app without asking. The settings come from /etc/quidtill/till.env.
 'use strict';
-const {app, BrowserWindow, session, powerSaveBlocker} = require('electron');
+const {app, BrowserWindow, session, powerSaveBlocker, screen} = require('electron');
 const fs = require('node:fs');
+const path = require('node:path');
+// The touch screen's keyboard, put into every page of the till window.
+const keyboard = fs.readFileSync(path.join(__dirname, 'keyboard.js'), 'utf8');
 
 const env = {};
 try {
@@ -67,6 +70,7 @@ async function open() {
   window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
   window.webContents.on('render-process-gone', () => window.reload());
   window.webContents.setVisualZoomLevelLimits(1, 1);
+  window.webContents.on('dom-ready', () => { window.webContents.executeJavaScript(keyboard).catch(() => {}); });
 
   // The till's server starts at the same time; wait for it. A new till shows
   // its pairing code first, and the app once it is linked and has the shop.
@@ -77,6 +81,27 @@ async function open() {
     while (!(now = await status()) || !now.paired || !now.ready) await wait(1000);
   }
   await window.loadURL(appPage(now.app)).catch(() => {});
+  // A till with a second screen: the customer display opens there. It shows a
+  // code the first time; the app pairs it (PAIRDISPLAY), as any customer screen.
+  const displayPage = appPage(now.app) + 'display';
+  let customer = null;
+  const openCustomer = () => {
+    const main = screen.getDisplayMatching(window.getBounds());
+    const other = screen.getAllDisplays().find((display) => display.id !== main.id);
+    if (!other || (customer && !customer.isDestroyed())) return;
+    customer = new BrowserWindow({
+      x: other.bounds.x, y: other.bounds.y, width: other.bounds.width, height: other.bounds.height,
+      fullscreen: true, kiosk: true, frame: false, autoHideMenuBar: true, backgroundColor: '#ffffff', focusable: false,
+      webPreferences: {contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false},
+    });
+    customer.webContents.on('will-navigate', (event, url) => { if (!mine(url)) event.preventDefault(); });
+    customer.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
+    customer.webContents.on('render-process-gone', () => customer.reload());
+    customer.loadURL(displayPage).catch(() => {});
+  };
+  openCustomer();
+  screen.on('display-added', openCustomer);
+  screen.on('display-removed', () => { if (customer && !customer.isDestroyed() && screen.getAllDisplays().length < 2) customer.close(); });
 
   // Internet on or off, as the till's server knows it (offline permissions use it),
   // and a newly switched version of the app, taken when nobody is touching the screen.

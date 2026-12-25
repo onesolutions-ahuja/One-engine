@@ -60,8 +60,20 @@ echo "--- why it stops"
 journalctl -k -n 400 --no-pager | grep -iE 'quidtill|segfault|trap|apparmor.*(DENIED|quidtill)' | tail -8 || true
 coredumpctl info --no-pager 2>/dev/null | grep -vE '^ *(Module|Boot|Machine)' | head -45 || true
 systemctl stop quidtill.service; (sudo -u quidtill Xvfb :0 -screen 0 1366x768x24 -nolisten tcp >/dev/null 2>&1 &) ; sleep 2
-echo "--- by hand"; sudo -u quidtill -H DISPLAY=:0 timeout 12 /opt/quidtill/electron/quidtill --enable-logging=stderr --v=0 2>&1 | head -40 || true
-git -C "$here" show 34ae11fe:apps/go-runtime/engine/till/app/main.js >/tmp/old-main.js 2>/dev/null && { cp /opt/quidtill/electron/resources/app/main.js /tmp/new-main.js; cp /tmp/old-main.js /opt/quidtill/electron/resources/app/main.js; echo "--- the last window, by hand"; sudo -u quidtill -H DISPLAY=:0 timeout 12 /opt/quidtill/electron/quidtill --enable-logging=stderr 2>&1 | head -20 || true; cp /tmp/new-main.js /opt/quidtill/electron/resources/app/main.js; }
+echo "--- by hand"; fc-list | wc -l; ls -ld /dev/shm /run/user/1002 /home/quidtill /home/quidtill/.config 2>&1; df -h /dev/shm | tail -1; ls -l /opt/quidtill/electron/chrome-sandbox
+try(){ local what=$1; shift; rm -f /tmp/try.log; ( sudo -u quidtill -H env DISPLAY=:0 "$@" >/tmp/try.log 2>&1 ) & sleep 7; if pgrep -u quidtill -f 'type=renderer' >/dev/null; then echo "RUNS  $what"; else echo "stops $what"; fi; grep -v '^$' /tmp/try.log | cut -c1-220 | head -6 || true; pkill -u quidtill -f electron/quidtill || true; sleep 1; }
+E=/opt/quidtill/electron/quidtill
+mkdir -p /tmp/blank && printf '{"name":"b","main":"m.js"}' >/tmp/blank/package.json && printf "const {app,BrowserWindow}=require('electron');app.whenReady().then(()=>{console.log('ready');new BrowserWindow().loadURL('about:blank');});" >/tmp/blank/m.js; chmod -R a+rX /tmp/blank
+try "as it is" $E --enable-logging=stderr
+try "no sandbox" $E --no-sandbox --enable-logging=stderr
+try "x11 named" $E --ozone-platform=x11 --enable-logging=stderr
+try "in memory of its own" $E --disable-dev-shm-usage
+try "with a session bus" dbus-run-session $E
+apt-get install -y -qq fonts-dejavu-core gsettings-desktop-schemas adwaita-icon-theme libgl1-mesa-dri upower >/dev/null 2>&1 || true
+try "with fonts and themes" $E --enable-logging=stderr
+mv /opt/quidtill/electron/resources/app /tmp/app-keep; cp -r /tmp/blank /opt/quidtill/electron/resources/app
+try "an empty window" $E --enable-logging=stderr
+rm -rf /opt/quidtill/electron/resources/app; mv /tmp/app-keep /opt/quidtill/electron/resources/app
 pkill Xvfb || true; systemctl start quidtill.service; sleep 6
 on_screen(){ sudo -u quidtill DISPLAY=:0 xdotool search --onlyvisible --name "^$1\$"; }
 check "a touch on Device settings opens it" within 15 on_screen "Device settings"

@@ -389,6 +389,8 @@ func (core *engineCore) checkSystemFields(ctx context.Context, session Session, 
 var (
 	numberToken = regexp.MustCompile(`\{(0+)\}`)
 	fieldToken  = regexp.MustCompile(`\{([A-Za-z][A-Za-z0-9_]{0,79})\}`)
+	// {Lookup.Field}: a field of the linked record (autoNumberLinkTokens in main).
+	linkToken = regexp.MustCompile(`\{([A-Za-z][A-Za-z0-9_]{0,79})\.([A-Za-z][A-Za-z0-9_]{0,79})\}`)
 )
 
 func formatAutoNumber(format string, sequence int64, year int) (string, error) {
@@ -422,6 +424,26 @@ func (core *engineCore) giveNumbers(ctx context.Context, session Session, object
 		format := rule.autoNumberFormat
 		if format == "" {
 			format = "{000000}"
+		}
+		var linkErr error
+		format = linkToken.ReplaceAllStringFunc(format, func(token string) string {
+			parts := linkToken.FindStringSubmatch(token)
+			id := text(parts[1])
+			if !uuidText.MatchString(id) {
+				return ""
+			}
+			rows, err := core.querierFor(ctx).query(ctx, `SELECT md_record_field($1, $2::uuid, $3) AS value`, session.tenantID, id, parts[2])
+			if err != nil {
+				linkErr = err
+				return ""
+			}
+			if len(rows) == 0 {
+				return ""
+			}
+			return strings.NewReplacer("{", "", "}", "").Replace(rowString(rows[0], "value"))
+		})
+		if linkErr != nil {
+			return linkErr
 		}
 		format = fieldToken.ReplaceAllStringFunc(format, func(token string) string {
 			if token == "{YYYY}" {

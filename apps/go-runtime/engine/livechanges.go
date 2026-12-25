@@ -26,6 +26,7 @@ type liveEvent struct {
 	object   string
 	client   string
 	screen   string // a paired screen's device key
+	setup    bool   // rights or pages changed: for tills only (tillWait)
 	// The saved records, for the TS app's stream (webui.go).
 	ids       []string
 	count     int
@@ -90,13 +91,28 @@ func (hub *liveHub) since(number int64, tenantID, client string) (liveAnswer, <-
 	}
 	objects, screens := map[string]bool{}, map[string]bool{}
 	for _, event := range hub.events {
-		if event.number <= number || event.tenantID != tenantID || (client != "" && event.client == client) {
+		if event.setup || event.number <= number || event.tenantID != tenantID || (client != "" && event.client == client) {
 			continue
 		}
 		objects[event.object], screens[event.screen] = true, true
 	}
 	answer.Objects, answer.Screens = sortedNames(objects), sortedNames(screens)
 	return answer, hub.wake
+}
+
+// changedFor: did anything of this tenant change after number? For a till's wait.
+func (hub *liveHub) changedFor(number int64, tenantID string) (changed bool, now int64, wake <-chan struct{}) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if number <= 0 || number < hub.lost || number > hub.number {
+		return number > 0, hub.number, hub.wake
+	}
+	for _, event := range hub.events {
+		if event.number > number && event.tenantID == tenantID {
+			return true, hub.number, hub.wake
+		}
+	}
+	return false, hub.number, hub.wake
 }
 
 // changesSince lists a tenant's saves one by one, for a stream; again is
@@ -109,7 +125,7 @@ func (hub *liveHub) changesSince(number int64, tenantID string) (events []liveEv
 	}
 	if number > 0 {
 		for _, event := range hub.events {
-			if event.number > number && event.tenantID == tenantID {
+			if !event.setup && event.number > number && event.tenantID == tenantID {
 				events = append(events, event)
 			}
 		}
@@ -138,6 +154,8 @@ func (hub *liveHub) take(payload string) {
 			ids: notice.IDs, count: notice.Count, operation: notice.Op})
 	case "screen":
 		hub.add(liveEvent{tenantID: notice.Tenant, screen: notice.Device})
+	case "rbac", "page":
+		hub.add(liveEvent{tenantID: notice.Tenant, setup: true})
 	}
 }
 

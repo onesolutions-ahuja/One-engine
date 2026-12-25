@@ -70,7 +70,7 @@ export default function AutoNumberSeriesSettings({request,object,objects,fieldAp
      .map(option=><option key={option.apiName} value={option.apiName}>{option.label}</option>)}
    </select></label>)}
   {settings.scopeFields.length>0&&<>
-   <p className="form-help">Tip: put a field in the format to show it in the number, e.g. {'{InvoiceType}-{0}'}. Numbers only move forward; a blank value has its own series.</p>
+   <p className="form-help">Tip: put a field in the format to show it in the number, e.g. {'{InvoiceType}-{0}'}, or a field of a linked record, e.g. {'{InvoiceType}-{TillId.Code}-{0}'} gives INV-T1-12. Numbers only move forward; a blank value has its own series.</p>
    {settings.series.length>0&&<table className="records-table"><thead><tr><th scope="col">Series</th><th scope="col">Next number</th></tr></thead>
     <tbody>{settings.series.map(row=><tr key={row.value}><td>{describe(row.value)}</td><td>{row.next}</td></tr>)}</tbody></table>}
    <div className="form-options" role="group" aria-label="Set the next number of a series">

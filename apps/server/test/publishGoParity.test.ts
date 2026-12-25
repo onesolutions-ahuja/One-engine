@@ -380,7 +380,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    }
   });
   await t.test('saves: every kind of field, right and wrong values, new and changed',async()=>{
-   await db.query("UPDATE md_field_definitions SET auto_number_scope_field='Item,Colour' WHERE tenant_id=$1 AND object_api='Kinds' AND api_name='SeriesNo'",[tenant]);
+   await db.query("UPDATE md_field_definitions SET auto_number_scope_field='Item,Colour',auto_number_format='{Colour}-{Item.Name}-{0}' WHERE tenant_id=$1 AND object_api='Kinds' AND api_name='SeriesNo'",[tenant]);
    const asset=async(type:string,content:string)=>'asset:'+(await ask(mainBase,'POST','/api/media-assets',{name:'f',contentType:type,contentBase64:content})).body.id;
    const pdf=await asset('application/pdf',Buffer.from('%PDF-1.4\n1 0 obj\nendobj\n%%EOF').toString('base64'));
    const good:Any={Note:'Long\nnote',Rich:'<p onclick="x">Hi <b>you</b><script>bad()</script></p>',Mail:'a@b.co',Phone:'+44 20 7946 0958 x12',Site:'https://a.example/x',
@@ -408,6 +408,9 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     return made;
    };
    await numbers('all',good);
+   // {Item.Name}: a field of the linked record in the number (the till's code on a sale).
+   const linked=(await numbers('link',good)).map(answer=>String(answer.body?.record?.SeriesNo));
+   assert.match(linked[0]!,/^Red-Tea-\d+$/);
    await numbers('few',{});
    await numbers('green',{Colour:'Green',Item:ids.Cake});
    await numbers('green2',{Colour:'Green',Item:ids.Cake});

@@ -1,0 +1,93 @@
+// Quidtill till window. It shows the app from the till's own server
+// (http://127.0.0.1:<port>/<app>_go/), full screen, with nothing else on the
+// screen. Printers, drawers and scales on USB, serial or Bluetooth are allowed
+// for the app without asking. The settings come from /etc/quidtill/till.env.
+'use strict';
+const {app, BrowserWindow, session, powerSaveBlocker} = require('electron');
+const fs = require('node:fs');
+
+const env = {};
+try {
+  for (const line of fs.readFileSync('/etc/quidtill/till.env', 'utf8').split('\n')) {
+    const match = /^([A-Z_]+)=(.*)$/.exec(line.trim());
+    if (match) env[match[1]] = match[2].replace(/^'(.*)'$/, '$1');
+  }
+} catch { /* the defaults below */ }
+const port = env.PORT || '8090';
+const own = 'http://127.0.0.1:' + port;
+const start = own + '/' + String(env.TILL_APP || 'quidtill').toLowerCase() + '_go/';
+
+app.commandLine.appendSwitch('kiosk-printing'); // print straight to the printer, no dialog
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('disable-pinch');
+app.commandLine.appendSwitch('touch-events', 'enabled');
+app.commandLine.appendSwitch('enable-experimental-web-platform-features'); // Web Serial and Web USB on every version
+app.disableHardwareAcceleration(); // till screens: steadier, and fast enough
+if (!app.requestSingleInstanceLock()) app.quit();
+
+const mine = (url) => { try { return new URL(url).origin === own; } catch { return false; } };
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const status = async () => {
+  try { return await (await fetch(own + '/api/go/till-sync/status', {signal: AbortSignal.timeout(3000)})).json(); }
+  catch { return null; }
+};
+
+async function open() {
+  powerSaveBlocker.start('prevent-display-sleep');
+  const devices = session.defaultSession;
+  // The app's own pages may use the till's hardware; nothing else may.
+  devices.setPermissionCheckHandler((_contents, _permission, origin) => mine(origin));
+  devices.setPermissionRequestHandler((contents, _permission, allow) => allow(mine(contents.getURL())));
+  devices.setDevicePermissionHandler((details) => mine(details.origin));
+  devices.on('select-serial-port', (event, ports, _contents, choose) => {
+    event.preventDefault();
+    choose(ports[0]?.portId ?? '');
+  });
+  devices.on('select-usb-device', (event, details, choose) => {
+    event.preventDefault();
+    choose(details.deviceList[0]?.deviceId);
+  });
+  devices.on('select-hid-device', (event, details, choose) => {
+    event.preventDefault();
+    choose(details.deviceList[0]?.deviceId);
+  });
+
+  const window = new BrowserWindow({
+    fullscreen: true, kiosk: true, frame: false, autoHideMenuBar: true, backgroundColor: '#ffffff', show: false,
+    webPreferences: {contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false},
+  });
+  window.webContents.on('select-bluetooth-device', (event, list, choose) => {
+    event.preventDefault();
+    if (list.length) choose(list[0].deviceId);
+  });
+  window.once('ready-to-show', () => window.show());
+  // Only the app: a link elsewhere does nothing, and no other windows open.
+  window.webContents.on('will-navigate', (event, url) => { if (!mine(url)) event.preventDefault(); });
+  window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
+  window.webContents.on('render-process-gone', () => window.reload());
+  window.webContents.setVisualZoomLevelLimits(1, 1);
+
+  // The till's server starts at the same time; wait for it.
+  while (!(await status())) await wait(300);
+  await window.loadURL(start).catch(() => {});
+
+  // Internet on or off, as the till's server knows it (offline permissions use it),
+  // and a newly switched version of the app, taken when nobody is touching the screen.
+  let lastTouch = Date.now(), seen = null;
+  window.webContents.on('input-event', () => { lastTouch = Date.now(); });
+  for (;;) {
+    await wait(3000);
+    const now = await status();
+    if (!now) continue;
+    await window.webContents.executeJavaScript('window.__uneOffline=' + (now.online ? 'false' : 'true')).catch(() => {});
+    if (seen !== null && now.switched !== seen && Date.now() - lastTouch > 60_000) {
+      seen = now.switched;
+      window.reload();
+    } else if (seen === null) {
+      seen = now.switched;
+    }
+  }
+}
+
+app.whenReady().then(open);
+app.on('window-all-closed', () => app.quit()); // systemd opens it again

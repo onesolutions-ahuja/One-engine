@@ -94,6 +94,13 @@ test('app sign-in: issue, expiry, refresh, revoke, landing (PostgreSQL)',{skip:!
   await assert.rejects(()=>service.saveSettings({tenant_id:tenant,user_id:user},'Nope','5m'),/Permission denied/);
   assert.equal((await service.saveSettings({tenant_id:tenant,user_id:user},'Till','5m')).expiresAfter,'5m');
   assert.equal((await service.readSettings({tenant_id:tenant,user_id:user},'Till')).expiresAfter,'5m');
+  // App Studio "Updates": on at 03:00 until changed; the same rights as the sign-in setting.
+  assert.deepEqual(await service.readUpdates({tenant_id:tenant,user_id:user},'Till'),{app:'Till',autoUpdate:true,at:'03:00'});
+  await assert.rejects(()=>service.saveUpdates({tenant_id:tenant,user_id:nobody},'Till',{autoUpdate:false,at:'02:30'}),/Permission denied/);
+  await assert.rejects(()=>service.saveUpdates({tenant_id:tenant,user_id:user},'Till',{autoUpdate:false,at:'25:00'}),(e:unknown)=>e instanceof AppSignInError&&e.status===400);
+  await assert.rejects(()=>service.saveUpdates({tenant_id:tenant,user_id:user},'Till',{autoUpdate:'no',at:'02:30'}),(e:unknown)=>e instanceof AppSignInError&&e.status===400);
+  assert.deepEqual(await service.saveUpdates({tenant_id:tenant,user_id:user},'Till',{autoUpdate:false,at:'02:30'}),{app:'Till',autoUpdate:false,at:'02:30'});
+  assert.deepEqual(await service.readUpdates({tenant_id:tenant,user_id:user},'Till'),{app:'Till',autoUpdate:false,at:'02:30'});
   const short=await service.signIn(tenant,'a@example.test',password,'Till');
   assert.equal(short.expiresAfter,'5m');
   const shortRow=await left('md_refresh_sessions',short.refreshToken);

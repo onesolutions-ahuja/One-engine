@@ -13,6 +13,13 @@ type Callout={apiName:string;label:string;fields?:string[];outputs?:string[]};
 const blank:NamedDevice={Name:'',DeviceType:'Card Reader',Connection:'Cloud API',Connector:'',DeviceId:'',
  Address:'',BaudRate:'9600',Code:'',Location:'',IsDefault:false,Active:true,Notes:''};
 type LocationOption={Id:string;Name:string;Code?:string};
+/** A till with the till app (the GO server's till sync). */
+type TillApp={tillId:string;lastSync:string|null;waiting:number;attention:number;blocked:boolean};
+const ago=(at:string|null)=>{
+ if(!at)return 'never synced';
+ const minutes=Math.round((Date.now()-Date.parse(at))/60000);
+ return minutes<1?'synced just now':minutes<60?'synced '+minutes+' min ago':minutes<2880?'synced '+Math.round(minutes/60)+' h ago':'synced '+Math.round(minutes/1440)+' days ago';
+};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 
 export async function loadDevices(request:Request):Promise<NamedDevice[]>{
@@ -30,8 +37,13 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
  const [error,setError]=useState('');
  const [pairing,setPairing]=useState<{code:string;id:string}|null>(null);
  const [busy,setBusy]=useState(false);
+ const [tillApps,setTillApps]=useState<Record<string,TillApp>>({});
+ const [setup,setSetup]=useState<{device:string;command:string;expiresAt:string}|null>(null);
  const reload=useCallback(async()=>{
   try{setDevices(await loadDevices(request));setError('');}catch(e){setError(message(e));}
+  // No till app yet, or no GO server: nothing is shown for it.
+  try{const {tills}=await request<{tills:TillApp[]}>('/go/till-sync/tills');setTillApps(Object.fromEntries(tills.map(till=>[till.tillId,till])));}
+  catch{setTillApps({});}
  },[request]);
  const loadLocations=useCallback(async()=>{
   try{
@@ -106,6 +118,27 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
   try{await testPrint(draft);setStatus('Test sent. Nothing or rubbish printed? Try another baud rate.');}
   catch(e){setError(message(e));}finally{setBusy(false);}
  }
+ /** The till app: a one-time command to run on the till (it works for 30 minutes). */
+ async function setUpTillApp(device:NamedDevice){
+  setBusy(true);setError('');setStatus('');setSetup(null);
+  try{
+   const {apps}=await request<{apps:Array<{AppAPI?:string;Go?:boolean}>}>('/go/apps');
+   const names=apps.filter(app=>app.Go!==false).map(app=>String(app.AppAPI??'')).filter(Boolean);
+   if(!names.length)throw new Error('Publish GO the till app first: the till runs its GO version.');
+   const chosen=names.length===1?names[0]:window.prompt('Which app does this till run? '+names.join(', '),names[0]);
+   if(!chosen)return;
+   const link=await request<{command:string;expiresAt:string}>('/go/till-sync/install-link',{method:'POST',body:JSON.stringify({tillId:device.Id,app:chosen})});
+   setSetup({device:device.Name,command:link.command,expiresAt:link.expiresAt});
+  }catch(e){setError(message(e));}finally{setBusy(false);}
+ }
+ async function block(device:NamedDevice,blocked:boolean){
+  setBusy(true);setError('');setStatus('');
+  try{
+   await request('/go/till-sync/block',{method:'POST',body:JSON.stringify({tillId:device.Id,blocked})});
+   setStatus(blocked?device.Name+' is blocked: it syncs nothing until you unblock it.':device.Name+' is unblocked: what waits on it is sent now.');
+   await reload();
+  }catch(e){setError(message(e));}finally{setBusy(false);}
+ }
  async function remove(device:NamedDevice){
   if(!device.Id||!window.confirm('Remove '+device.Name+'?'))return;
   try{await request('/records/NamedDevice/'+encodeURIComponent(device.Id),{method:'DELETE'});await reload();}
@@ -121,6 +154,14 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
   </header>
   {error&&<p role="alert" className="md-named-devices-error">{error}</p>}
   {status&&!error&&<p role="status" className="md-named-devices-status">{status}</p>}
+  {setup&&<div className="md-named-devices-form" role="group" aria-label="Till app set-up">
+   <p>On {setup.device}, open a terminal and run this once. It works one time, until {new Date(setup.expiresAt).toLocaleTimeString()}. Setting up again gives the till a new key.</p>
+   <input readOnly value={setup.command} onFocus={e=>e.target.select()} aria-label="Command for the till"/>
+   <div className="md-named-devices-actions">
+    <button type="button" className="btn" onClick={()=>void navigator.clipboard?.writeText(setup.command)}>Copy</button>
+    <button type="button" className="btn" onClick={()=>setSetup(null)}>Close</button>
+   </div>
+  </div>}
   {draft&&<div className="md-named-devices-form" role="group" aria-label="Device details">
    <label>Name<input value={draft.Name} onChange={e=>edit({Name:e.target.value})} placeholder="Front till reader"/></label>
    <label>Device type<select value={draft.DeviceType} onChange={e=>edit({DeviceType:e.target.value,
@@ -160,12 +201,18 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
    </div>
   </div>}
   <table className="slds-table md-named-devices-table">
-   <thead><tr><th>Name</th><th>Type</th><th>Connection</th><th>Connector / address</th><th>Active</th><th/></tr></thead>
-   <tbody>{devices.length===0&&<tr><td colSpan={6}>No devices yet.</td></tr>}
+   <thead><tr><th>Name</th><th>Type</th><th>Connection</th><th>Connector / address</th><th>Active</th><th>Till app</th><th/></tr></thead>
+   <tbody>{devices.length===0&&<tr><td colSpan={7}>No devices yet.</td></tr>}
     {devices.map(device=><tr key={device.Id}>
      <td>{device.Name}</td><td>{device.DeviceType}</td><td>{device.Connection}</td>
      <td>{isTerminalDeviceType(device.DeviceType)?(device.Code||''):device.Connection==='Cloud API'?String(device.Connector??'').replace(/Connector$/,'')+' · '+(device.DeviceId??''):device.Connection==='Network'?'CloudPRNT':device.Address}</td>
      <td>{device.Active?'Yes':'No'}</td>
+     <td>{(()=>{const app=device.Id?tillApps[device.Id]:undefined;
+      const setUp=canManage&&device.Active&&device.DeviceType==='POS Terminal'
+       ?<button type="button" className="btn btn-small" disabled={busy} onClick={()=>void setUpTillApp(device)}>{app?'Set up again':'Set up till app'}</button>:null;
+      if(!app)return setUp;
+      return <>{app.blocked?<strong>Blocked</strong>:ago(app.lastSync)}{app.waiting>0&&<> · {app.waiting} waiting</>}{app.attention>0&&<> · <strong>{app.attention} need a look</strong></>}
+       {canManage&&<> <button type="button" className="btn btn-small" disabled={busy} onClick={()=>void block(device,!app.blocked)}>{app.blocked?'Unblock':'Block'}</button></>} {setUp}</>;})()}</td>
      <td className="md-named-devices-row-actions">{canManage&&<>
       <button type="button" className="btn btn-small" onClick={()=>{setDraft({...blank,...device,Code:String(device.Code??''),Location:String(device.Location??'')});setPairing(null);}}>Edit</button>
       <button type="button" className="btn btn-small" onClick={()=>void remove(device)}>Remove</button></>}</td>

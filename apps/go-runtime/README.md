@@ -37,6 +37,34 @@ Packages live in `tenants/<tenantId>/apps/<appId>/versions/<n>/`.
 Without `DATABASE_URL` the server runs in memory mode (tests and the
 sample package only; never real tenants).
 
+## A till's own server
+
+The same program runs on a till, over the till's own small Postgres (`engine/till.go`; the platform's
+side is `engine/tillsync.go`). `TILL_PLATFORM` is the platform's address and `TILL_TOKEN` the key it
+gave the till (`POST /api/go/till-sync/enroll {tillId}`, only for who manages security). The till
+copies the schema, the setup and every record, then answers everything itself, and every few seconds
+sends what was saved and takes what changed. Its database user must be a superuser of that database.
+
+- One save on the till (a sale, its lines, its payment) is one group: the platform keeps all or none
+  of it, once, also when an answer was lost.
+- Only changed fields are sent. When somebody else changed the same record meanwhile, a number moves
+  by as much as it moved on the till; any other value is the till's.
+- A save the platform refuses stays on the till (`till_push.error`) and holds nothing else up.
+- The till already ran the record's flows and rules; the platform does not start them again.
+- Never sent to a till: passwords, sign-in tokens, provider keys, two-step secrets, sign-in addresses.
+- `GET /api/go/till-sync/status` on the till: online, blocked, waiting, attention, lastSync, newVersions.
+- Changes reach the till at once: it waits on `wait` (the platform answers when something changed).
+- Named Devices: Block / Unblock (`POST /api/go/till-sync/block`), and a one-time link to set a till
+  up (`install-link`; `GET /api/go/till/<code>` is the installer from `engine/till/install.sh`).
+- Updates (`engine/tillupdate.go`): a newly published version is downloaded at once and used at the
+  time set in App Studio > Updates (`md_app_update_settings`); off keeps the version it has. The
+  till's program is updated the same way when the platform runs the same kind of computer.
+- The main server's calls (`/api/...` other than `/api/go/`) go on to the platform; good GET answers
+  are kept for no internet (`engine/tillproxy.go`). A platform sign-in is copied the first time it is
+  used, and renewed by the till with no internet until the app's sign-in expiry.
+
+Test: `apps/server/test/tillSync.test.ts` (Go and a throwaway Postgres; the user a superuser).
+
 ## HTTP API
 
 - `GET /api/go/host` — platform / tenant / app domain binding.

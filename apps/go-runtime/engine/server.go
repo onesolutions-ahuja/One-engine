@@ -104,6 +104,7 @@ type Server struct {
 	database *postgresStore
 	core     *engineCore
 	services Services
+	till     *tillSync // this server is a till's own (till.go)
 }
 
 // testCallouts lets a test's own server (publishGoParity.test.ts) call a pretend

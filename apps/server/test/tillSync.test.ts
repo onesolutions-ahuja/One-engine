@@ -1,0 +1,393 @@
+/**
+ * A till's own Go server and Postgres, kept the same as the platform's: it gets everything it needs,
+ * sells with no internet, and both ends agree when the internet is back.
+ *
+ * Needs METADRIVE_SQL_TEST_DATABASE_URL (throwaway; its user must be a superuser) and Go; skipped without them.
+ */
+import assert from 'node:assert/strict';
+import {execFileSync,spawn,type ChildProcess} from 'node:child_process';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {createServer as createHttp,request as httpRequest} from 'node:http';
+import {createServer} from 'node:net';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import test from 'node:test';
+
+const url=process.env.METADRIVE_SQL_TEST_DATABASE_URL;
+const go=(()=>{try{execFileSync('go',['version']);return true;}catch{return false;}})();
+type Any=Record<string,any>;
+const freePort=async()=>{const s=createServer().listen(0,'127.0.0.1');await once(s,'listening');const {port}=s.address() as {port:number};s.close();await once(s,'close');return port;};
+let log='',last='';
+const until=async(what:string,check:()=>Promise<unknown>,ms=30_000)=>{
+ for(const end=Date.now()+ms;;await new Promise(done=>setTimeout(done,100))){
+  const answer=await check();
+  if(answer)return answer as Any;
+  assert.ok(Date.now()<end,'waited too long: '+what+'\n'+last+'\n'+log.slice(-2500));
+ }
+};
+
+test('a till works from its own database and syncs with the platform',{skip:!url||!go,timeout:600_000},async t=>{
+ const {Pool}=await import('pg');
+ const {SqlPersistence}=await import('../src/system-files/sql-persistence.js');
+ const {applySystemMigrations}=await import('../src/system-support/system-migrations.js');
+ const {activateNativeObject}=await import('../src/system-support/native-object-storage.js');
+ const {ObjectDefinitionService}=await import('../src/system-files/object-definition.js');
+ const {RecordEngine}=await import('../src/system-files/record-engine.js');
+ const {RbacEngine}=await import('../src/system-files/rbac-engine.js');
+ const {AuthenticationService}=await import('../src/system-files/authentication.js');
+ const {TillPinService}=await import('../src/system-support/till-pin-service.js');
+
+ const work=mkdtempSync(join(tmpdir(),'till-sync-')),stamp=Date.now(),names=['till_cloud_'+stamp,'till_shop_'+stamp,'till_second_'+stamp,'till_third_'+stamp];
+ const admin=new Pool({connectionString:url}),processes:ChildProcess[]=[],pools:InstanceType<typeof Pool>[]=[];
+ const address=(name:string)=>{const own=new URL(url!);own.pathname='/'+name;return own.toString();};
+ for(const name of names)await admin.query('CREATE DATABASE '+name);
+ const db=new SqlPersistence(address(names[0]!));
+ // The shop's internet: switched off, every call to the platform breaks.
+ let online=true,cloudPort=0,lose=false;
+ // The main server's part of the platform (/api, not /api/go): the few calls the test needs.
+ let mainDb:{query(sql:string,values?:unknown[]):Promise<{rows:Any[]}>}|undefined;
+ const mainCalls:string[]=[];
+ const main=createHttp(async(request,answer)=>{
+  mainCalls.push(request.method+' '+request.url);
+  const chunks:Buffer[]=[];for await(const chunk of request)chunks.push(chunk as Buffer);
+  const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):{};
+  const send=(status:number,value:unknown,headers:Record<string,string>={})=>{answer.writeHead(status,{'content-type':'application/json',...headers});answer.end(JSON.stringify(value));};
+  if(request.url==='/api/apps/quidtill/runtime-metadata')return send(200,{app:'quidtill',settings:{theme:'dark'}});
+  if(request.url==='/api/auth/app/refresh'&&mainDb){
+   const found=(await mainDb.query("SELECT tenant_id,user_id,family_id FROM md_refresh_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()",
+    [createHash('sha256').update(String(body.refresh_token)).digest('hex')])).rows[0];
+   if(!found)return send(401,{error:'Session expired'});
+   const access=randomBytes(32).toString('base64url');
+   await mainDb.query("INSERT INTO md_sessions(tenant_id,user_id,token_hash,expires_at,mfa_verified,family_id,app_api) VALUES($1,$2,$3,now()+interval '15 minutes',true,$4,'quidtill')",
+    [found.tenant_id,found.user_id,createHash('sha256').update(access).digest('hex'),found.family_id]);
+   return send(200,{access_token:access,refresh_token:body.refresh_token,token_type:'Bearer',expires_in:900,app:'quidtill',expires_after:'1w'},
+    {'set-cookie':'md_app_quidtill='+body.refresh_token+'; HttpOnly; Path=/api/auth/app; Secure; SameSite=Lax'});
+  }
+  send(404,{error:'Not found'});
+ }).listen(0,'127.0.0.1');
+ await once(main,'listening');
+ const line=createHttp((request,answer)=>{
+  if(!online){request.socket.destroy();return;}
+  const port=request.url!.startsWith('/api/go/')?cloudPort:(main.address() as {port:number}).port;
+  const forward=httpRequest({host:'127.0.0.1',port,path:request.url,method:request.method,headers:request.headers},reply=>{
+   // The platform did it, but its answer never arrives.
+   if(lose&&request.url!.endsWith('/push')){lose=false;reply.resume();request.socket.destroy();return;}
+   answer.writeHead(reply.statusCode!,reply.headers);reply.pipe(answer);
+  });
+  forward.on('error',()=>request.socket.destroy());
+  request.pipe(forward);
+ }).listen(0,'127.0.0.1');
+ await once(line,'listening');
+ try{
+  await db.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');await db.query('CREATE EXTENSION IF NOT EXISTS pg_trgm');
+  await db.query(readFileSync(new URL('../src/system-files/schema.sql',import.meta.url),'utf8'));
+  await applySystemMigrations(db);
+  const one=async(sql:string,values:unknown[])=>(await db.query<{id:string}>(sql+' RETURNING id',values)).rows[0]!.id;
+  const auth=new AuthenticationService(db);
+  const tenant=await one("INSERT INTO md_tenants(slug,name,status) VALUES('shop','Shop','ACTIVE')",[]),other=await one("INSERT INTO md_tenants(slug,name,status) VALUES('other','Other','ACTIVE')",[]);
+  const person=async(email:string,rules:Array<[string,string]>,company=tenant)=>{
+   const id=await one('INSERT INTO md_users(tenant_id,email,password_hash,display_name) VALUES($1,$2,$3,$2)',[company,email,await auth.hashPassword('Till-Sync-E2E-1!')]);
+   const set=await one('INSERT INTO md_permission_sets(tenant_id,api_name) VALUES($1,$2)',[company,email.split('@')[0]]);
+   await db.query('INSERT INTO md_permission_assignments(tenant_id,user_id,permission_set_id) VALUES($1,$2,$3)',[company,id,set]);
+   for(const [resource,action] of rules)await db.query("INSERT INTO md_permission_rules VALUES($1,$2,$3,$4,'allow')",[company,set,resource,action]);
+   return {id,set};
+  };
+  const owner=await person('owner@example.test',[['*','*']]);
+  const cashier=await person('cashier@example.test',[['Product','read'],['Product.Name','read'],['Sale','read'],['Sale','create'],['Sale.Name','read'],['Sale.Name','edit'],['Sale.Name','create']]);
+  await person('stranger@example.test',[['*','*']],other);
+  const rbac=new RbacEngine(db),records=new RecordEngine(db,rbac),definitions=new ObjectDefinitionService(db);
+  const field=(apiName:string,dataType:string,more:Any={})=>({apiName,label:apiName,dataType,...more});
+  const objects:Record<string,Any[]>={
+   Product:[field('Name','Text(80)'),field('Price','Currency(12,2)'),field('Stock','Number(8,0)'),field('Tags','Multi-Select Picklist',{picklistValues:['x','y','z']}),field('Made','Date')],
+   Sale:[field('Name','Text(80)'),field('Total','Currency(12,2)'),field('At','Date/Time'),field('Code','Text(20)',{unique:true})],
+   SaleLine:[field('Sale','Lookup(Sale)',{relatedObject:'Sale'}),field('Product','Lookup(Product)',{relatedObject:'Product'}),field('Qty','Number(8,0)')],
+   NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('Active','Checkbox')]};
+  for(const [name,fields] of Object.entries(objects)){await definitions.create(tenant,name,name,fields as never);await activateNativeObject(db,tenant,name);}
+  await definitions.create(other,'Product','Product',objects.Product as never);await activateNativeObject(db,other,'Product');
+  const make=(object:string,values:Any)=>records.create(tenant,owner.id,object,values as never);
+  const tea=await make('Product',{Name:'Tea',Price:2.5,Stock:10,Tags:'x;z',Made:'2026-12-01'}),cake=await make('Product',{Name:'Cake',Price:4,Stock:5});
+  const till=await make('NamedDevice',{Name:'Till 1',DeviceType:'POS Terminal',Active:true}),till2=await make('NamedDevice',{Name:'Till 2',DeviceType:'POS Terminal',Active:true});
+  await new TillPinService(db).set(tenant,owner.id,'4821');
+  await db.query("INSERT INTO md_named_credentials(tenant_id,name,label,protocol,base_url,auth_type,secret_ciphertext) VALUES($1,'Pay','Pay','HTTPS','https://pay.example/','Bearer','\\x01')",[tenant]);
+
+  const runtimeDir=new URL('../../go-runtime/',import.meta.url).pathname,program=join(work,'go-runtime');
+  execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-o',program,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
+  const start=async(database:string,env:Any={})=>{
+   const port=await freePort(),run=spawn(program,[],{env:{...process.env,GO_PUBLISH_ROOT:work,DATABASE_URL:address(database),PORT:String(port),...env},stdio:['ignore','pipe','pipe']});
+   processes.push(run);
+   for(const stream of [run.stdout!,run.stderr!])stream.on('data',chunk=>{log+=database.slice(5,10)+' '+chunk;});
+   const base='http://127.0.0.1:'+port;
+   await until('the server starts',()=>fetch(base+'/healthz').then(answer=>answer.ok,()=>false));
+   return {base,port,run};
+  };
+  // A sign-in made by hand: signing in on the till itself is its own part.
+  const signIn=async(where:{query(sql:string,values?:unknown[]):Promise<unknown>},user:string,company=tenant)=>{
+   const token=randomBytes(32).toString('base64url');
+   await where.query("INSERT INTO md_sessions(tenant_id,user_id,token_hash,expires_at,mfa_verified,family_id) VALUES($1,$2,$3,now()+interval '1 hour',true,gen_random_uuid())",
+    [company,user,createHash('sha256').update(token).digest('hex')]);
+   return token;
+  };
+  const ask=async(base:string,token:string,method:string,path:string,body?:unknown)=>{
+   const answer=await fetch(base+path,{method,headers:{authorization:token.includes(' ')?token:'Bearer '+token,'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
+   return {status:answer.status,body:await answer.json().catch(()=>null) as Any};
+  };
+  const cloud=await start(names[0]!);cloudPort=cloud.port;
+  const boss=await signIn(db,owner.id),worker=await signIn(db,cashier.id);
+
+  await t.test('only someone who manages security can let a till in',async()=>{
+   assert.equal((await ask(cloud.base,worker,'POST','/api/go/till-sync/enroll',{tillId:till})).status,403);
+   assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-sync/enroll',{tillId:tea})).status,404);
+   assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-sync/records',{})).status,401);
+   assert.equal((await ask(cloud.base,'Till '+'0'.repeat(64),'POST','/api/go/till-sync/records',{})).status,401);
+  });
+  const enroll=async(id:string)=>String((await ask(cloud.base,boss,'POST','/api/go/till-sync/enroll',{tillId:id})).body.token);
+  const key=await enroll(till);
+  const platform='http://127.0.0.1:'+(line.address() as {port:number}).port;
+  const open=async(database:string,token:string,env:Any={})=>{
+   const own=await start(database,{TILL_PLATFORM:platform,TILL_TOKEN:token,...env}),pool=new Pool({connectionString:address(database)});
+   pools.push(pool);
+   const status=async()=>(await fetch(own.base+'/api/go/till-sync/status')).json() as Promise<Any>;
+   const synced=async(what:string)=>{const from=Date.now();return until(what,async()=>{const now=await status();last=JSON.stringify(now);return now.online&&now.waiting===0&&Date.parse(now.lastSync)>from+50&&now;});};
+   await synced('the first copy');
+   const token2=await signIn(pool,owner.id);
+   return {...own,pool,status,synced,token:token2,call:(method:string,path:string,body?:unknown,as=token2)=>ask(own.base,as,method,'/api/go/ui'+path,body)};
+  };
+  const shop=await open(names[1]!,key);
+  const values=async(pool:{query(sql:string,values?:unknown[]):Promise<{rows:Any[]}>},object:string,id:string)=>{
+   const table=(await db.query<{table_name:string}>('SELECT table_name FROM md_native_objects WHERE tenant_id=$1 AND object_api=$2',[tenant,object])).rows[0]!.table_name;
+   const columns=(await db.query<{field_api:string;column_name:string|null}>('SELECT field_api,column_name FROM md_native_fields WHERE tenant_id=$1 AND object_api=$2',[tenant,object])).rows;
+   const row=(await pool.query('SELECT to_jsonb(t) AS row FROM '+table+' t WHERE id=$1',[id])).rows[0]?.row as Any|undefined;
+   return row&&{...Object.fromEntries(columns.map(c=>[c.field_api,(c.column_name?row[c.column_name]:row.extras[c.field_api])??null])),deleted:row.is_deleted};
+  };
+
+  await t.test('the till has the shop, and nothing it must not have',async()=>{
+   const list=async(call:typeof shop.call)=>(await call('GET','/records/Product?limit=100')).body;
+   const here=await list(shop.call),there=(await ask(cloud.base,boss,'GET','/api/go/ui/records/Product?limit=100')).body;
+   assert.equal(here.total,2);assert.deepEqual(here.records,there.records);
+   const count=async(sql:string)=>Number((await shop.pool.query(sql)).rows[0].n);
+   assert.equal(await count("SELECT count(*) AS n FROM md_users WHERE password_hash<>''"),0);
+   assert.equal(await count('SELECT count(*) AS n FROM md_users WHERE till_pin_hash IS NOT NULL'),1);
+   assert.equal(await count('SELECT count(*) AS n FROM md_named_credentials WHERE secret_ciphertext IS NOT NULL'),0);
+   assert.equal(await count('SELECT count(*) AS n FROM md_named_credentials'),1);
+   assert.equal(await count('SELECT count(*) AS n FROM md_refresh_sessions'),0);
+   assert.equal(await count('SELECT count(*) AS n FROM md_tenants'),1);
+   assert.equal(await count("SELECT count(*) AS n FROM md_users WHERE email='stranger@example.test'"),0);
+   assert.equal(await count('SELECT count(*) AS n FROM till_outbox'),0);
+  });
+
+  let sale='',line1='';
+  await t.test('the platform pushes a change to the till at once, and the till sends a sale at once',async()=>{
+   await shop.synced('quiet first');
+   await new Promise(done=>setTimeout(done,1500)); // the till is now waiting on the line
+   let from=Date.now();
+   await records.update(tenant,owner.id,'Product',cake,{Price:4.5} as never);
+   await until('pushed',async()=>(await values(shop.pool,'Product',cake))?.Price==4.5,10_000);
+   const there=Date.now()-from;
+   await new Promise(done=>setTimeout(done,1500));
+   from=Date.now();
+   const made=await shop.call('POST','/records/Sale',{Name:'Quick'}),id=String(made.body.record?.Id??made.body.id);
+   await until('sent',async()=>(await values(db.pool as never,'Sale',id))?.Name==='Quick',10_000);
+   const back=Date.now()-from;
+   // Asking every minute would take up to 60 s; told, it takes about one.
+   assert.ok(there<2500&&back<2500,'pushed in '+there+' ms, sent in '+back+' ms');
+   // A right taken away reaches the till the same way.
+   const as=await signIn(shop.pool,cashier.id);
+   await db.query("INSERT INTO md_permission_rules VALUES($1,$2,'Product.Price','read','allow')",[tenant,cashier.set]);
+   from=Date.now();
+   await until('right pushed',async()=>Number((await shop.pool.query("SELECT count(*) AS n FROM md_permission_rules WHERE resource='Product.Price' AND permission_set_id=$1",[cashier.set])).rows[0].n)===1,10_000);
+   assert.ok(Date.now()-from<2500,'right pushed in '+(Date.now()-from)+' ms');
+   void as;
+  });
+  await t.test('with no internet the till reads, sells and refuses as before',async()=>{
+   online=false;
+   await until('the till knows it is offline',async()=>!(await shop.status()).online);
+   const made=await shop.call('POST','/records/Sale',{Name:'Offline sale',Total:7.5,Code:'A1'});
+   assert.equal(made.status<300,true,JSON.stringify(made));
+   sale=String(made.body.record?.Id??made.body.id);
+   const row=await shop.call('POST','/records/SaleLine',{Sale:sale,Product:tea,Qty:3});
+   assert.equal(row.status<300,true,JSON.stringify(row));line1=String(row.body.record?.Id??row.body.id);
+   assert.equal((await shop.call('PATCH','/records/Product/'+tea,{Stock:7,Tags:'y'})).status<300,true);
+   assert.equal((await shop.call('PATCH','/records/Sale/'+sale,{Total:8})).status<300,true);
+   assert.ok((await shop.call('GET','/records/Sale?limit=10')).body.records.some((row:Any)=>row.Id===sale));
+   // The cashier's own rights, from the till's copy.
+   const as=await signIn(shop.pool,cashier.id);
+   assert.equal((await shop.call('PATCH','/records/Product/'+tea,{Price:1},as)).status,403);
+   assert.equal((await values(db.pool as never,'Sale',sale)),undefined);
+   await until('it counts what waits',async()=>(await shop.status()).waiting>=3);
+  });
+  await t.test('meanwhile the platform changed too: both changes stay',async()=>{
+   await records.update(tenant,owner.id,'Product',tea,{Stock:8,Price:3} as never);   // sold 2 elsewhere, dearer now
+   await records.update(tenant,owner.id,'Product',cake,{Name:'Big cake'} as never);
+   lose=true;online=true; // and the answer to the first send is lost
+   await shop.synced('back online');
+   await shop.synced('and once more');
+   assert.deepEqual(await values(db.pool as never,'Sale',sale),await values(shop.pool,'Sale',sale));
+   assert.equal((await values(db.pool as never,'Sale',sale))!.Total,8);
+   assert.equal((await values(db.pool as never,'SaleLine',line1))!.Sale,sale);
+   for(const [where,pool] of [['platform',db.pool],['till',shop.pool]] as const){
+    const product=(await values(pool as never,'Product',tea))!;
+    assert.deepEqual([product.Stock,product.Price,product.Tags],[5,3,'y'],where); // 10 - 2 there - 3 here, once
+    assert.equal((await values(pool as never,'Product',cake))!.Name,'Big cake',where);
+    assert.deepEqual((await pool.query('SELECT value FROM md_record_multi_values WHERE record_id=$1',[tea])).rows,[{value:'y'}],where);
+   }
+   assert.equal(Number((await db.query('SELECT count(*) AS n FROM md_records WHERE id=$1',[sale])).rows[0]!.n),1);
+  });
+  await t.test('a second till: both sell the same tea offline, and both sales count',async()=>{
+   const second=await open(names[2]!,await enroll(till2));
+   assert.equal((await values(second.pool,'Sale',sale))!.Total,8);
+   online=false;
+   await until('offline',async()=>!(await second.status()).online&&!(await shop.status()).online);
+   await shop.call('PATCH','/records/Product/'+tea,{Stock:4});await second.call('PATCH','/records/Product/'+tea,{Stock:3});
+   // The same number twice: one of them needs a person.
+   await shop.call('POST','/records/Sale',{Name:'First',Code:'SAME'});await second.call('POST','/records/Sale',{Name:'Second',Code:'SAME'});
+   online=true;
+   await Promise.all([shop.synced('first'),second.synced('second')]);await Promise.all([shop.synced('first'),second.synced('second')]);
+   for(const pool of [db.pool,shop.pool,second.pool])assert.equal((await values(pool as never,'Product',tea))!.Stock,2);
+   const states=[await shop.status(),await second.status()];
+   assert.equal(states[0]!.attention+states[1]!.attention,1);
+   assert.equal(Number((await db.query("SELECT sum(attention)::int AS n FROM go_till_links")).rows[0]!.n)<=1,true);
+   // The refused one is still on its till, with the reason.
+   const kept=(await Promise.all([shop,second].map(item=>item.pool.query('SELECT error FROM till_push')))).flatMap(item=>item.rows);
+   // It holds nothing else up, and the same number again is refused at the till itself.
+   const later=await second.call('POST','/records/Sale',{Name:'Later'});
+   await until('the next sale goes',async()=>(await values(db.pool as never,'Sale',String(later.body.record?.Id??later.body.id)))?.Name==='Later');
+   assert.equal((await second.call('POST','/records/Sale',{Name:'Third',Code:'same'})).status>=400,true);
+   assert.equal(kept.length,1);assert.match(kept[0].error,/duplicate|unique|already/i);
+  });
+  await t.test('rights, fields and deletes reach the till',async()=>{
+   const as=await signIn(shop.pool,cashier.id);
+   assert.equal((await shop.call('GET','/records/Product?limit=5',undefined,as)).status,200);
+   await db.query("DELETE FROM md_permission_rules WHERE permission_set_id=$1 AND resource='Product'",[cashier.set]);
+   await until('the right is gone',async()=>(await shop.call('GET','/records/Product?limit=5',undefined,as)).status===403);
+   await definitions.addField(tenant,'Product','Shelf','Text(20)');
+   await records.update(tenant,owner.id,'Product',cake,{Shelf:'B4'} as never);
+   await until('the new field',async()=>(await values(shop.pool,'Product',cake))?.Shelf==='B4');
+   await records.remove(tenant,owner.id,'Product',cake);
+   await until('the delete',async()=>(await values(shop.pool,'Product',cake))?.deleted);
+   assert.equal((await shop.call('DELETE','/records/SaleLine/'+line1)).status<300,true);
+   await until('and the other way',async()=>(await values(db.pool as never,'SaleLine',line1))?.deleted);
+  });
+  await t.test('sales made while it syncs are never lost or counted twice',async()=>{
+   const before=(await values(db.pool as never,'Product',tea))!.Stock as number;
+   let made=0;
+   for(let round=0;round<12;round++){
+    await Promise.all(Array.from({length:4},async(_,n)=>{
+     const answer=await shop.call('POST','/records/Sale',{Name:'Rush '+round+'/'+n,Total:n});
+     if(answer.status<300)made++;
+    }));
+    if(round%3===0)online=!online;
+   }
+   online=true;
+   await shop.synced('rush');await shop.synced('rush');
+   assert.equal(made,48);
+   const count=async(pool:{query(sql:string,v?:unknown[]):Promise<{rows:Any[]}>})=>Number((await pool.query("SELECT count(*) AS n FROM md_records WHERE tenant_id=$1 AND object_api='Sale'",[tenant])).rows[0]!.n);
+   assert.equal(await count(db.pool as never)>=48,true);
+   assert.equal((await values(db.pool as never,'Product',tea))!.Stock,before);
+  });
+  await t.test('blocked: nothing goes either way, and it goes on when unblocked',async()=>{
+   assert.equal((await ask(cloud.base,worker,'POST','/api/go/till-sync/block',{tillId:till,blocked:true})).status,403);
+   const listed=(await ask(cloud.base,boss,'GET','/api/go/till-sync/tills')).body.tills as Any[];
+   assert.deepEqual(listed.map(item=>item.tillId).sort(),[till,till2].sort());
+   assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-sync/block',{tillId:till,blocked:true})).status,200);
+   assert.equal(((await ask(cloud.base,boss,'GET','/api/go/till-sync/tills')).body.tills as Any[]).find(item=>item.tillId===till).blocked,true);
+   await until('it is told',async()=>(await shop.status()).blocked);
+   const made=await shop.call('POST','/records/Sale',{Name:'While blocked'}),id=String(made.body.record?.Id??made.body.id);
+   assert.equal(made.status<300,true);
+   await new Promise(done=>setTimeout(done,3500));
+   assert.equal(await values(db.pool as never,'Sale',id),undefined);
+   assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-sync/block',{tillId:till,blocked:false})).status,200);
+   await until('it is sent',async()=>(await values(db.pool as never,'Sale',id))?.Name==='While blocked',90_000);
+  });
+  await t.test('a newly published version reaches the till, and is used at the update time (or kept off)',async()=>{
+   const appId='a1a1a1a1-0000-4000-8000-000000000001',sample=new URL('../../go-runtime/engine/testdata/sample/',import.meta.url).pathname;
+   const publish=(root:string,version:number)=>{
+    const dir=join(root,'tenants',tenant,'apps',appId,'versions',String(version));mkdirSync(join(dir,'web'),{recursive:true});
+    for(const name of ['ui.json','functions.json','data.json','permissions.json'])
+     writeFileSync(join(dir,name),JSON.stringify({...JSON.parse(readFileSync(join(sample,name),'utf8')),tenantId:tenant,appId,version}));
+    writeFileSync(join(dir,'web','index.html'),'<p>same in every version</p>');
+    const manifest=JSON.parse(readFileSync(join(sample,'manifest.json'),'utf8'));
+    writeFileSync(join(dir,'manifest.json'),JSON.stringify({...manifest,tenantId:tenant,appId,appApiName:'TILL',version}));
+    writeFileSync(join(root,'tenants',tenant,'apps',appId,'current.json'),JSON.stringify({version}));
+   };
+   const setting=async(autoUpdate:boolean,at:string)=>db.query(`INSERT INTO md_app_update_settings(tenant_id,app_api,auto_update,update_at) VALUES($1,'TILL',$2,$3)
+    ON CONFLICT(tenant_id,app_api) DO UPDATE SET auto_update=$2,update_at=$3`,[tenant,autoUpdate,at]);
+   const clock=(minutes:number)=>{const at=new Date(Date.now()+minutes*60_000);return String(at.getHours()).padStart(2,'0')+':'+String(at.getMinutes()).padStart(2,'0');};
+   await setting(false,'03:00');
+   publish(work,1);
+   const third=await make('NamedDevice',{Name:'Till 3',DeviceType:'POS Terminal',Active:true}),key3=await enroll(third);
+   await until('the platform has version 1',async()=>(await ask(cloud.base,'Till '+key3,'POST','/api/go/till-sync/apps',{})).body?.apps?.find((app:Any)=>app.appId===appId)?.version===1);
+   assert.equal((await ask(cloud.base,'Till '+key3,'POST','/api/go/till-sync/file',{appId,version:1,path:'../manifest.json'})).status,404);
+   const ownRoot=mkdtempSync(join(tmpdir(),'till-own-')),pointer=join(ownRoot,'tenants',tenant,'apps',appId,'current.json');
+   const shop3=await open(names[3]!,key3,{GO_PUBLISH_ROOT:ownRoot});
+   const using=()=>existsSync(pointer)?JSON.parse(readFileSync(pointer,'utf8')).version:0;
+   // The first version goes in at once, even with updates off.
+   await until('the first version is in',async()=>using()===1,60_000);
+   assert.equal(readFileSync(join(ownRoot,'tenants',tenant,'apps',appId,'versions','1','web','index.html'),'utf8'),'<p>same in every version</p>');
+   publish(work,2);
+   await until('version 2 is downloaded and waits',async()=>(await shop3.status()).newVersions===1,400_000);
+   assert.equal(using(),1);
+   await setting(true,clock(1));
+   await until('version 2 is used at the update time',async()=>using()===2,200_000);
+  });
+  await t.test('Named Devices makes a one-time link that sets a till up',async()=>{
+   const third=(await db.query("SELECT r.id FROM md_records r WHERE r.tenant_id=$1 AND r.object_api='NamedDevice' ORDER BY r.created_at DESC LIMIT 1",[tenant])).rows[0].id as string;
+   assert.equal((await ask(cloud.base,worker,'POST','/api/go/till-sync/install-link',{tillId:third,app:'TILL'})).status,403);
+   assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-sync/install-link',{tillId:third,app:'Nope'})).status,400);
+   const made=await ask(cloud.base,boss,'POST','/api/go/till-sync/install-link',{tillId:third,app:'TILL'});
+   assert.equal(made.status,200);
+   assert.match(made.body.command,/^curl -fsSL http:\/\/127\.0\.0\.1:\d+\/api\/go\/till\/[a-z2-9]{10} \| sudo bash$/);
+   const link=String(made.body.link).replace(/^http:\/\/[^/]+/,cloud.base);
+   const script=await (await fetch(link)).text();
+   assert.match(script,/^#!\/usr\/bin\/env bash/);
+   const token=/TOKEN='([0-9a-f]{64})'/.exec(script)?.[1];
+   assert.ok(token,'the till key is in the file');
+   assert.equal((await ask(cloud.base,'Till '+token,'POST','/api/go/till-sync/apps',{})).status,200);
+   const checked=join(work,'installer.sh');writeFileSync(checked,script);execFileSync('bash',['-n',checked]);
+   const again=await fetch(link);
+   assert.equal(again.status,404);
+   assert.match(await again.text(),/used already/);
+  });
+  await t.test('a sign-in made on the platform works on the till, and goes on with no internet',async()=>{
+   mainDb=db as never;
+   const access=randomBytes(32).toString('base64url'),refresh=randomBytes(32).toString('base64url'),family=randomUUID();
+   const hash=(text:string)=>createHash('sha256').update(text).digest('hex');
+   await db.query("INSERT INTO md_sessions(tenant_id,user_id,token_hash,expires_at,mfa_verified,family_id,app_api) VALUES($1,$2,$3,now()+interval '15 minutes',true,$4,'quidtill')",[tenant,owner.id,hash(access),family]);
+   await db.query("INSERT INTO md_refresh_sessions(tenant_id,user_id,token_hash,expires_at,mfa_verified,family_id) VALUES($1,$2,$3,now()+interval '7 days',true,$4)",[tenant,owner.id,hash(refresh),family]);
+   // The till never saw this sign-in: it is copied the first time it is used.
+   const products=await shop.call('GET','/records/Product?limit=5',undefined,access);
+   assert.equal(products.status,200);
+   const settings=await ask(shop.base,access,'GET','/api/apps/quidtill/runtime-metadata');
+   assert.deepEqual(settings.body,{app:'quidtill',settings:{theme:'dark'}});
+   const renewed=await fetch(shop.base+'/api/auth/app/refresh',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({app:'quidtill',refresh_token:refresh})});
+   assert.equal(renewed.status,200);
+   assert.doesNotMatch(renewed.headers.get('set-cookie')??'',/secure/i);
+   const online1=await renewed.json() as Any;
+   assert.equal((await shop.call('GET','/records/Product?limit=5',undefined,online1.access_token)).status,200);
+   online=false;
+   try{
+    const kept=await fetch(shop.base+'/api/apps/quidtill/runtime-metadata',{headers:{authorization:'Bearer '+access}});
+    assert.equal(kept.headers.get('x-till-offline'),'1');
+    assert.deepEqual(await kept.json(),{app:'quidtill',settings:{theme:'dark'}});
+    const offline=await ask(shop.base,'Bearer x','POST','/api/auth/app/refresh',{app:'quidtill',refresh_token:refresh});
+    assert.equal(offline.status,200);
+    assert.equal(offline.body.offline,true);
+    assert.equal(offline.body.refresh_token,refresh);
+    assert.notEqual(offline.body.access_token,online1.access_token);
+    assert.equal((await shop.call('GET','/records/Product?limit=5',undefined,offline.body.access_token)).status,200);
+    assert.equal((await ask(shop.base,'Bearer x','POST','/api/auth/app/refresh',{app:'quidtill',refresh_token:'unknown'})).status,401);
+    assert.equal((await ask(shop.base,'Bearer x','POST','/api/auth/app/sign-in',{app:'quidtill',email:'a@b.c',password:'x'})).status,503);
+   }finally{online=true;}
+  });
+ }catch(error){console.log(log.slice(-4000));throw error;}
+ finally{
+  line.close();line.closeAllConnections();main.close();main.closeAllConnections();
+  for(const run of processes){run.kill();if(run.exitCode===null&&run.signalCode===null)await once(run,'exit');}
+  for(const pool of pools)await pool.end();
+  await db.close();
+  for(const name of names)await admin.query('DROP DATABASE IF EXISTS '+name+' WITH (FORCE)');
+  await admin.end();
+  rmSync(work,{recursive:true,force:true});
+ }
+});

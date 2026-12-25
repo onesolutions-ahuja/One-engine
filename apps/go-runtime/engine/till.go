@@ -84,6 +84,7 @@ type tillSync struct {
 	checkApps       chan struct{}
 	waitingVersions int
 	tenant          string
+	unknownTokens   sync.Map // sign-ins the platform does not know, not asked again for a while
 }
 
 // TillStatus is what the till's own screen may show.
@@ -212,7 +213,7 @@ func (till *tillSync) status() TillStatus {
 }
 
 func (till *tillSync) prepare(ctx context.Context) error {
-	for _, statement := range append(strings.Split(tillTablesDDL, ";"), tillNoteFunction) {
+	for _, statement := range append(strings.Split(tillTablesDDL, ";"), tillNoteFunction, tillAnswersDDL) {
 		if _, err := till.database.exec(ctx, statement); err != nil {
 			return err
 		}

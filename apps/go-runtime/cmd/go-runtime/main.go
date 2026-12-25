@@ -76,8 +76,12 @@ func main() {
 		}
 	}()
 
+	address := ":" + port
+	if os.Getenv("TILL_PLATFORM") != "" {
+		address = "127.0.0.1:" + port // a till's server is for the till itself
+	}
 	httpServer := &http.Server{
-		Addr:              ":" + port,
+		Addr:              address,
 		Handler:           server.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

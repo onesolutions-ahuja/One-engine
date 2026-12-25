@@ -120,6 +120,9 @@ func (server *Server) requireSessionToken(next func(http.ResponseWriter, *http.R
 			ctx = WithOrigin(ctx, origin)
 		}
 		session, err := server.services.Sessions.ValidateAccessToken(ctx, token)
+		if errors.Is(err, ErrSessionInvalid) && server.till != nil && server.till.copySession(ctx, token) {
+			session, err = server.services.Sessions.ValidateAccessToken(ctx, token) // signed in on the platform
+		}
 		if err != nil {
 			writeError(writer, err)
 			return
@@ -986,12 +989,17 @@ func (server *Server) handleWeb(writer http.ResponseWriter, request *http.Reques
 			http.Redirect(writer, request, request.URL.Path+"/", http.StatusFound)
 			return
 		}
-		cookie, err := request.Cookie("go_tenant")
-		if err != nil || !tenantCookieValue.MatchString(cookie.Value) {
+		tenant := ""
+		if cookie, err := request.Cookie("go_tenant"); err == nil && tenantCookieValue.MatchString(cookie.Value) {
+			tenant = cookie.Value
+		} else if server.till != nil {
+			tenant = server.till.tenantID() // a till has one company
+		}
+		if tenant == "" {
 			http.NotFound(writer, request)
 			return
 		}
-		pkg := server.loader.currentByAPIFold(cookie.Value, match[1])
+		pkg := server.loader.currentByAPIFold(tenant, match[1])
 		if pkg == nil {
 			http.NotFound(writer, request)
 			return

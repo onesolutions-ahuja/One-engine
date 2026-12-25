@@ -132,11 +132,23 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 	for path, run := range map[string]func(context.Context, tillLink, *http.Request) (any, error){
 		"schema": server.core.tillSchema, "setup": server.core.tillSetup,
 		"records": server.core.tillRecords, "push": server.core.tillPush, "wait": server.core.tillWait,
-		"apps": server.core.tillApps, "file": server.core.tillAppFileAnswer,
+		"apps": server.core.tillApps, "file": server.core.tillAppFileAnswer, "session": server.core.tillSessionCopy,
 	} {
 		mux.HandleFunc("POST /api/go/till-sync/"+path, server.requireTill(run))
 	}
 	mux.HandleFunc("GET /api/go/till-sync/status", server.handleTillStatus)
+	if server.till != nil { // a till: the main server's calls go on to the platform
+		proxy := server.till.proxy()
+		for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+			mux.HandleFunc(method+" /api/{path...}", func(writer http.ResponseWriter, request *http.Request) {
+				if !tillProxies(request.URL.Path) {
+					http.NotFound(writer, request)
+					return
+				}
+				proxy.ServeHTTP(writer, request)
+			})
+		}
+	}
 }
 
 var tillTablesOnce sync.Map // *postgresStore -> done

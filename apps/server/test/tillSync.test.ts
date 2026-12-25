@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import {execFileSync,spawn,type ChildProcess} from 'node:child_process';
-import {createHash,randomBytes} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {createServer as createHttp,request as httpRequest} from 'node:http';
@@ -46,9 +46,32 @@ test('a till works from its own database and syncs with the platform',{skip:!url
  const db=new SqlPersistence(address(names[0]!));
  // The shop's internet: switched off, every call to the platform breaks.
  let online=true,cloudPort=0,lose=false;
+ // The main server's part of the platform (/api, not /api/go): the few calls the test needs.
+ let mainDb:{query(sql:string,values?:unknown[]):Promise<{rows:Any[]}>}|undefined;
+ const mainCalls:string[]=[];
+ const main=createHttp(async(request,answer)=>{
+  mainCalls.push(request.method+' '+request.url);
+  const chunks:Buffer[]=[];for await(const chunk of request)chunks.push(chunk as Buffer);
+  const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):{};
+  const send=(status:number,value:unknown,headers:Record<string,string>={})=>{answer.writeHead(status,{'content-type':'application/json',...headers});answer.end(JSON.stringify(value));};
+  if(request.url==='/api/apps/quidtill/runtime-metadata')return send(200,{app:'quidtill',settings:{theme:'dark'}});
+  if(request.url==='/api/auth/app/refresh'&&mainDb){
+   const found=(await mainDb.query("SELECT tenant_id,user_id,family_id FROM md_refresh_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()",
+    [createHash('sha256').update(String(body.refresh_token)).digest('hex')])).rows[0];
+   if(!found)return send(401,{error:'Session expired'});
+   const access=randomBytes(32).toString('base64url');
+   await mainDb.query("INSERT INTO md_sessions(tenant_id,user_id,token_hash,expires_at,mfa_verified,family_id,app_api) VALUES($1,$2,$3,now()+interval '15 minutes',true,$4,'quidtill')",
+    [found.tenant_id,found.user_id,createHash('sha256').update(access).digest('hex'),found.family_id]);
+   return send(200,{access_token:access,refresh_token:body.refresh_token,token_type:'Bearer',expires_in:900,app:'quidtill',expires_after:'1w'},
+    {'set-cookie':'md_app_quidtill='+body.refresh_token+'; HttpOnly; Path=/api/auth/app; Secure; SameSite=Lax'});
+  }
+  send(404,{error:'Not found'});
+ }).listen(0,'127.0.0.1');
+ await once(main,'listening');
  const line=createHttp((request,answer)=>{
   if(!online){request.socket.destroy();return;}
-  const forward=httpRequest({host:'127.0.0.1',port:cloudPort,path:request.url,method:request.method,headers:request.headers},reply=>{
+  const port=request.url!.startsWith('/api/go/')?cloudPort:(main.address() as {port:number}).port;
+  const forward=httpRequest({host:'127.0.0.1',port,path:request.url,method:request.method,headers:request.headers},reply=>{
    // The platform did it, but its answer never arrives.
    if(lose&&request.url!.endsWith('/push')){lose=false;reply.resume();request.socket.destroy();return;}
    answer.writeHead(reply.statusCode!,reply.headers);reply.pipe(answer);
@@ -308,9 +331,40 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    await setting(true,clock(1));
    await until('version 2 is used at the update time',async()=>using()===2,200_000);
   });
+  await t.test('a sign-in made on the platform works on the till, and goes on with no internet',async()=>{
+   mainDb=db as never;
+   const access=randomBytes(32).toString('base64url'),refresh=randomBytes(32).toString('base64url'),family=randomUUID();
+   const hash=(text:string)=>createHash('sha256').update(text).digest('hex');
+   await db.query("INSERT INTO md_sessions(tenant_id,user_id,token_hash,expires_at,mfa_verified,family_id,app_api) VALUES($1,$2,$3,now()+interval '15 minutes',true,$4,'quidtill')",[tenant,owner.id,hash(access),family]);
+   await db.query("INSERT INTO md_refresh_sessions(tenant_id,user_id,token_hash,expires_at,mfa_verified,family_id) VALUES($1,$2,$3,now()+interval '7 days',true,$4)",[tenant,owner.id,hash(refresh),family]);
+   // The till never saw this sign-in: it is copied the first time it is used.
+   const products=await shop.call('GET','/records/Product?limit=5',undefined,access);
+   assert.equal(products.status,200);
+   const settings=await ask(shop.base,access,'GET','/api/apps/quidtill/runtime-metadata');
+   assert.deepEqual(settings.body,{app:'quidtill',settings:{theme:'dark'}});
+   const renewed=await fetch(shop.base+'/api/auth/app/refresh',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({app:'quidtill',refresh_token:refresh})});
+   assert.equal(renewed.status,200);
+   assert.doesNotMatch(renewed.headers.get('set-cookie')??'',/secure/i);
+   const online1=await renewed.json() as Any;
+   assert.equal((await shop.call('GET','/records/Product?limit=5',undefined,online1.access_token)).status,200);
+   online=false;
+   try{
+    const kept=await fetch(shop.base+'/api/apps/quidtill/runtime-metadata',{headers:{authorization:'Bearer '+access}});
+    assert.equal(kept.headers.get('x-till-offline'),'1');
+    assert.deepEqual(await kept.json(),{app:'quidtill',settings:{theme:'dark'}});
+    const offline=await ask(shop.base,'Bearer x','POST','/api/auth/app/refresh',{app:'quidtill',refresh_token:refresh});
+    assert.equal(offline.status,200);
+    assert.equal(offline.body.offline,true);
+    assert.equal(offline.body.refresh_token,refresh);
+    assert.notEqual(offline.body.access_token,online1.access_token);
+    assert.equal((await shop.call('GET','/records/Product?limit=5',undefined,offline.body.access_token)).status,200);
+    assert.equal((await ask(shop.base,'Bearer x','POST','/api/auth/app/refresh',{app:'quidtill',refresh_token:'unknown'})).status,401);
+    assert.equal((await ask(shop.base,'Bearer x','POST','/api/auth/app/sign-in',{app:'quidtill',email:'a@b.c',password:'x'})).status,503);
+   }finally{online=true;}
+  });
  }catch(error){console.log(log.slice(-4000));throw error;}
  finally{
-  line.close();line.closeAllConnections();
+  line.close();line.closeAllConnections();main.close();main.closeAllConnections();
   for(const run of processes){run.kill();if(run.exitCode===null&&run.signalCode===null)await once(run,'exit');}
   for(const pool of pools)await pool.end();
   await db.close();

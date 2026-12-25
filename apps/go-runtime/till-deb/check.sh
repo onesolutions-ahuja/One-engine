@@ -24,7 +24,7 @@ U
 printf '#!/bin/bash\n# Quidtill till app. old\n' >/usr/local/bin/quidtill
 mkdir -p /var/lib/quidtill/apps/tenants/unknown
 apt-get update -qq
-apt-get install -y -qq xvfb imagemagick xdotool >/dev/null
+apt-get install -y -qq xvfb imagemagick xdotool x11-utils >/dev/null
 apt-get install -y "$deb" | tail -25
 systemctl start quidtill.service
 
@@ -51,6 +51,9 @@ cd /tmp
 picture pairing 8
 # A touch on "Device settings", as a person would.
 sudo -u quidtill DISPLAY=:0 xdotool mousemove 683 668 click 1 || true
+windows(){ sudo -u quidtill DISPLAY=:0 xwininfo -root -tree 2>&1 | grep -v 'no name' | head -30; }
+echo "--- on the screen"; windows; identify /tmp/pairing.png /tmp/settings.png 2>&1 || true
+ps -u quidtill -o pid,etimes,args | cut -c1-160 || true
 on_screen(){ sudo -u quidtill DISPLAY=:0 xdotool search --onlyvisible --name "^$1\$"; }
 check "a touch on Device settings opens it" within 15 on_screen "Device settings"
 picture settings 3

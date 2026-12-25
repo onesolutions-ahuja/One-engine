@@ -284,7 +284,9 @@ type engineCore struct {
 	// ownTill (a till app): the Named Device this computer was linked to.
 	// It is always this computer's till, whoever signs in.
 	ownTill func() string
-	live    *liveHub
+	// till (a till app): what only the platform can do is asked there (tillplatform.go).
+	till *tillSync
+	live *liveHub
 
 	// Sign-in token parking and password lockout (signin.go), WAIT
 	// interpreter payloads awaiting scheduling (steps.go/flows.go),

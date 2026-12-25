@@ -81,6 +81,9 @@
     layout = numeric ? 'numbers' : 'letters';
     shift = false;
     draw();
+    // An open dialog lets nothing outside it be touched: the keyboard goes inside it.
+    const home = el.closest('dialog[open]') || document.body;
+    if (panel.parentNode !== home) home.appendChild(panel);
     panel.style.display = 'flex';
     document.documentElement.style.paddingBottom = panel.offsetHeight + 'px';
     setTimeout(() => el.scrollIntoView({block: 'center', behavior: 'smooth'}), 50);

@@ -239,9 +239,12 @@ func loginGroup(ctx context.Context, db querier, session Session) (string, error
 	return session.familyID, nil
 }
 
-// tillFree is true when group holds the till or no live sign-in does.
+// tillFree is true when group holds the till or no sign-in in use does. One
+// that was only left behind (neither seen nor open for 5 minutes; an open page
+// says so every minute) does not hold it (till-login-service.ts HOLDER_SEEN_MINUTES).
 func tillFree(ctx context.Context, db querier, tenantID, tillID, group string) (free bool, held bool, err error) {
-	rows, err := db.query(ctx, `SELECT login_group FROM md_till_logins WHERE tenant_id = $1 AND till_id = $2`, tenantID, tillID)
+	rows, err := db.query(ctx, `SELECT login_group, COALESCE((to_jsonb(l)->>'seen_at')::timestamptz > now() - interval '5 minutes', false) AS open
+FROM md_till_logins l WHERE tenant_id = $1 AND till_id = $2`, tenantID, tillID)
 	if err != nil {
 		return false, false, err
 	}
@@ -256,10 +259,11 @@ func tillFree(ctx context.Context, db querier, tenantID, tillID, group string) (
 SELECT 1 AS live FROM (SELECT $2::uuid AS family_id UNION
   SELECT family_id FROM md_session_groups WHERE tenant_id = $1 AND login_group = $2::uuid) f
 WHERE EXISTS (SELECT 1 FROM md_refresh_sessions r WHERE r.tenant_id = $1 AND r.family_id = f.family_id
-    AND r.revoked_at IS NULL AND r.expires_at > now() AND r.absolute_expires_at > now())
+    AND r.revoked_at IS NULL AND r.expires_at > now() AND r.absolute_expires_at > now()
+    AND ($3 OR r.last_seen_at > now() - interval '5 minutes'))
   OR EXISTS (SELECT 1 FROM md_sessions s WHERE s.tenant_id = $1 AND s.family_id = f.family_id
-    AND s.revoked_at IS NULL AND s.expires_at > now())
-LIMIT 1`, tenantID, holder)
+    AND s.revoked_at IS NULL AND s.expires_at > now() AND ($3 OR s.last_seen_at > now() - interval '5 minutes'))
+LIMIT 1`, tenantID, holder, rowBool(rows[0], "open"))
 	return len(live) == 0, false, err
 }
 

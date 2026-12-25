@@ -928,6 +928,12 @@ func printInt64(value any) int64 {
 // PDF: Files create, 512MiB tenant quota under advisory lock,
 // sha256, returns "asset:<uuid>".
 func (core *engineCore) storeMediaPDF(ctx context.Context, session Session, name string, content []byte) (string, error) {
+	return core.storeMediaPDFAs(ctx, session, "", name, content)
+}
+
+// storeMediaPDFAs keeps the PDF under a given id (a till's own), or a new one.
+// The same id again changes nothing.
+func (core *engineCore) storeMediaPDFAs(ctx context.Context, session Session, id, name string, content []byte) (string, error) {
 	if err := core.services.Permissions.Require(ctx, session, "Files", PermissionCreate); err != nil {
 		return "", err
 	}
@@ -986,14 +992,20 @@ FROM md_tenant_media_assets WHERE tenant_id = $1`, session.tenantID)
 		}
 		rows, err = querier.query(ctx, `
 INSERT INTO md_tenant_media_assets
-  (tenant_id, name, content_type, byte_size, checksum, content, created_by)
-VALUES ($1, $2, 'application/pdf', $3, $4, $5, $6) RETURNING id`,
-			session.tenantID, name, len(content), checksum, content, session.userID)
+  (id, tenant_id, name, content_type, byte_size, checksum, content, created_by)
+VALUES (COALESCE(NULLIF($7, '')::uuid, gen_random_uuid()), $1, $2, 'application/pdf', $3, $4, $5, $6)
+ON CONFLICT DO NOTHING RETURNING id`,
+			session.tenantID, name, len(content), checksum, content, session.userID, id)
 		if err != nil {
 			return err
 		}
 		if len(rows) > 0 {
 			fileID = printText(rows[0]["id"])
+		} else if id != "" {
+			fileID = id // already here
+		}
+		if core.till != nil && fileID != "" {
+			return core.till.keepNews(ctx, querier, tillNews{Kind: "file", User: session.userID, ID: fileID, Name: name})
 		}
 		return nil
 	})

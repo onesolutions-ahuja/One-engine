@@ -47,6 +47,7 @@ func (server *Server) registerUIRoutes(mux *http.ServeMux) {
 				request = request.WithContext(WithOrigin(request.Context(), siteOf(request)))
 				answer, err := run(request, session)
 				if err != nil {
+					server.logTillRefusal(request, err)
 					writeUIError(writer, err)
 					return
 				}
@@ -451,6 +452,7 @@ func (server *Server) uiRecordsBatch(request *http.Request, session Session) (an
 			}
 			data, err := server.uiList(ctx, session, read.Object, values)
 			if err != nil {
+				server.logTillRefusal(request, fmt.Errorf("%s: %w", read.Object, err))
 				answers[index] = map[string]any{"ok": false, "error": uiErrorText(err)}
 				return
 			}
@@ -827,6 +829,11 @@ func (server *Server) uiStaffSignIn(writer http.ResponseWriter, request *http.Re
 	person, _ := body.UserID.(string)
 	secret, _ := body.Secret.(string)
 	ctx := WithClientIP(request.Context(), clientAddress(request))
+	if server.till != nil && !pinPattern.MatchString(secret) {
+		// Passwords are only on the platform: it checks this one.
+		server.till.staffPassword(writer, request, person, secret)
+		return
+	}
 	next, tokens, err := server.services.Sessions.SignInPerson(ctx, session, person, secret)
 	server.core.takePendingSignIn(session)
 	if err != nil {

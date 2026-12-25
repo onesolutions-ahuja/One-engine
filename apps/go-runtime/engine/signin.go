@@ -171,6 +171,11 @@ SET staff_member_id = EXCLUDED.staff_member_id,
 		session.tenantID, session.familyID, staffID, name); err != nil {
 		return Session{}, TokenPair{}, err
 	}
+	if till := service.core.till; till != nil {
+		if err := till.keepNews(ctx, service.core.querierFor(ctx), tillNews{Kind: "staff", Family: session.familyID, Staff: staffID, At: time.Now()}); err != nil {
+			return Session{}, TokenPair{}, err
+		}
+	}
 	next := session
 	next.staffID = staffID
 	next.staffName = name
@@ -362,6 +367,13 @@ VALUES ($1, $2, COALESCE(
   (SELECT login_group FROM md_session_groups WHERE tenant_id = $1 AND family_id = $3), $3))
 ON CONFLICT (tenant_id, family_id) DO UPDATE SET login_group = EXCLUDED.login_group`,
 				actor.tenantID, familyID, actor.familyID)
+		}
+		// A till made this sign-in itself: the platform must know it too, or
+		// its pictures, settings and renewals would be refused there.
+		if till := service.core.till; till != nil && !guest {
+			return till.keepNews(ctx, tx, tillNews{Kind: "signin", User: userID, Family: familyID, Before: actor.familyID,
+				Access: tokenFingerprint(accessToken), Refresh: tokenFingerprint(refreshToken),
+				AccessExpires: session.expiresAt, RefreshExpires: time.Now().Add(time.Duration(refreshSeconds) * time.Second)})
 		}
 		return nil
 	})

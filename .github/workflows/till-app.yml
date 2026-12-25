@@ -9,8 +9,7 @@ on:
       - '.github/workflows/till-app.yml'
   pull_request:
     paths:
-      - 'apps/go-runtime/engine/till/**'
-      - 'apps/go-runtime/till-deb/**'
+      - 'apps/go-runtime/**'
       - '.github/workflows/till-app.yml'
   workflow_dispatch:
 

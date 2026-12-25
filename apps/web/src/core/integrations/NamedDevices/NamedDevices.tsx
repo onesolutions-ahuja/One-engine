@@ -14,7 +14,11 @@ const blank:NamedDevice={Name:'',DeviceType:'Card Reader',Connection:'Cloud API'
  Address:'',BaudRate:'9600',Code:'',Location:'',IsDefault:false,Active:true,Notes:''};
 type LocationOption={Id:string;Name:string;Code?:string};
 /** A till with the till app (the GO server's till sync). */
-type TillApp={tillId:string;lastSync:string|null;waiting:number;attention:number;blocked:boolean};
+type TillApp={tillId:string;lastSync:string|null;waiting:number;attention:number;blocked:boolean;
+ /** Remote help (RustDesk) of this till: its number; the password is asked for one till at a time. */
+ remoteId?:string;remotePassword?:boolean;program?:string};
+/** "123456789" as RustDesk shows it. */
+const remoteNumber=(id:string)=>/^\d+$/.test(id)?id.replace(/(\d{3})(?=\d)/g,'$1 '):id;
 const ago=(at:string|null)=>{
  if(!at)return 'never synced';
  const minutes=Math.round((Date.now()-Date.parse(at))/60000);
@@ -38,6 +42,7 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
  const [pairing,setPairing]=useState<{code:string;id:string}|null>(null);
  const [busy,setBusy]=useState(false);
  const [tillApps,setTillApps]=useState<Record<string,TillApp>>({});
+ const [remote,setRemote]=useState<{device:string;id:string;password:string}|null>(null);
  const [setup,setSetup]=useState<{device:string;command:string;expiresAt:string}|null>(null);
  const reload=useCallback(async()=>{
   try{setDevices(await loadDevices(request));setError('');}catch(e){setError(message(e));}
@@ -155,6 +160,14 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
    await reload();
   }catch(e){setError(message(e));}finally{setBusy(false);}
  }
+ /** The number and password for RustDesk on this computer; each look is written in the security log. */
+ async function showRemote(device:NamedDevice){
+  setBusy(true);setError('');setStatus('');setRemote(null);
+  try{
+   const seen=await request<{id:string;password:string}>('/go/till-sync/remote',{method:'POST',body:JSON.stringify({tillId:device.Id})});
+   setRemote({device:device.Name,...seen});
+  }catch(e){setError(message(e));}finally{setBusy(false);}
+ }
  async function remove(device:NamedDevice){
   if(!device.Id||!window.confirm('Remove '+device.Name+'?'))return;
   try{await request('/records/NamedDevice/'+encodeURIComponent(device.Id),{method:'DELETE'});await reload();}
@@ -177,6 +190,12 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
     <button type="button" className="btn" onClick={()=>void navigator.clipboard?.writeText(setup.command)}>Copy</button>
     <button type="button" className="btn" onClick={()=>setSetup(null)}>Close</button>
    </div>
+  </div>}
+  {remote&&<div className="md-named-devices-form" role="group" aria-label="Remote help">
+   <p>Remote help for {remote.device}: open RustDesk on your computer, type the ID, then the password. It also works when this platform is down: keep both in RustDesk's address book.</p>
+   <label>ID<input readOnly value={remoteNumber(remote.id)} onFocus={e=>e.target.select()}/></label>
+   <label>Password<input readOnly value={remote.password||'Shown on the till only'} onFocus={e=>e.target.select()}/></label>
+   <div className="md-named-devices-actions"><button type="button" className="btn" onClick={()=>setRemote(null)}>Close</button></div>
   </div>}
   {draft&&<div className="md-named-devices-form" role="group" aria-label="Device details">
    <label>Name<input value={draft.Name} onChange={e=>edit({Name:e.target.value})} placeholder="Front till reader"/></label>
@@ -229,6 +248,8 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
         <button type="button" className="btn btn-small" disabled={busy} onClick={()=>void setUpTillApp(device)}>Install link</button></>:null;
       if(!app)return setUp;
       return <>{app.blocked?<strong>Blocked</strong>:ago(app.lastSync)}{app.waiting>0&&<> · {app.waiting} waiting</>}{app.attention>0&&<> · <strong>{app.attention} need a look</strong></>}
+       {app.program&&<> · {app.program}</>}
+       {app.remoteId&&<> · Remote {remoteNumber(app.remoteId)}{canManage&&<> <button type="button" className="btn btn-small" disabled={busy} onClick={()=>void showRemote(device)}>Remote help</button></>}</>}
        {canManage&&<> <button type="button" className="btn btn-small" disabled={busy} onClick={()=>void block(device,!app.blocked)}>{app.blocked?'Unblock':'Block'}</button></>} {setUp}</>;})()}</td>
      <td className="md-named-devices-row-actions">{canManage&&<>
       <button type="button" className="btn btn-small" onClick={()=>{setDraft({...blank,...device,Code:String(device.Code??''),Location:String(device.Location??'')});setPairing(null);}}>Edit</button>

@@ -75,6 +75,25 @@ test('one login per till holds against the API (PostgreSQL)',{skip:!url,timeout:
   // A copied device key gives another login nothing while A is signed in.
   assert.equal(await current(b.token,keyA),null);
   assert.equal(await current(a.token,keyA),till,'asking did not take the till from A');
+  // The same browser signed in again after its window was closed: the sign-in left behind no longer holds the till.
+  const c=await login();
+  assert.equal(await current(c.token,keyA),null,'A was here a moment ago');
+  const left=async(minutes:number)=>{for(const table of ['md_sessions','md_refresh_sessions'])
+   await db.query(`UPDATE ${table} SET last_seen_at=now()-make_interval(mins=>$2) WHERE tenant_id=$1 AND family_id=(SELECT login_group FROM md_till_logins WHERE tenant_id=$1 AND till_id=$3)`,[tenant,minutes,till]);
+   await db.query('UPDATE md_till_logins SET seen_at=now()-make_interval(mins=>$2) WHERE tenant_id=$1',[tenant,minutes]);};
+  await left(4);assert.equal(await current(c.token,keyA),null,'and may still be');
+  // Nobody touches it, but the app is open there: it says so by itself.
+  await left(6);
+  const line=new AbortController(),watching=await fetch(base+'/device-presence?key='+keyA,{headers:{authorization:'Bearer '+a.token},signal:line.signal});
+  assert.equal(watching.status,200);
+  await db.query("UPDATE md_sessions SET last_seen_at=now()-interval '6 minutes' WHERE tenant_id=$1",[tenant]);
+  await new Promise(done=>setTimeout(done,500));
+  assert.equal(await current(c.token,keyA),null,'an open page keeps its till');
+  line.abort();
+  await left(6);assert.equal(await current(c.token,keyA),till,'left behind: the new sign-in has the till');
+  assert.equal(await current(a.token,keyA),null);
+  assert.equal((await http('PUT','/records/NamedDevice/'+till,a.token,{DeviceId:keyA})).status,200);
+  assert.equal(await current(a.token,keyA),till,'and A may pick it again');
 
   // An app opened from this browser's platform sign-in keeps its till, also after a reload.
   const opened=await http('POST','/auth/app/session',undefined,{app:'GATED'},a.cookie);

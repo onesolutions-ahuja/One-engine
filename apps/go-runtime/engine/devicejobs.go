@@ -149,6 +149,10 @@ func (core *engineCore) queueDeviceJob(ctx context.Context, session Session, key
 	if !core.postgres() {
 		return &Error{Code: CodeUnavailable, Message: "Network printers are not available"}
 	}
+	if core.till != nil { // the printer fetches its jobs from the platform, not from this till
+		_, err := core.till.doOnPlatform(ctx, session, tillWork{Kind: "print", Printer: key, Command: command, Text: text, Image: image})
+		return err
+	}
 	hash := sha256.Sum256([]byte(key))
 	_, err := core.querierFor(ctx).exec(ctx, `
 INSERT INTO md_device_print_jobs (tenant_id, key_hash, content, media_type, drawer, created_by)

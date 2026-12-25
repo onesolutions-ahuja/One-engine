@@ -148,6 +148,7 @@ server_env_and_unit(){
   cat >"$ETC/till.env" <<ENV
 TILL_PLATFORM='$PLATFORM'
 TILL_TOKEN_FILE='$STATE/till.key'
+TILL_VERSION='$(dpkg-query -W -f '${Version}' quidtill 2>/dev/null || true)'
 DATABASE_URL='postgres:///$KIOSK?host=/var/run/postgresql'
 GO_PUBLISH_ROOT='$STATE/apps'
 PORT='$PORT'
@@ -210,12 +211,23 @@ xset s off; xset s noblank; xset -dpms
 xsetroot -solid white
 unclutter --timeout 2 --fork 2>/dev/null
 openbox --config-file $LIB/openbox.xml &
+$LIB/brightness 2>/dev/null
 while true; do
   $OPT/electron/quidtill --class=Quidtill 2>>"\$HOME/window.log" || true
   sleep 1
 done
 SESSION
   chmod 755 "$LIB/session"
+  # Device settings > Screen: monitors without a light of their own that Linux can reach.
+  cat >"$LIB/brightness" <<'BRIGHT'
+#!/bin/bash
+percent=$(tr -dc 0-9 <"$HOME/.brightness" 2>/dev/null)
+[ -n "$percent" ] && [ "$percent" -ge 30 ] && [ "$percent" -le 100 ] || exit 0
+level=$(printf '%d.%02d' $((percent / 100)) $((percent % 100)))
+screens=$(xrandr | awk '/ connected/{print $1}'); [ -n "$screens" ] || exit 1
+for screen in $screens; do xrandr --output "$screen" --brightness "$level" || exit 1; done
+BRIGHT
+  chmod 755 "$LIB/brightness"
   # No menus, no window keys: Alt+F4, Alt+Tab and right-click on the background do nothing.
   cat >"$LIB/openbox.xml" <<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -225,6 +237,11 @@ SESSION
  <applications><application type="normal"><decor>no</decor></application></applications>
 </openbox_config>
 XML
+  # Device settings: the till's own user may run that one list of commands, nothing else.
+  local rights; rights=$(mktemp)
+  printf '%s ALL=(root) NOPASSWD: %s device *\n' "$KIOSK" /usr/bin/quidtill "$KIOSK" /usr/local/bin/quidtill >"$rights"
+  visudo -cqf "$rights" || die "could not set the rights for Device settings"
+  install -m 440 "$rights" /etc/sudoers.d/quidtill-device; rm -f "$rights"
   # USB receipt printers and serial adapters: the till user may open them.
   cat >/etc/udev/rules.d/90-quidtill.rules <<'R'
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", MODE="0660", GROUP="plugdev"
@@ -305,6 +322,10 @@ P
     update-alternatives --set default.plymouth "$THEME/quidtill.plymouth" >/dev/null
   elif command -v plymouth-set-default-theme >/dev/null; then plymouth-set-default-theme quidtill
   fi
+  # Newer Ubuntu makes its start files with dracut, which reads the logo's name here. No wait before it shows.
+  mkdir -p /etc/plymouth
+  [ -e "$STATE/plymouthd.conf" ] || cp /etc/plymouth/plymouthd.conf "$STATE/plymouthd.conf" 2>/dev/null || : >"$STATE/plymouthd.conf"
+  printf '[Daemon]\nTheme=quidtill\nShowDelay=0\n' >/etc/plymouth/plymouthd.conf
   if [ -d /etc/default ] && command -v update-grub >/dev/null; then
     mkdir -p /etc/default/grub.d
     # After a power cut Ubuntu would otherwise wait 30 seconds at a menu.
@@ -316,8 +337,13 @@ GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT quiet splash loglevel=3 
 G
     update-grub >/dev/null 2>&1 || bad "start menu not updated (the till still works)"
   fi
-  if command -v update-initramfs >/dev/null; then update-initramfs -u >/dev/null 2>&1 || bad "start picture not updated (the till still works)"; fi
+  start_files || bad "start picture not updated (the till still works)"
   ok "logo set"
+}
+start_files(){
+  if command -v update-initramfs >/dev/null; then update-initramfs -u >/dev/null 2>&1
+  elif command -v dracut >/dev/null; then dracut --force --regenerate-all >/dev/null 2>&1
+  fi
 }
 step_extras_off(){
   say "6/7 Extras off"
@@ -371,13 +397,98 @@ step_start_at_boot(){
   fi
   ok "the desktop is kept but no longer starts"
 }
+# Remote help (RustDesk, in the till file). It is a service of its own, beside the
+# till's server: it goes on with the platform down and after a restart. Each till
+# gets its own password once; `quidtill remote-help` gives it to RustDesk and
+# writes the number RustDesk has for this till.
+step_remote_help(){
+  [ -x /usr/bin/rustdesk ] || return 0
+  say "Remote help"
+  if [ ! -s "$ETC/remote.pass" ]; then
+    (umask 077; head -c 4000 /dev/urandom | tr -dc 'a-hjkmnp-z2-9' | cut -c1-10 >"$ETC/remote.pass")
+  fi
+  cat >/etc/systemd/system/rustdesk.service <<'UNIT'
+[Unit]
+Description=Remote help for this till (RustDesk)
+After=network.target systemd-user-sessions.service quidtill.service
+StartLimitIntervalSec=0
+
+[Service]
+User=root
+ExecStart=/usr/bin/rustdesk --service
+ExecStop=-/usr/bin/pkill -f "rustdesk --"
+KillMode=mixed
+TimeoutStopSec=30
+Restart=always
+RestartSec=5
+LimitNOFILE=100000
+Environment="PULSE_LATENCY_MSEC=60" "PIPEWIRE_LATENCY=1024/48000"
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  cat >/etc/systemd/system/quidtill-remote.service <<'UNIT'
+[Unit]
+Description=Gives this till's own password to its remote help
+After=rustdesk.service
+StartLimitIntervalSec=0
+
+[Service]
+User=root
+ExecStart=/usr/bin/quidtill remote-help
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable rustdesk.service quidtill-remote.service >/dev/null 2>&1
+  systemctl restart rustdesk.service quidtill-remote.service || true
+  ok "remote help is on; its number and password show on the pairing screen and in Named Devices"
+}
+cmd_remote_help(){
+  root remote-help
+  local pass id shown="" set_for="" option name value
+  pass=$(cat "$ETC/remote.pass")
+  while true; do
+    if [ "$set_for" != "$pass" ]; then
+      # Only the till's own password opens it, nobody at the till is asked, and
+      # its window does not cover the sale (the till itself says that someone is connected).
+      if timeout 20 rustdesk --password "$pass" 2>/dev/null | grep 'Done' >/dev/null; then
+        set_for=$pass
+        for option in verification-method=use-permanent-password approve-mode=password allow-hide-cm=Y \
+          allow-auto-update=N enable-check-update=N enable-lan-discovery=N; do
+          name=${option%%=*}; value=${option#*=}
+          timeout 20 rustdesk --option "$name" "$value" >/dev/null 2>&1 || set_for=""
+        done
+      fi
+    fi
+    id=$(timeout 20 rustdesk --get-id 2>/dev/null | tail -1 | tr -dc 'A-Za-z0-9_-' || true)
+    if [ -n "$set_for" ] && [ "${#id}" -ge 6 ] && [ "$id" != "$shown" ]; then
+      (umask 077; printf '{"id":"%s","password":"%s"}\n' "$id" "$pass" >"$ETC/remote.json.part")
+      chown root:"$KIOSK" "$ETC/remote.json.part"; chmod 640 "$ETC/remote.json.part"
+      mv -f "$ETC/remote.json.part" "$ETC/remote.json"
+      shown=$id
+      ok "remote help: this till is $id"
+    fi
+    if [ -n "$shown" ] && [ -n "$set_for" ]; then sleep 300; else sleep 5; fi
+  done
+}
+# What earlier tries left behind.
+step_tidy(){
+  if [ -f /usr/local/bin/quidtill ] && grep -q '^# Quidtill till app' /usr/local/bin/quidtill; then
+    rm -f /usr/local/bin/quidtill; ok "removed the old command in /usr/local/bin"
+  fi
+  if [ -d "$STATE/apps/tenants/unknown" ]; then rm -rf "$STATE/apps/tenants/unknown"; ok "removed a stray folder"; fi
+}
 # From quidtill.deb (its postinst): the programs came with the package and
 # the till links itself with a code on its screen, so nothing is asked here.
 cmd_install_deb(){
   root install-deb
   MODE=deb
   PLATFORM=${PLATFORM:-https://unesolutions.co.uk}
-  step_user; step_database; step_server; step_window; step_logo; step_extras_off; step_start_at_boot
+  step_user; step_database; step_server; step_window; step_logo; step_extras_off; step_start_at_boot; step_remote_help; step_tidy
   systemctl daemon-reload
   # Tell whoever is at the screen to restart (App Center shows no text).
   local who
@@ -452,7 +563,7 @@ cmd_claude(){
   id "$CARE" >/dev/null 2>&1 || useradd -m -s /bin/bash -c "Till care" "$CARE"
   passwd -l "$CARE" >/dev/null; usermod -aG systemd-journal "$CARE"
   local s c; s=$(mktemp)
-  for c in status doctor logs restart screenshot reboot; do echo "$CARE ALL=(root) NOPASSWD: /usr/local/bin/quidtill $c"; done >"$s"
+  for c in status doctor logs restart screenshot reboot; do printf '%s ALL=(root) NOPASSWD: %s '"$c"'\n' "$CARE" /usr/bin/quidtill "$CARE" /usr/local/bin/quidtill; done >"$s"
   visudo -cqf "$s" || die "could not set Claude's rights"
   install -m 440 "$s" /etc/sudoers.d/quidtill; rm -f "$s"
   local home=/home/$CARE work=/home/$CARE/till; mkdir -p "$work"
@@ -521,6 +632,9 @@ cmd_doctor(){
   root doctor
   say "Checks"
   if systemctl is-active -q quidtill-server.service; then ok "till server is running"; else bad "till server is not running: sudo quidtill restart"; fi
+  if [ -x /usr/bin/rustdesk ]; then
+    if systemctl is-active -q rustdesk.service && [ -s "$ETC/remote.json" ]; then ok "remote help is on ($(jq -r .id "$ETC/remote.json"))"; else bad "remote help is not ready: sudo systemctl restart rustdesk quidtill-remote"; fi
+  fi
   if systemctl is-active -q postgresql; then ok "database is running"; else bad "database is not running: sudo systemctl restart postgresql"; fi
   if pgrep -u "$KIOSK" -f "$OPT/electron/quidtill" >/dev/null; then ok "till window is open"; else bad "till window is not open: sudo quidtill restart"; fi
   if ip route | grep -q '^default'; then ok "network connected"; else bad "no network: check the cable or Wi-Fi (the till still sells)"; fi
@@ -543,8 +657,75 @@ cmd_screenshot(){
   if [ -d "/home/$CARE/till" ]; then install -o "$CARE" -m 600 /tmp/quidtill-screen.png "$to"; else to=/root/quidtill-screen.png; mv /tmp/quidtill-screen.png "$to"; fi
   rm -f /tmp/quidtill-screen.png; ok "saved $to"
 }
+# ---------------------------------------------------------------- Device settings
+# The till window's Device settings screen (tilldevice.go) runs these through sudo:
+# one fixed list, every value checked again here. Names and passwords come in by
+# standard input, not as arguments.
+cmd_device(){
+  root device
+  local what=${1:-} value=${2:-} name="" password="" old
+  export LC_ALL=C
+  on_off(){ case "$value" in on|off) ;; *) die "on or off";; esac; }
+  address(){ [[ "$value" =~ ^([0-9A-F]{2}:){5}[0-9A-F]{2}$ ]] || die "unknown device"; }
+  case "$what" in
+    wifi)
+      [ "$value" = yes ] || value=auto
+      command -v nmcli >/dev/null || return 0
+      echo '[radio]'; nmcli radio wifi || true
+      echo '[cards]'; nmcli -t -f DEVICE,TYPE,STATE dev status || true
+      echo '[saved]'; nmcli -t -f TYPE,NAME con show || true
+      echo '[networks]'; nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID dev wifi list --rescan "$value" 2>/dev/null || true;;
+    wifi-power) on_off; nmcli radio wifi "$value";;
+    wifi-join)
+      IFS= read -r name; IFS= read -r password || true
+      [ -n "$name" ] || die "choose a network"
+      if [ -n "$password" ]; then
+        # A new password replaces the saved one; when it is wrong nothing half-made stays.
+        nmcli con delete id "$name" >/dev/null 2>&1 || true
+        local hidden=()
+        nmcli -t -f SSID dev wifi list 2>/dev/null | grep -xF "$(printf '%s' "$name" | sed 's/[\\:]/\\&/g')" >/dev/null || hidden=(hidden yes)
+        nmcli -w 45 dev wifi connect "$name" password "$password" "${hidden[@]}" || { nmcli con delete id "$name" >/dev/null 2>&1 || true; exit 1; }
+      elif nmcli -t -f NAME con show | grep -xF "$(printf '%s' "$name" | sed 's/[\\:]/\\&/g')" >/dev/null; then nmcli -w 45 con up id "$name"
+      else nmcli -w 45 dev wifi connect "$name"; fi;;
+    wifi-forget) IFS= read -r name; [ -n "$name" ] || die "choose a network"
+      [ "$(nmcli -g connection.type con show id "$name" 2>/dev/null)" = 802-11-wireless ] || die "that network is not saved"
+      nmcli con delete id "$name";;
+    bluetooth)
+      command -v bluetoothctl >/dev/null || return 0
+      echo '[show]'; timeout 8 bluetoothctl show 2>/dev/null || true
+      if [ "$value" = yes ]; then timeout 20 bluetoothctl --timeout 10 scan on >/dev/null 2>&1 || true; fi
+      echo '[all]'; timeout 8 bluetoothctl devices 2>/dev/null || true
+      echo '[paired]'; timeout 8 bluetoothctl devices Paired 2>/dev/null || true
+      echo '[connected]'; timeout 8 bluetoothctl devices Connected 2>/dev/null || true;;
+    bluetooth-power) on_off; [ "$value" = off ] || rfkill unblock bluetooth 2>/dev/null || true; timeout 10 bluetoothctl power "$value";;
+    bluetooth-pair) address
+      timeout 45 bluetoothctl --agent NoInputNoOutput --timeout 40 pair "$value" >/dev/null 2>&1 || true
+      timeout 8 bluetoothctl devices Paired | grep -F "$value" >/dev/null || die "it did not pair. Put the device in pairing mode and try again"
+      timeout 10 bluetoothctl trust "$value" >/dev/null 2>&1 || true
+      timeout 20 bluetoothctl connect "$value" >/dev/null 2>&1 || true;;
+    bluetooth-connect) address; timeout 25 bluetoothctl connect "$value" >/dev/null 2>&1 || die "it did not connect. Is it switched on and near?";;
+    bluetooth-forget) address; timeout 10 bluetoothctl remove "$value" >/dev/null;;
+    backlight)
+      [[ "$value" =~ ^[0-9]{2,3}$ ]] && [ "$value" -ge 30 ] && [ "$value" -le 100 ] || die "30 to 100"
+      old=$(ls -d /sys/class/backlight/* 2>/dev/null | head -1); [ -n "$old" ] || die "this screen has no light Linux can reach"
+      echo $(( $(cat "$old/max_brightness") * value / 100 )) >"$old/brightness";;
+    time) timedatectl show;;
+    zones) timedatectl list-timezones;;
+    zone) [[ "$value" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}$ ]] || die "unknown time zone"; timedatectl set-timezone "$value"
+      # The till's server keeps the zone it started with: updates and receipts would go by the old one.
+      systemctl restart --no-block quidtill-server.service;;
+    clock-auto) on_off; timedatectl set-ntp "$([ "$value" = on ] && echo true || echo false)";;
+    clock) [[ "$value" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}$ ]] || die "unknown date"; timedatectl set-time "$value:00";;
+    restart-till) systemctl restart --no-block quidtill-server.service quidtill.service;;
+    restart) systemctl reboot;;
+    shutdown) systemctl poweroff;;
+    *) die "unknown setting";;
+  esac
+}
 cmd_undo(){
   root undo
+  systemctl disable --now rustdesk.service quidtill-remote.service >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/rustdesk.service /etc/systemd/system/quidtill-remote.service /etc/sudoers.d/quidtill-device
   systemctl disable --now quidtill.service quidtill-server.service quidtill-screen.service quidtill-claude.service quidtill-os-update.timer >/dev/null 2>&1 || true
   systemctl set-default "$(cat "$STATE/target" 2>/dev/null || echo graphical.target)" >/dev/null 2>&1
   local u
@@ -555,7 +736,8 @@ cmd_undo(){
   rm -f /etc/default/grub.d/99-quidtill.cfg "$XORG_SNIP" /etc/apt/apt.conf.d/90-quidtill
   [ -e "$STATE/Xwrapper.config" ] && cp "$STATE/Xwrapper.config" /etc/X11/Xwrapper.config
   command -v update-grub >/dev/null && update-grub >/dev/null 2>&1 || true
-  command -v update-initramfs >/dev/null && update-initramfs -u >/dev/null 2>&1 || true
+  if [ -e "$STATE/plymouthd.conf" ]; then cp "$STATE/plymouthd.conf" /etc/plymouth/plymouthd.conf; fi
+  start_files || true
   ok "the normal desktop is back after a restart. The till's database and sales are kept in PostgreSQL (database '$KIOSK')."
 }
 cmd_help(){
@@ -574,6 +756,7 @@ H
 case "${1:-install}" in
   install) shift || true; cmd_install "$@";;
   install-deb) cmd_install_deb;;
+  device) shift; cmd_device "$@";; remote-help) cmd_remote_help;;
   remote) cmd_remote;; remote-off) cmd_remote_off;; claude) cmd_claude;;
   status) cmd_status;; doctor) cmd_doctor;; logs) cmd_logs;; restart) cmd_restart;; reboot) cmd_reboot;;
   screenshot) cmd_screenshot;; undo) cmd_undo;; help|-h|--help) cmd_help;;

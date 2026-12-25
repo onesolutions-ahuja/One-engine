@@ -104,7 +104,14 @@ func (till *tillSync) copySession(ctx context.Context, token string) bool {
 			return err
 		}
 		if len(answer.Staff) > 2 {
-			return till.put(ctx, tx, "md_session_staff", answer.Staff, "tenant_id, family_id")
+			// Who is working may have changed here since: the later one counts.
+			_, err := tx.exec(ctx, `
+INSERT INTO md_session_staff (tenant_id, family_id, staff_member_id, staff_name, signed_in_at)
+SELECT tenant_id, family_id, staff_member_id, staff_name, signed_in_at FROM jsonb_populate_recordset(NULL::md_session_staff, $1::jsonb)
+ON CONFLICT (tenant_id, family_id) DO UPDATE SET staff_member_id = EXCLUDED.staff_member_id,
+  staff_name = EXCLUDED.staff_name, signed_in_at = EXCLUDED.signed_in_at
+WHERE md_session_staff.signed_in_at < EXCLUDED.signed_in_at`, string(answer.Staff))
+			return err
 		}
 		return nil
 	})
@@ -141,7 +148,15 @@ func (till *tillSync) proxy() http.Handler {
 	if forward.Transport == nil {
 		forward.Transport = tillTransport()
 	}
+	if transport, ok := forward.Transport.(*http.Transport); ok {
+		// A line that is up but dead must not leave a page waiting for ever.
+		transport = transport.Clone()
+		transport.ResponseHeaderTimeout = 30 * time.Second
+		forward.Transport = transport
+	}
 	forward.ModifyResponse = func(response *http.Response) error {
+		request := response.Request
+		signsIn := request.Method == http.MethodPost && isSignIn(request.URL.Path)
 		// The app runs on this computer's own address, over http: a cookie the
 		// platform marks for its https name would never come back.
 		if cookies := response.Header.Values("Set-Cookie"); len(cookies) > 0 {
@@ -158,13 +173,11 @@ func (till *tillSync) proxy() http.Handler {
 				response.Header.Add("Set-Cookie", strings.Join(parts, ";"))
 			}
 		}
-		request := response.Request
 		if response.StatusCode != http.StatusOK || strings.Contains(response.Header.Get("Content-Type"), "event-stream") ||
 			response.ContentLength > tillProxyKeep {
 			return nil
 		}
-		renewal := request.Method == http.MethodPost && isRenewal(request.URL.Path)
-		if request.Method != http.MethodGet && !renewal {
+		if request.Method != http.MethodGet && !signsIn {
 			return nil
 		}
 		body, err := io.ReadAll(io.LimitReader(response.Body, tillProxyKeep+1))
@@ -173,16 +186,12 @@ func (till *tillSync) proxy() http.Handler {
 		if err != nil || len(body) > tillProxyKeep || response.Header.Get("Content-Encoding") != "" {
 			return nil
 		}
-		if renewal {
-			var session struct {
-				RefreshToken string `json:"refresh_token"`
-			}
-			if json.Unmarshal(body, &session) == nil && session.RefreshToken != "" {
-				till.keepAnswer(context.WithoutCancel(request.Context()), "renewal", tokenFingerprint(session.RefreshToken), response.Header.Get("Content-Type"), body)
-			}
+		if signsIn {
+			till.keepSignIn(context.WithoutCancel(request.Context()), request.URL, body)
 			return nil
 		}
-		till.keepAnswer(context.WithoutCancel(request.Context()), till.whoAsks(request), request.URL.RequestURI(), response.Header.Get("Content-Type"), body)
+		who, key, _ := till.keptAs(request)
+		till.keepAnswer(context.WithoutCancel(request.Context()), who, key, response.Header.Get("Content-Type"), body)
 		return nil
 	}
 	forward.ErrorHandler = func(writer http.ResponseWriter, request *http.Request, err error) {
@@ -193,14 +202,32 @@ func (till *tillSync) proxy() http.Handler {
 	}
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		request.Header.Del("Accept-Encoding") // kept answers are plain
-		if request.Method == http.MethodPost && isRenewal(request.URL.Path) {
+		renewal, signsOut := isRenewal(request.URL.Path), isSignOut(request.URL.Path)
+		if request.Method == http.MethodPost && (renewal || signsOut) {
 			// The body is read again when there is no internet.
 			body, _ := io.ReadAll(io.LimitReader(request.Body, 1<<20))
 			request.Body = io.NopCloser(bytes.NewReader(body))
-			request = request.WithContext(context.WithValue(request.Context(), renewalBodyKey{}, body))
+			ctx := context.WithValue(request.Context(), renewalBodyKey{}, body)
+			if renewal { // a till with a weak line goes on by itself
+				limited, stop := context.WithTimeout(ctx, 15*time.Second)
+				defer stop()
+				ctx = limited
+			}
+			request = request.WithContext(ctx)
+			if signsOut {
+				request = request.WithContext(context.WithValue(ctx, signedOutKey{}, till.signOutHere(request)))
+			}
 		}
-		if request.Method == http.MethodGet && keptFirst(request.URL.Path) && till.servedKept(writer, request) {
+		if request.Method == http.MethodGet && till.servedKept(writer, request) {
 			return
+		}
+		// A sign-in made here with a PIN: the platform hears of it before it is asked anything with it.
+		if till.hasNews(request.Context()) {
+			telling, stop := context.WithTimeout(request.Context(), 5*time.Second)
+			if err := till.tell(telling); err != nil {
+				log.Printf("till: %v", err)
+			}
+			stop()
 		}
 		forward.ServeHTTP(writer, request)
 	})
@@ -213,49 +240,185 @@ func keptFirst(path string) bool {
 	return strings.HasPrefix(path, "/api/media-assets/") || strings.HasPrefix(path, "/smart-icons/") || strings.HasPrefix(path, "/fonts/")
 }
 
-// tillKeptFor: a kept picture is asked for again after this long.
-const tillKeptFor = 24 * time.Hour
+// keptAnswer: who this is and how the app is set. They change only with the
+// shop's set-up, which the till is told of: its own copy is as good until then.
+func keptAnswer(path string) bool {
+	return path == "/api/auth/me" || path == "/api/metadata/landing-bootstrap" ||
+		strings.HasPrefix(path, "/api/apps/") && strings.HasSuffix(path, "/runtime-metadata")
+}
 
-// servedKept writes the till's own copy when it has a recent one.
+const (
+	tillFileFresh   = 24 * time.Hour // a kept picture is asked for again after this long
+	tillAnswerFresh = time.Minute    // and an answer; the kept one is shown meanwhile
+)
+
+// setupChanged: answers kept until now may be out of date.
+func (till *tillSync) setupChanged(ctx context.Context) {
+	now := time.Now()
+	till.stateMu.Lock()
+	till.setupAt = now
+	till.stateMu.Unlock()
+	_ = keepTillState(ctx, till.database, "setupAt", now)
+}
+
+// servedKept writes the till's own copy when it has a good one, and asks for
+// a newer one behind the scenes when it is not fresh.
 func (till *tillSync) servedKept(writer http.ResponseWriter, request *http.Request) bool {
-	rows, err := till.database.query(request.Context(), `SELECT content_type, body FROM till_answers
-WHERE who = $1 AND key = $2 AND at > now() - $3 * interval '1 second'`,
-		till.whoAsks(request), request.URL.RequestURI(), int64(tillKeptFor.Seconds()))
+	file, answer := keptFirst(request.URL.Path), keptAnswer(request.URL.Path)
+	if !file && !answer {
+		return false
+	}
+	who, key, signedIn := till.keptAs(request)
+	if answer && !signedIn {
+		return false // the app must renew its sign-in: the platform says so
+	}
+	rows, err := till.database.query(request.Context(), `SELECT content_type, body, at FROM till_answers WHERE who = $1 AND key = $2`, who, key)
 	if err != nil || len(rows) == 0 {
 		return false
 	}
+	at, _ := rows[0]["at"].(time.Time)
+	fresh, cache := tillFileFresh, "private, max-age=3600"
+	if answer {
+		till.stateMu.Lock()
+		old := !at.After(till.setupAt)
+		till.stateMu.Unlock()
+		if old {
+			return false
+		}
+		fresh, cache = tillAnswerFresh, "private, no-store"
+	}
+	if time.Since(at) > fresh {
+		till.freshen(request, who, key)
+	}
 	body, _ := rows[0]["body"].([]byte)
 	writer.Header().Set("Content-Type", rowString(rows[0], "content_type"))
-	writer.Header().Set("Cache-Control", "private, max-age=3600")
+	writer.Header().Set("Cache-Control", cache)
 	writer.WriteHeader(http.StatusOK)
 	_, _ = writer.Write(body)
 	return true
 }
 
+// freshen asks the platform again for a kept answer, one at a time each.
+func (till *tillSync) freshen(request *http.Request, who, key string) {
+	if _, busy := till.freshening.LoadOrStore(who+"\x00"+key, true); busy {
+		return
+	}
+	path, bearer := request.URL.RequestURI(), request.Header.Get("Authorization")
+	go func() {
+		defer till.freshening.Delete(who + "\x00" + key)
+		ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		again, err := http.NewRequestWithContext(ctx, http.MethodGet, till.config.Platform+path, nil)
+		if err != nil {
+			return
+		}
+		if bearer != "" {
+			again.Header.Set("Authorization", bearer)
+		}
+		response, err := till.config.Client.Do(again)
+		if err != nil {
+			return // no internet: the kept one stays
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(io.LimitReader(response.Body, tillProxyKeep+1))
+		if err == nil && response.StatusCode == http.StatusOK && len(body) <= tillProxyKeep {
+			till.keepAnswer(ctx, who, key, response.Header.Get("Content-Type"), body)
+		}
+	}()
+}
+
 type renewalBodyKey struct{}
+type signedOutKey struct{}
 
 // isRenewal: the calls that renew a sign-in (platform and app sign-in).
 func isRenewal(path string) bool {
 	return path == "/api/auth/refresh" || path == "/api/auth/app/refresh"
 }
 
-// whoAsks: kept answers are each person's own.
-func (till *tillSync) whoAsks(request *http.Request) string {
+// isSignIn: the calls that answer with a new sign-in.
+func isSignIn(path string) bool {
+	switch path {
+	case "/api/auth/login", "/api/auth/mfa/verify", "/api/auth/app/sign-in", "/api/auth/app/session", "/api/auth/till-device/unlock", "/api/me/staff-signin":
+		return true
+	}
+	return isRenewal(path)
+}
+
+func isSignOut(path string) bool {
+	return path == "/api/auth/logout" || path == "/api/auth/app/sign-out"
+}
+
+// keepSignIn: a sign-in the platform just gave. The till takes its copy now,
+// so it goes on if the internet stops a moment later, and keeps what came
+// with it (without the keys) for the renewals it makes itself.
+func (till *tillSync) keepSignIn(ctx context.Context, address *url.URL, body []byte) {
+	var answer map[string]any
+	if json.Unmarshal(body, &answer) != nil {
+		return
+	}
+	access, _ := answer["access_token"].(string)
+	if access == "" {
+		return
+	}
+	who, _, known := till.sessionOf(ctx, access)
+	if !known {
+		return
+	}
+	if isRenewal(address.Path) {
+		for _, secret := range []string{"access_token", "refresh_token", "till_device"} {
+			delete(answer, secret)
+		}
+		if kept, err := json.Marshal(answer); err == nil {
+			till.keepAnswer(ctx, who, "renewal:"+address.RequestURI(), "application/json", kept)
+		}
+	}
+}
+
+// sessionOf: whose sign-in this is, and who works under it. A sign-in made on
+// the platform is copied first.
+func (till *tillSync) sessionOf(ctx context.Context, token string) (who, staff string, live bool) {
+	look := func() ([]map[string]any, error) {
+		return till.database.query(context.WithoutCancel(ctx), `SELECT s.user_id::text AS who, w.staff_member_id::text AS staff,
+  s.expires_at > now() AND s.revoked_at IS NULL AS live
+FROM md_sessions s LEFT JOIN md_session_staff w ON w.tenant_id = s.tenant_id AND w.family_id = s.family_id
+WHERE s.token_hash = $1`, tokenFingerprint(token))
+	}
+	rows, err := look()
+	if err == nil && len(rows) == 0 && till.copySession(ctx, token) {
+		rows, err = look()
+	}
+	if err != nil || len(rows) == 0 {
+		return "?" + tokenFingerprint(token), "", false
+	}
+	return rowString(rows[0], "who"), rowString(rows[0], "staff"), rowBool(rows[0], "live")
+}
+
+// keptAs: kept answers are each person's own; "who am I" also each staff member's.
+func (till *tillSync) keptAs(request *http.Request) (who, key string, live bool) {
+	key = request.URL.RequestURI()
 	token := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
 	if token == "" || token == request.Header.Get("Authorization") {
 		token = request.URL.Query().Get("access_token")
+		// The key itself is not part of what was asked.
+		if token != "" {
+			query := request.URL.Query()
+			query.Del("access_token")
+			key = request.URL.Path + "?" + query.Encode()
+		}
 	}
 	if token == "" {
-		return ""
+		return "", key, false
 	}
-	rows, err := till.database.query(context.Background(), `SELECT user_id::text AS who FROM md_sessions WHERE token_hash = $1`, tokenFingerprint(token))
-	if err == nil && len(rows) == 0 && till.copySession(request.Context(), token) {
-		rows, err = till.database.query(context.Background(), `SELECT user_id::text AS who FROM md_sessions WHERE token_hash = $1`, tokenFingerprint(token))
+	who, staff, live := till.sessionOf(request.Context(), token)
+	if request.URL.Path == "/api/auth/me" && staff != "" {
+		key += "#" + staff
 	}
-	if err != nil || len(rows) == 0 {
-		return "?" + tokenFingerprint(token)
-	}
-	return rowString(rows[0], "who")
+	return who, key, live
+}
+
+// whoAsks copies a sign-in made on the platform, so this server knows it.
+func (till *tillSync) whoAsks(request *http.Request) {
+	_, _, _ = till.keptAs(request)
 }
 
 func (till *tillSync) keepAnswer(ctx context.Context, who, key, contentType string, body []byte) {
@@ -277,9 +440,19 @@ func (till *tillSync) offline(writer http.ResponseWriter, request *http.Request)
 		writeJSON(writer, http.StatusUnauthorized, map[string]any{"error": "Sign in again when the till has internet"})
 		return
 	}
+	if families, signsOut := ctx.Value(signedOutKey{}).([]string); signsOut {
+		// Signed out here already; the platform hears of it when there is internet.
+		for _, family := range families {
+			if err := till.keepNews(context.WithoutCancel(ctx), till.database, tillNews{Kind: "signout", Family: family}); err != nil {
+				log.Printf("till: sign-out: %v", err)
+			}
+		}
+		writer.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if request.Method == http.MethodGet {
-		rows, err := till.database.query(ctx, `SELECT content_type, body FROM till_answers WHERE who = $1 AND key = $2`,
-			till.whoAsks(request), request.URL.RequestURI())
+		who, key, _ := till.keptAs(request)
+		rows, err := till.database.query(ctx, `SELECT content_type, body FROM till_answers WHERE who = $1 AND key = $2`, who, key)
 		if err == nil && len(rows) > 0 {
 			writer.Header().Set("Content-Type", rowString(rows[0], "content_type"))
 			writer.Header().Set("Cache-Control", "no-store")
@@ -322,10 +495,6 @@ func (till *tillSync) renewHere(writer http.ResponseWriter, request *http.Reques
 		return false
 	}
 	hash := tokenFingerprint(refresh)
-	kept, err := till.database.query(ctx, `SELECT body FROM till_answers WHERE who = 'renewal' AND key = $1`, hash)
-	if err != nil || len(kept) == 0 {
-		return false
-	}
 	rows, err := till.database.query(ctx, `
 SELECT r.tenant_id::text AS tenant, r.user_id::text AS person, r.family_id::text AS family, r.mfa_verified,
   LEAST(r.expires_at, r.absolute_expires_at) AS ends,
@@ -358,10 +527,16 @@ VALUES ($1, $2, $3, now() + $4 * interval '1 second', $5, $6, $7)`,
 		log.Printf("till: a sign-in could not be renewed: %v", err)
 		return false
 	}
-	var answer map[string]any
-	keptBody, _ := kept[0]["body"].([]byte)
-	if json.Unmarshal(keptBody, &answer) != nil {
-		return false
+	// What came with the last renewal of this person (the app's settings), if any.
+	answer := map[string]any{"token_type": "Bearer", "userId": rowString(row, "person")}
+	kept, err := till.database.query(ctx, `SELECT body FROM till_answers WHERE who = $1 AND key LIKE 'renewal:%'
+ORDER BY key = $2 DESC, at DESC LIMIT 1`, rowString(row, "person"), "renewal:"+request.URL.RequestURI())
+	if err == nil && len(kept) > 0 {
+		content, _ := kept[0]["body"].([]byte)
+		_ = json.Unmarshal(content, &answer)
+	}
+	if body.RefreshToken != "" {
+		answer["refresh_token"] = refresh
 	}
 	answer["access_token"] = access
 	answer["expires_in"] = int64(life.Seconds())

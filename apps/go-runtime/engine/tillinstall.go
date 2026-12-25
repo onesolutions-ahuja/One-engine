@@ -16,7 +16,7 @@ import (
 // 30 minutes; it gives the till its key (an older key of that till stops
 // working). Everything else the installer needs comes in the one file.
 
-//go:embed till/install.sh till/app/main.js till/app/keyboard.js till/app/package.json till/logo.png
+//go:embed till/install.sh till/device.html till/app/main.js till/app/keyboard.js till/app/package.json till/logo.png
 var tillInstallFiles embed.FS
 
 const tillInstallLife = 30 * time.Minute

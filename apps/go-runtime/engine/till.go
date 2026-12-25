@@ -87,6 +87,12 @@ type tillSync struct {
 	tenant          string
 	unknownTokens   sync.Map // sign-ins the platform does not know, not asked again for a while
 	tillRecord      string   // the Named Device this till is (from the platform)
+	tellMu          sync.Mutex
+	setupAt         time.Time    // the shop's set-up last changed: answers kept before it are asked again
+	freshening      sync.Map     // kept answers being asked again now
+	updateNow       bool         // someone at the till asked for the new version now
+	forward         http.Handler // calls that go on to the platform (tillproxy.go)
+	remoteTold      tillRemote   // what the platform has of this till's remote control
 }
 
 // TillStatus is what the till's own screen may show.
@@ -103,6 +109,8 @@ type TillStatus struct {
 	Switched    int        `json:"switched"`      // versions taken since the server started: the window reloads
 	LastSync    *time.Time `json:"lastSync,omitempty"`
 	Error       string     `json:"error,omitempty"`
+	Remote      bool       `json:"remote"`           // someone sees this screen from elsewhere now
+	Window      string     `json:"window,omitempty"` // the till window that belongs to this program
 }
 
 // StartTill keeps this server's database the same as the platform's, for as
@@ -125,6 +133,7 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 	}
 	server.till = till
 	server.core.ownTill = till.thisTill
+	server.core.till = till
 	go till.run(ctx)
 	go till.updateLoop(ctx)
 	return nil
@@ -213,17 +222,21 @@ func (server *Server) handleTillStatus(writer http.ResponseWriter, _ *http.Reque
 		writeJSON(writer, http.StatusOK, TillStatus{})
 		return
 	}
-	writeJSON(writer, http.StatusOK, server.till.status())
+	status := server.till.status()
+	status.Remote = remoteConnected()
+	writeJSON(writer, http.StatusOK, status)
 }
 
 func (till *tillSync) status() TillStatus {
 	till.stateMu.Lock()
 	defer till.stateMu.Unlock()
-	return till.state
+	state := till.state
+	state.Window = tillWindowStamp()
+	return state
 }
 
 func (till *tillSync) prepare(ctx context.Context) error {
-	for _, statement := range append(strings.Split(tillTablesDDL, ";"), tillNoteFunction, tillAnswersDDL) {
+	for _, statement := range append(strings.Split(tillTablesDDL, ";"), tillNoteFunction, tillAnswersDDL, tillTellDDL) {
 		if _, err := till.database.exec(ctx, statement); err != nil {
 			return err
 		}
@@ -240,6 +253,7 @@ func (till *tillSync) prepare(ctx context.Context) error {
 		return err
 	}
 	till.state.Ready = ready
+	_, _ = till.load(ctx, "setupAt", &till.setupAt)
 	var record string
 	if found, _ := till.load(ctx, "till", &record); found {
 		till.tillRecord = record
@@ -342,6 +356,9 @@ func (till *tillSync) round(ctx context.Context) error {
 	}
 	if err := till.takeSetup(ctx); err != nil {
 		return fmt.Errorf("setup: %w", err)
+	}
+	if err := till.tell(ctx); err != nil {
+		return err
 	}
 	if err := till.send(ctx); err != nil {
 		return fmt.Errorf("send: %w", err)
@@ -570,7 +587,11 @@ ON CONFLICT (%s) DO UPDATE SET next_value = GREATEST(%q.next_value, EXCLUDED.nex
 				known[table.Name] = table.Hash
 				continue
 			}
-			if _, err := tx.exec(ctx, fmt.Sprintf("DELETE FROM %q", table.Name)); err != nil {
+			kept := ""
+			if table.Name == "md_tenant_media_assets" {
+				kept = " WHERE content_type <> 'application/pdf'" // the PDFs are this till's
+			}
+			if _, err := tx.exec(ctx, fmt.Sprintf("DELETE FROM %q%s", table.Name, kept)); err != nil {
 				return err
 			}
 			if err := till.put(ctx, tx, table.Name, table.Rows, ""); err != nil {
@@ -586,6 +607,12 @@ ON CONFLICT (%s) DO UPDATE SET next_value = GREATEST(%q.next_value, EXCLUDED.nex
 	// What was worked out from the old rights and fields.
 	till.core.nativeMeta.Clear()
 	till.core.decisions.Clear()
+	for _, table := range answer.Tables {
+		if tables[table.Name].counter == "" && table.Name != "md_tenant_media_assets" {
+			till.setupChanged(ctx)
+			break
+		}
+	}
 	return nil
 }
 

@@ -8,6 +8,8 @@ set -euo pipefail
 deb=$(readlink -f "$1") pictures=$2
 mkdir -p "$pictures"; pictures=$(readlink -f "$pictures")
 failed=0
+here=$(cd "$(dirname "$0")" && pwd)
+git config --global --add safe.directory "*" || true
 check(){ local what=$1; shift; if "$@" >/tmp/check.out 2>&1; then echo "ok    $what"; else echo "FAIL  $what"; tail -5 /tmp/check.out; failed=1; fi; }
 within(){ local seconds=$1; shift; for _ in $(seq "$seconds"); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done; "$@"; }
 status(){ curl -fsS -m 3 http://127.0.0.1:8090/api/go/till-sync/status; }
@@ -54,6 +56,13 @@ sudo -u quidtill DISPLAY=:0 xdotool mousemove 683 668 click 1 || true
 windows(){ sudo -u quidtill DISPLAY=:0 xwininfo -root -tree 2>&1 | grep -v 'no name' | head -30; }
 echo "--- on the screen"; windows; identify /tmp/pairing.png /tmp/settings.png 2>&1 || true
 ps -u quidtill -o pid,etimes,args | cut -c1-160 || true
+echo "--- why it stops"
+journalctl -k -n 400 --no-pager | grep -iE 'quidtill|segfault|trap|apparmor.*(DENIED|quidtill)' | tail -8 || true
+coredumpctl info --no-pager 2>/dev/null | grep -vE '^ *(Module|Boot|Machine)' | head -45 || true
+systemctl stop quidtill.service; (sudo -u quidtill Xvfb :0 -screen 0 1366x768x24 -nolisten tcp >/dev/null 2>&1 &) ; sleep 2
+echo "--- by hand"; sudo -u quidtill -H DISPLAY=:0 timeout 12 /opt/quidtill/electron/quidtill --enable-logging=stderr --v=0 2>&1 | head -40 || true
+git -C "$here" show 34ae11fe:apps/go-runtime/engine/till/app/main.js >/tmp/old-main.js 2>/dev/null && { cp /opt/quidtill/electron/resources/app/main.js /tmp/new-main.js; cp /tmp/old-main.js /opt/quidtill/electron/resources/app/main.js; echo "--- the last window, by hand"; sudo -u quidtill -H DISPLAY=:0 timeout 12 /opt/quidtill/electron/quidtill --enable-logging=stderr 2>&1 | head -20 || true; cp /tmp/new-main.js /opt/quidtill/electron/resources/app/main.js; }
+pkill Xvfb || true; systemctl start quidtill.service; sleep 6
 on_screen(){ sudo -u quidtill DISPLAY=:0 xdotool search --onlyvisible --name "^$1\$"; }
 check "a touch on Device settings opens it" within 15 on_screen "Device settings"
 picture settings 3

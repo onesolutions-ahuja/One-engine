@@ -12,6 +12,12 @@ const serverFiles=[];
 walk(serverRoot,serverFiles);
 walk('apps/server/src/api',serverFiles);
 const routes=serverFiles.flatMap(file=>{const source=fs.readFileSync(file,'utf8');return [...source.matchAll(/app\.(get|post|put|patch|delete)\(\s*['"]\/api([^'"]+)['"]/g)].map(m=>({method:m[1].toUpperCase(),path:m[2]}));});
+// /api/go/... is answered by the Go server (apps/go-runtime): its routes count too.
+for(const file of fs.readdirSync('apps/go-runtime/engine').filter(name=>name.endsWith('.go')&&!name.endsWith('_test.go'))){
+ const source=fs.readFileSync(path.join('apps/go-runtime/engine',file),'utf8');
+ for(const m of source.matchAll(/HandleFunc\("(GET|POST|PUT|PATCH|DELETE) \/api(\/go\/[^"]+)"/g))
+  routes.push({method:m[1],path:m[2].replace(/\{([A-Za-z]+)(?:\.\.\.)?\}/g,':$1')});
+}
 for(const file of serverFiles){
  const source=fs.readFileSync(file,'utf8');
  for(const loop of source.matchAll(/for\s*\(\s*const\s+(\w+)\s+of\s*\[([^\]]+)\]\s*as const\s*\)\s*\{([\s\S]*?)\n\s*\}/g)){

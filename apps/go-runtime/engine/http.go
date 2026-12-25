@@ -27,6 +27,7 @@ import (
 func (server *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", server.handleHealth)
+	server.tillRoutes(mux)
 	mux.HandleFunc("POST /internal/reload", server.handleInternalReload)
 	mux.HandleFunc("GET /{path...}", server.handleWeb)
 	mux.HandleFunc("GET /api/go/host", server.handleHost)

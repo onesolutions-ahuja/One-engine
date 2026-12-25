@@ -12,6 +12,7 @@ on:
       - 'apps/server/src/system-files/record-engine.ts'
       - 'apps/server/src/system-support/*go*'
       - 'apps/server/test/publishGo*'
+      - 'apps/server/test/tillSync.test.ts'
       - 'apps/web/src/component-libraries/**'
       - '.github/workflows/go-app-ui.yml'
 
@@ -84,6 +85,6 @@ jobs:
         working-directory: apps/server
         run: |
           PGPASSWORD=postgres psql -h localhost -U postgres -c 'CREATE DATABASE go_parity_test'
-          node --import tsx --test --test-concurrency=1 test/publishGoSql.test.ts test/publishGoParity.test.ts
+          node --import tsx --test --test-concurrency=1 test/publishGoSql.test.ts test/publishGoParity.test.ts test/tillSync.test.ts
         env:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/go_parity_test

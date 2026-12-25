@@ -4,6 +4,8 @@
 //	GO_PUBLISH_ROOT   tenant folders root (tenants/<id>/apps/...)
 //	DATABASE_URL      platform Postgres; empty = memory mode (dev)
 //	PORT              listen port, default 8080
+//	TILL_PLATFORM     this is a till's own server: the platform's address
+//	TILL_TOKEN        and the key the platform gave this till
 //
 // Named-credential keys use the platform variables
 // METADRIVE_CREDENTIAL_KEYS / METADRIVE_CREDENTIAL_ENCRYPTION_KEY.
@@ -44,6 +46,14 @@ func main() {
 	defer server.Close()
 	if loadError := server.LoadError(); loadError != nil {
 		log.Printf("go-runtime: package load warning: %v", loadError)
+	}
+
+	tillCtx, stopTill := context.WithCancel(context.Background())
+	defer stopTill()
+	if platform := os.Getenv("TILL_PLATFORM"); platform != "" {
+		if err := server.StartTill(tillCtx, engine.TillConfig{Platform: platform, Token: os.Getenv("TILL_TOKEN")}); err != nil {
+			log.Fatalf("go-runtime: till: %v", err)
+		}
 	}
 
 	// Republish/rollback flips current.json; watcher reloads and

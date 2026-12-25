@@ -37,6 +37,25 @@ Packages live in `tenants/<tenantId>/apps/<appId>/versions/<n>/`.
 Without `DATABASE_URL` the server runs in memory mode (tests and the
 sample package only; never real tenants).
 
+## A till's own server
+
+The same program runs on a till, over the till's own small Postgres (`engine/till.go`; the platform's
+side is `engine/tillsync.go`). `TILL_PLATFORM` is the platform's address and `TILL_TOKEN` the key it
+gave the till (`POST /api/go/till-sync/enroll {tillId}`, only for who manages security). The till
+copies the schema, the setup and every record, then answers everything itself, and every few seconds
+sends what was saved and takes what changed. Its database user must be a superuser of that database.
+
+- One save on the till (a sale, its lines, its payment) is one group: the platform keeps all or none
+  of it, once, also when an answer was lost.
+- Only changed fields are sent. When somebody else changed the same record meanwhile, a number moves
+  by as much as it moved on the till; any other value is the till's.
+- A save the platform refuses stays on the till (`till_push.error`) and holds nothing else up.
+- The till already ran the record's flows and rules; the platform does not start them again.
+- Never sent to a till: passwords, sign-in tokens, provider keys, two-step secrets, sign-in addresses.
+- `GET /api/go/till-sync/status` on the till: online, blocked, waiting, attention, lastSync.
+
+Test: `apps/server/test/tillSync.test.ts` (Go and a throwaway Postgres; the user a superuser).
+
 ## HTTP API
 
 - `GET /api/go/host` — platform / tenant / app domain binding.

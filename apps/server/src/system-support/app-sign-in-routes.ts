@@ -12,6 +12,7 @@ import {AppDomainError} from './app-domain-service.js';
  * Signed-in routes:
  *  GET  /api/auth/landing-app                                    -> the user's default landing app (Android app)
  *  GET|PUT /api/metadata/apps/:app/sign-in-settings              -> App Studio "Sign-in expires after"
+ *  GET|PUT /api/metadata/apps/:app/update-settings               -> App Studio "Updates" {autoUpdate,at}
  * Answer of the first three: {access_token,refresh_token,expires_in,token_type,app,expires_after,
  *  session_expires_at,landingAppApi}. The refresh token is also kept in an HttpOnly cookie for the app.
  */
@@ -114,5 +115,13 @@ export function registerAppSignInSignedInRoutes(app:Express,deps:AppSignInRouteD
  app.put('/api/metadata/apps/:app/sign-in-settings',route(async(req,res)=>{
   noStore(res);
   res.json(await service.saveSettings(req.actor!,String(req.params.app),req.body?.expiresAfter));
+ }));
+ app.get('/api/metadata/apps/:app/update-settings',route(async(req,res)=>{
+  noStore(res);
+  res.json(await service.readUpdates(req.actor!,String(req.params.app)));
+ }));
+ app.put('/api/metadata/apps/:app/update-settings',route(async(req,res)=>{
+  noStore(res);
+  res.json(await service.saveUpdates(req.actor!,String(req.params.app),req.body));
  }));
 }

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawn,type ChildProcess} from 'node:child_process';
 import {createHash,randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {createServer as createHttp,request as httpRequest} from 'node:http';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -39,7 +39,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
  const {AuthenticationService}=await import('../src/system-files/authentication.js');
  const {TillPinService}=await import('../src/system-support/till-pin-service.js');
 
- const work=mkdtempSync(join(tmpdir(),'till-sync-')),stamp=Date.now(),names=['till_cloud_'+stamp,'till_shop_'+stamp,'till_second_'+stamp];
+ const work=mkdtempSync(join(tmpdir(),'till-sync-')),stamp=Date.now(),names=['till_cloud_'+stamp,'till_shop_'+stamp,'till_second_'+stamp,'till_third_'+stamp];
  const admin=new Pool({connectionString:url}),processes:ChildProcess[]=[],pools:InstanceType<typeof Pool>[]=[];
  const address=(name:string)=>{const own=new URL(url!);own.pathname='/'+name;return own.toString();};
  for(const name of names)await admin.query('CREATE DATABASE '+name);
@@ -122,8 +122,8 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   const enroll=async(id:string)=>String((await ask(cloud.base,boss,'POST','/api/go/till-sync/enroll',{tillId:id})).body.token);
   const key=await enroll(till);
   const platform='http://127.0.0.1:'+(line.address() as {port:number}).port;
-  const open=async(database:string,token:string)=>{
-   const own=await start(database,{TILL_PLATFORM:platform,TILL_TOKEN:token}),pool=new Pool({connectionString:address(database)});
+  const open=async(database:string,token:string,env:Any={})=>{
+   const own=await start(database,{TILL_PLATFORM:platform,TILL_TOKEN:token,...env}),pool=new Pool({connectionString:address(database)});
    pools.push(pool);
    const status=async()=>(await fetch(own.base+'/api/go/till-sync/status')).json() as Promise<Any>;
    const synced=async(what:string)=>{const from=Date.now();return until(what,async()=>{const now=await status();last=JSON.stringify(now);return now.online&&now.waiting===0&&Date.parse(now.lastSync)>from+50&&now;});};
@@ -276,6 +276,37 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal(await values(db.pool as never,'Sale',id),undefined);
    assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-sync/block',{tillId:till,blocked:false})).status,200);
    await until('it is sent',async()=>(await values(db.pool as never,'Sale',id))?.Name==='While blocked',90_000);
+  });
+  await t.test('a newly published version reaches the till, and is used at the update time (or kept off)',async()=>{
+   const appId='a1a1a1a1-0000-4000-8000-000000000001',sample=new URL('../../go-runtime/engine/testdata/sample/',import.meta.url).pathname;
+   const publish=(root:string,version:number)=>{
+    const dir=join(root,'tenants',tenant,'apps',appId,'versions',String(version));mkdirSync(join(dir,'web'),{recursive:true});
+    for(const name of ['ui.json','functions.json','data.json','permissions.json'])
+     writeFileSync(join(dir,name),JSON.stringify({...JSON.parse(readFileSync(join(sample,name),'utf8')),tenantId:tenant,appId,version}));
+    writeFileSync(join(dir,'web','index.html'),'<p>same in every version</p>');
+    const manifest=JSON.parse(readFileSync(join(sample,'manifest.json'),'utf8'));
+    writeFileSync(join(dir,'manifest.json'),JSON.stringify({...manifest,tenantId:tenant,appId,appApiName:'TILL',version}));
+    writeFileSync(join(root,'tenants',tenant,'apps',appId,'current.json'),JSON.stringify({version}));
+   };
+   const setting=async(autoUpdate:boolean,at:string)=>db.query(`INSERT INTO md_app_update_settings(tenant_id,app_api,auto_update,update_at) VALUES($1,'TILL',$2,$3)
+    ON CONFLICT(tenant_id,app_api) DO UPDATE SET auto_update=$2,update_at=$3`,[tenant,autoUpdate,at]);
+   const clock=(minutes:number)=>{const at=new Date(Date.now()+minutes*60_000);return String(at.getHours()).padStart(2,'0')+':'+String(at.getMinutes()).padStart(2,'0');};
+   await setting(false,'03:00');
+   publish(work,1);
+   const third=await make('NamedDevice',{Name:'Till 3',DeviceType:'POS Terminal',Active:true}),key3=await enroll(third);
+   await until('the platform has version 1',async()=>(await ask(cloud.base,'Till '+key3,'POST','/api/go/till-sync/apps',{})).body?.apps?.find((app:Any)=>app.appId===appId)?.version===1);
+   assert.equal((await ask(cloud.base,'Till '+key3,'POST','/api/go/till-sync/file',{appId,version:1,path:'../manifest.json'})).status,404);
+   const ownRoot=mkdtempSync(join(tmpdir(),'till-own-')),pointer=join(ownRoot,'tenants',tenant,'apps',appId,'current.json');
+   const shop3=await open(names[3]!,key3,{GO_PUBLISH_ROOT:ownRoot});
+   const using=()=>existsSync(pointer)?JSON.parse(readFileSync(pointer,'utf8')).version:0;
+   // The first version goes in at once, even with updates off.
+   await until('the first version is in',async()=>using()===1,60_000);
+   assert.equal(readFileSync(join(ownRoot,'tenants',tenant,'apps',appId,'versions','1','web','index.html'),'utf8'),'<p>same in every version</p>');
+   publish(work,2);
+   await until('version 2 is downloaded and waits',async()=>(await shop3.status()).newVersions===1,400_000);
+   assert.equal(using(),1);
+   await setting(true,clock(1));
+   await until('version 2 is used at the update time',async()=>using()===2,200_000);
   });
  }catch(error){console.log(log.slice(-4000));throw error;}
  finally{

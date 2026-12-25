@@ -132,6 +132,7 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 	for path, run := range map[string]func(context.Context, tillLink, *http.Request) (any, error){
 		"schema": server.core.tillSchema, "setup": server.core.tillSetup,
 		"records": server.core.tillRecords, "push": server.core.tillPush, "wait": server.core.tillWait,
+		"apps": server.core.tillApps, "file": server.core.tillAppFileAnswer,
 	} {
 		mux.HandleFunc("POST /api/go/till-sync/"+path, server.requireTill(run))
 	}
@@ -298,6 +299,11 @@ WHERE l.token_hash = $1`, tillTokenHash(token))
 		answer, err := run(ctx, tillLink{tenantID: rowString(rows[0], "tenant_id"), tillID: rowString(rows[0], "till_id")}, request)
 		if err != nil {
 			writeError(writer, err)
+			return
+		}
+		if file, isFile := answer.(tillFile); isFile {
+			writer.Header().Set("Content-Type", "application/octet-stream")
+			http.ServeFile(writer, request, file.path)
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")

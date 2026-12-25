@@ -77,18 +77,26 @@ type tillSync struct {
 
 	stateMu sync.Mutex
 	state   TillStatus
+
+	// Updates (tillupdate.go): where versions are kept, how the server takes one.
+	root            string
+	reload          func() error
+	checkApps       chan struct{}
+	waitingVersions int
+	tenant          string
 }
 
 // TillStatus is what the till's own screen may show.
 type TillStatus struct {
-	Till      bool       `json:"till"`
-	Ready     bool       `json:"ready"`     // it has everything it needs to work
-	Online    bool       `json:"online"`    // the last round reached the platform
-	Blocked   bool       `json:"blocked"`   // the platform refuses this till
-	Waiting   int        `json:"waiting"`   // saves not sent yet
-	Attention int        `json:"attention"` // saves the platform refused
-	LastSync  *time.Time `json:"lastSync,omitempty"`
-	Error     string     `json:"error,omitempty"`
+	Till        bool       `json:"till"`
+	Ready       bool       `json:"ready"`       // it has everything it needs to work
+	Online      bool       `json:"online"`      // the last round reached the platform
+	Blocked     bool       `json:"blocked"`     // the platform refuses this till
+	Waiting     int        `json:"waiting"`     // saves not sent yet
+	Attention   int        `json:"attention"`   // saves the platform refused
+	NewVersions int        `json:"newVersions"` // downloaded, waiting for the update time (or updates are off)
+	LastSync    *time.Time `json:"lastSync,omitempty"`
+	Error       string     `json:"error,omitempty"`
 }
 
 // StartTill keeps this server's database the same as the platform's, for as
@@ -104,12 +112,14 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 		config.Client = &http.Client{Timeout: 2 * time.Minute}
 	}
 	config.Platform = strings.TrimRight(config.Platform, "/")
-	till := &tillSync{config: config, core: server.core, database: server.database, state: TillStatus{Till: true}}
+	till := &tillSync{config: config, core: server.core, database: server.database, state: TillStatus{Till: true},
+		root: server.loader.root, reload: server.Reload, checkApps: make(chan struct{}, 1)}
 	if err := till.prepare(ctx); err != nil {
 		return err
 	}
 	server.till = till
 	go till.run(ctx)
+	go till.updateLoop(ctx)
 	return nil
 }
 

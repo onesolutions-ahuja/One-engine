@@ -1,6 +1,7 @@
 import {generateMetadataApiName} from '../../metadata/Definitions/metadataApiNames';
 import AppVersions from './AppVersions';
 import AppSignInExpiry from './AppSignInExpiry';
+import AppUpdates from './AppUpdates';
 import AppDomainDialog from './AppDomainDialog';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowLeft, Globe, Plus, Save, Trash2 } from 'lucide-react';
@@ -399,6 +400,7 @@ export default function AppManager({
         </section>
 
         {!creating && request && draft.apiName && <AppSignInExpiry appApiName={draft.apiName} request={request}/>}
+        {!creating && request && draft.apiName && <AppUpdates appApiName={draft.apiName} request={request}/>}
       </div>
 
       <div className="app-settings-grid">

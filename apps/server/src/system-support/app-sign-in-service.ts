@@ -25,7 +25,19 @@ CREATE TABLE IF NOT EXISTS md_app_sign_in_settings(
  updated_by uuid,
  updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(tenant_id,app_api));
+-- App Studio "Updates": does a till take a newly published version by itself, and at what
+-- time of day (the till's own clock). Off: it keeps the version it has.
+CREATE TABLE IF NOT EXISTS md_app_update_settings(
+ tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+ app_api text NOT NULL,
+ auto_update boolean NOT NULL DEFAULT true,
+ update_at text NOT NULL DEFAULT '03:00' CHECK (update_at ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+ updated_by uuid,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,app_api));
 `;
+export type AppUpdateSettings={app:string;autoUpdate:boolean;at:string};
+const UPDATE_TIME=/^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
 export const APP_SIGN_IN_CHOICES=['5m','1d','1w','never'] as const;
 export type AppSignInExpiry=typeof APP_SIGN_IN_CHOICES[number];
@@ -74,6 +86,24 @@ export class AppSignInService{
     [actor.tenant_id,actor.user_id]);
   });
   return {app,expiresAfter:value,choices:[...APP_SIGN_IN_CHOICES]};
+ }
+ /** App Studio "Updates" (any app): read like the sign-in setting; changing it needs App manage. */
+ async readUpdates(actor:{tenant_id:string;user_id:string},app:string):Promise<AppUpdateSettings>{
+  this.checkApp(app);
+  await this.rbac.require(actor.tenant_id,actor.user_id,'App:'+app,'read');
+  const {rows}=await this.db.query<{auto_update:boolean;update_at:string}>(
+   'SELECT auto_update,update_at FROM md_app_update_settings WHERE tenant_id=$1 AND app_api=$2',[actor.tenant_id,app]);
+  return {app,autoUpdate:rows[0]?.auto_update??true,at:rows[0]?.update_at??'03:00'};
+ }
+ async saveUpdates(actor:{tenant_id:string;user_id:string},app:string,body:unknown):Promise<AppUpdateSettings>{
+  this.checkApp(app);
+  const {autoUpdate,at}=(body??{}) as {autoUpdate?:unknown;at?:unknown};
+  if(typeof autoUpdate!=='boolean'||typeof at!=='string'||!UPDATE_TIME.test(at))throw new AppSignInError(400,'Choose on or off and a time such as 03:00');
+  await this.rbac.require(actor.tenant_id,actor.user_id,'App:'+app,'manage');
+  if(!await this.appInstalled(actor.tenant_id,app))throw new AppSignInError(404,'App not found');
+  await this.db.query(`INSERT INTO md_app_update_settings(tenant_id,app_api,auto_update,update_at,updated_by) VALUES($1,$2,$3,$4,$5)
+   ON CONFLICT(tenant_id,app_api) DO UPDATE SET auto_update=$3,update_at=$4,updated_by=$5,updated_at=now()`,[actor.tenant_id,app,autoUpdate,at,actor.user_id]);
+  return {app,autoUpdate,at};
  }
  private checkApp(app:string){if(!isAppApiName(app))throw new AppSignInError(400,'Invalid app');}
  /** RBAC stays on the server: the user needs read on App:<APP>, and the app must be installed for the tenant. */

@@ -37,3 +37,12 @@ jobs:
           name: quidtill-deb
           path: out/*.deb
           retention-days: 30
+      - name: Install it like a till
+        run: sudo -E CI=true apps/go-runtime/till-deb/check.sh out/quidtill_*.deb pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: till-pictures
+          path: pictures/
+          if-no-files-found: ignore
+          retention-days: 7

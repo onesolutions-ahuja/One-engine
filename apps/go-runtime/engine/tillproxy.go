@@ -341,6 +341,54 @@ VALUES ($1, $2, $3, now() + $4 * interval '1 second', $5, $6, $7)`,
 	return true
 }
 
+// platformCall (till): one call to the platform with the person's own
+// sign-in, for what lives only there (a screen's pairing code).
+func (till *tillSync) platformCall(ctx context.Context, path, bearer string, body any) (int, []byte, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return 0, nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, till.config.Platform+path, bytes.NewReader(data))
+	if err != nil {
+		return 0, nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+bearer)
+	if platform, err := url.Parse(till.config.Platform); err == nil {
+		request.Header.Set("Origin", platform.Scheme+"://"+platform.Host)
+	}
+	response, err := till.config.Client.Do(request)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer response.Body.Close()
+	answer, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	return response.StatusCode, answer, err
+}
+
+// screenApproveOnPlatform (till): a screen shows a code it got from the
+// platform, so the platform pairs it. Writes the answer; false when this is
+// not a till.
+func (server *Server) screenApproveOnPlatform(writer http.ResponseWriter, request *http.Request, body screenApproveRequest) bool {
+	if server.till == nil {
+		return false
+	}
+	bearer := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
+	status, answer, err := server.till.platformCall(request.Context(), "/api/go/ui/screens/approve", bearer, body)
+	if err != nil {
+		log.Printf("till: a screen could not be paired: %v", err)
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]any{"error": "No internet: pairing a screen needs the platform"})
+		return true
+	}
+	if status != http.StatusOK {
+		log.Printf("till: the platform did not pair a screen (%d): %s", status, limitText(string(answer), 300))
+	}
+	writer.Header().Set("Content-Type", "application/json")
+	writer.WriteHeader(status)
+	_, _ = writer.Write(answer)
+	return true
+}
+
 // tillProxies: /api/... that goes on to the platform (the till answers /api/go/ itself).
 func tillProxies(path string) bool {
 	return strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/api/go/")

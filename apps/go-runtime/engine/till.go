@@ -124,6 +124,7 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 		return err
 	}
 	server.till = till
+	server.core.ownTill = till.thisTill
 	go till.run(ctx)
 	go till.updateLoop(ctx)
 	return nil

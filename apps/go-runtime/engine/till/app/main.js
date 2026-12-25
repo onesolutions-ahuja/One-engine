@@ -148,9 +148,16 @@ async function open() {
     if (!/^\d{4}$/.test(code) || code === triedCode) return;
     triedCode = code;
     try {
-      await fetch(own + '/api/go/till-sync/pair-display', {method: 'POST', signal: AbortSignal.timeout(10000),
+      const answer = await fetch(own + '/api/go/till-sync/pair-display', {method: 'POST', signal: AbortSignal.timeout(15000),
         headers: {'Content-Type': 'application/json', Authorization: bearer}, body: JSON.stringify({code, app: now.app})});
-    } catch { triedCode = ''; }
+      if (!answer.ok) {
+        console.error('quidtill: the customer screen was not paired:', answer.status, (await answer.text()).slice(0, 300));
+        setTimeout(() => { if (triedCode === code) triedCode = ''; }, 30000); // tried again later
+      }
+    } catch (error) {
+      console.error('quidtill: the customer screen was not paired:', error?.message || error);
+      triedCode = '';
+    }
   };
   for (;;) {
     await wait(3000);

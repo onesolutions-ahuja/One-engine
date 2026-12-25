@@ -173,9 +173,15 @@ func (core *engineCore) findDeviceTill(ctx context.Context, session Session, dev
 		return found
 	}
 	id := recordIDText(tills[0]["Id"])
-	allowed, err := core.mayUseTill(ctx, session, id)
-	if err != nil {
-		log.Printf("go-runtime: till login: %v", err)
+	// A till app's own till: it was linked in Named Devices, so no other
+	// sign-in can hold it here.
+	allowed := core.ownTill != nil && id != "" && id == core.ownTill()
+	if !allowed {
+		var err error
+		allowed, err = core.mayUseTill(ctx, session, id)
+		if err != nil {
+			log.Printf("go-runtime: till login: %v", err)
+		}
 	}
 	if !allowed {
 		return found

@@ -420,6 +420,32 @@ func (server *Server) tillDeviceKey(ctx context.Context, session Session) string
 	return ""
 }
 
+// handleOwnTillCurrent (till): @ThisPage.Till for the till window. The till
+// is the one linked in Named Devices; until the link is known it answers as
+// a browser would (the page may ask which till this is).
+func (server *Server) handleOwnTillCurrent(writer http.ResponseWriter, request *http.Request, session Session) {
+	var body struct {
+		DeviceKey string `json:"deviceKey"`
+	}
+	_ = readJSON(request, &body)
+	ctx := request.Context()
+	deviceKey := body.DeviceKey
+	if own := server.tillDeviceKey(ctx, session); own != "" {
+		deviceKey = own
+	}
+	if !deviceKeyPattern.MatchString(deviceKey) {
+		writeJSON(writer, http.StatusOK, map[string]any{"till": nil, "tills": []any{}, "mirrorKey": ""})
+		return
+	}
+	till, mirrorKey := server.core.tillOfDevice(ctx, session, deviceKey)
+	if toText(till["Id"]) == "" {
+		writeJSON(writer, http.StatusOK, map[string]any{"till": nil, "tills": []any{}, "mirrorKey": mirrorKey})
+		return
+	}
+	writer.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(writer, http.StatusOK, map[string]any{"till": till, "tills": []any{}, "mirrorKey": mirrorKey})
+}
+
 var pairDisplayPage = regexp.MustCompile(`PAIRDISPLAY\(\s*\\?"?([A-Za-z][A-Za-z0-9_]{0,79})`)
 
 // handleTillPairDisplay (till): the till's own second screen is paired with
@@ -454,16 +480,12 @@ func (server *Server) handleTillPairDisplay(writer http.ResponseWriter, request 
 		writeError(writer, &Error{Code: CodeValidation, Message: "The app has no customer display page (PAIRDISPLAY)"})
 		return
 	}
-	device, err := server.core.pairingDeviceFor(ctx, session, server.tillDeviceKey(ctx, session))
-	if err != nil {
-		writePairingError(writer, err)
+	own := server.tillDeviceKey(ctx, session)
+	if own == "" {
+		writeError(writer, &Error{Code: CodeValidation, Message: "This till is not linked in Named Devices yet"})
 		return
 	}
-	bearer := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
-	screen, err := server.core.screenApprove(ctx, session, server.core.sessionMFA(ctx, bearer), body.Code, device, pkg.app.AppID, page, "Customer display")
-	if err != nil {
-		writePairingError(writer, err)
-		return
-	}
-	writeJSON(writer, http.StatusOK, screen)
+	// The second screen got its code from the platform: the platform pairs it.
+	server.screenApproveOnPlatform(writer, request, screenApproveRequest{
+		Code: body.Code, DeviceKey: own, AppID: pkg.app.AppID, Page: page, Name: "Customer display"})
 }

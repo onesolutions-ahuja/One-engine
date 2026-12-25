@@ -202,6 +202,13 @@ func (server *Server) handleScreenApprove(writer http.ResponseWriter, request *h
 		writeJSON(writer, http.StatusOK, screen)
 		return
 	}
+	// A till app: the screen got its code from the platform.
+	if own := server.tillDeviceKey(ctx, session); own != "" {
+		body.DeviceKey = own
+	}
+	if server.screenApproveOnPlatform(writer, request, body) {
+		return
+	}
 	device, err := server.core.pairingDeviceFor(ctx, session, body.DeviceKey)
 	if err != nil {
 		writePairingError(writer, err)

@@ -306,6 +306,9 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     const dir=join(root,'tenants',tenant,'apps',appId,'versions',String(version));mkdirSync(join(dir,'web'),{recursive:true});
     for(const name of ['ui.json','functions.json','data.json','permissions.json'])
      writeFileSync(join(dir,name),JSON.stringify({...JSON.parse(readFileSync(join(sample,name),'utf8')),tenantId:tenant,appId,version}));
+    // The app's customer display (PAIRDISPLAY): the till pairs its own second screen with it.
+    const functions=JSON.parse(readFileSync(join(dir,'functions.json'),'utf8'));
+    writeFileSync(join(dir,'functions.json'),JSON.stringify({...functions,note:'PAIRDISPLAY("cust_display")'}));
     writeFileSync(join(dir,'web','index.html'),'<p>same in every version</p>');
     const manifest=JSON.parse(readFileSync(join(sample,'manifest.json'),'utf8'));
     writeFileSync(join(dir,'manifest.json'),JSON.stringify({...manifest,tenantId:tenant,appId,appApiName:'TILL',version}));
@@ -411,6 +414,22 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     const answer=await ask(linked.base,cashier4,'POST','/api/go/apps/TILL/till',{values:{}});
     return answer.status===200&&answer.body?.till?.Id===fourth;
    },120_000);
+   // The till window asks the main server's address which till it is: the till answers itself,
+   // for any sign-in, even while an earlier sign-in still holds the till.
+   for(const who of [cashier4,await signIn(linkedPool,owner.id)]){
+    const own=await ask(linked.base,who,'POST','/api/till-device/current',{deviceKey:'browser-key-0123456789'});
+    assert.equal(own.status,200);
+    assert.equal(own.body?.till?.Id,fourth);
+    assert.equal(own.body?.till?.Name,'Till 4');
+   }
+   // The till's own second screen got its code from the platform: the till pairs it there, by itself.
+   const shown2=(await ask(cloud.base,'Bearer x','POST','/api/go/auth/screen/start',{screenKey:'scr_'+'a'.repeat(48)})).body as Any;
+   assert.match(String(shown2.code),/^\d{4}$/);
+   const cashierP=await signIn(db,owner.id); // signed in on the platform, as at the till's sign-in page
+   assert.equal((await ask(linked.base,cashierP,'POST','/api/till-device/current',{})).status,200);
+   const paired=await ask(linked.base,cashierP,'POST','/api/go/till-sync/pair-display',{code:shown2.code,app:'TILL'});
+   assert.equal(paired.status,200,JSON.stringify(paired.body));
+   assert.equal((await ask(linked.base,cashierP,'POST','/api/go/till-sync/pair-display',{code:'0000',app:'TILL'})).status>=400,true);
   });
  }catch(error){console.log(log.slice(-4000));throw error;}
  finally{

@@ -159,6 +159,13 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/go/till-sync/status", server.handleTillStatus)
 	if server.till != nil { // a till: the main server's calls go on to the platform
 		proxy := server.till.proxy()
+		// Which till this is: answered here from the Named Devices link, not by
+		// the platform (which may hold the till for an older sign-in).
+		tillCurrent := server.requireSession(server.handleOwnTillCurrent)
+		mux.HandleFunc("POST /api/till-device/current", func(writer http.ResponseWriter, request *http.Request) {
+			server.till.whoAsks(request) // copies a sign-in made on the platform
+			tillCurrent(writer, request)
+		})
 		for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
 			mux.HandleFunc(method+" /api/{path...}", func(writer http.ResponseWriter, request *http.Request) {
 				if !tillProxies(request.URL.Path) {

@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {auditContext} from '../system-support/audit-context.js';
 import {scopedMetadata} from '../system-support/record-read-scope.js';
 import {cachedMetadata} from '../system-support/metadata-cache.js';
-import {recordReadScope,forgetScopedRecords,resetRecordReadScope,withRecordReadScope as withSaveScope} from '../system-support/record-read-scope.js';
+import {recordReadScope,forgetScopedRecords,noteChangedObject,resetRecordReadScope,withRecordReadScope as withSaveScope} from '../system-support/record-read-scope.js';
 import {OBJECT_FIELDS_SQL,OBJECT_RETAINED_SQL,checkedFieldRows,fieldsKey,objectSetup,primeObjectSaveSetup,ensureObjectSaveSetup} from './object-save-setup.js';
 import {autoNumberFieldTokens,autoNumberScopeFields,autoNumberSeriesKey,nextScopedAutoNumber} from '../field-engine/types/AutoNumberScope.js';
 export {withRecordReadScope} from '../system-support/record-read-scope.js';
@@ -304,12 +304,49 @@ export class RecordEngine {
    * answer for every record of the Object, and it costs ~10 ms a call). The read and the lock then
    * take the answer as a parameter, exactly as list already does with its access_fast CTE.
    */
+  private accessFastKey=(tenantId:string,userId:string,objectApi:string,act:'read'|'edit'|'delete')=>
+    ['access-fast',tenantId,userId,objectApi,act].join('\u0000');
   private accessFast(tenantId:string,userId:string,objectApi:string,
     act:'read'|'edit'|'delete',client?:PoolClient):Promise<boolean>{
-    return scopedMetadata(['access-fast',tenantId,userId,objectApi,act].join('\u0000'),async()=>
+    return scopedMetadata(this.accessFastKey(tenantId,userId,objectApi,act),async()=>
       (await (client??this.db).query<{fast:boolean}>(
         'SELECT md_object_access_fast($1,$2,$3,$4) AS fast',[tenantId,userId,objectApi,act]))
         .rows[0]?.fast===true);
+  }
+  /**
+   * The same answer for a list or a total: an action lists one Object many times (the open sale's
+   * lines), and each statement worked it out again. `sql` is what the statement selects; `learn`
+   * keeps the answer the first statement gave for the others of this action.
+   */
+  private async listAccessFast(tenantId:string,userId:string,objectApi:string):Promise<{sql:string;learn:(fast:unknown)=>void}>{
+    const asked="SELECT md_object_access_fast($1,$3,$2,'read') AS fast";
+    const scope=recordReadScope();
+    if(!scope)return {sql:asked,learn:()=>undefined};
+    const key=this.accessFastKey(tenantId,userId,objectApi,'read');
+    const known=await (scope.fields.get(key) as Promise<boolean>|undefined)?.catch(()=>undefined);
+    if(typeof known==='boolean')return {sql:'SELECT '+(known?'true':'false')+' AS fast',learn:()=>undefined};
+    const generation=scope.generation;
+    return {sql:asked,learn:fast=>{
+      if(typeof fast==='boolean'&&scope.generation===generation&&!scope.fields.has(key))scope.fields.set(key,Promise.resolve(fast));
+    }};
+  }
+  /**
+   * Read (and, for `written`, create and edit) rights on several Objects and their fields, asked in
+   * ONE query and remembered for this action. It decides nothing: every read and save still checks
+   * its own rights, and finds the answer here. A tap asked them Object by Object, a query each.
+   */
+  async primeAccess(tenantId:string,userId:string,read:readonly string[],written:readonly string[]=[]):Promise<void>{
+    if(!recordReadScope())return;
+    const checks:Array<{resource:string;action:string}>=[];
+    for(const objectApi of new Set([...read,...written])){
+      if(setupObject(objectApi))continue;
+      let names:string[];
+      try{names=(await this.fields(tenantId,objectApi)).map(field=>field.api_name);}
+      catch{continue;/* said by the read or save itself */}
+      for(const action of written.includes(objectApi)?['read','create','edit']:['read'])
+        checks.push({resource:objectApi,action},...names.map(name=>({resource:objectApi+'.'+name,action})));
+    }
+    if(checks.length)await this.rbac.prime(tenantId,userId,checks);
   }
   private async nativeMeta(tenantId:string,objectApi:string,client?:PoolClient,
     definitions?:readonly FieldDefinition[]):Promise<NativeFieldsMetadata>{
@@ -1660,9 +1697,10 @@ export class RecordEngine {
     else if(options.aggregateGroupBy!==undefined)groups.push(await groupSql(options.aggregateGroupBy,undefined));
     const native=Boolean(nativeRecordJoin(definitions));
     const select=columns.map((sql,index)=>sql+' AS a'+index).join(',');
+    const access=await this.listAccessFast(String(params[0]),String(params[2]),String(params[1]));
     const {rows}=await this.db.query<Record<string,string|null>>(`
       WITH access_fast AS MATERIALIZED (
-        SELECT md_object_access_fast($1,$3,$2,'read') AS fast
+        ${access.sql}
       ), authorized AS MATERIALIZED (
         SELECT r.id
         FROM md_records r ${nativeRecordJoin(definitions)}
@@ -1949,8 +1987,10 @@ export class RecordEngine {
     params.push(pageSize,start);
     const limitParam=params.length-1,offsetParam=params.length;
     const native=Boolean(nativeRecordJoin(definitions));
+    const access=await this.listAccessFast(tenantId,userId,objectApi);
     const slowListStarted=performance.now();
     const {rows}=await this.db.query<{
+      access_fast:boolean|null;
       id:string|null;created_at:Date|null;updated_at:Date|null;owner_id:string|null;record_type_id:string|null;is_clone:boolean|null;
       total_count:string;
       sort_value:string|Date|null;
@@ -1960,7 +2000,7 @@ export class RecordEngine {
       address_state:string|null;address_postal_code:string|null;address_country:string|null
     }>(`
       WITH access_fast AS MATERIALIZED (
-        SELECT md_object_access_fast($1,$3,$2,'read') AS fast
+        ${access.sql}
       ), authorized AS MATERIALIZED (
         SELECT r.id
         FROM md_records r ${nativeRecordJoin(definitions)}
@@ -1979,7 +2019,8 @@ export class RecordEngine {
         ${pageCursorPredicate?`WHERE ${pageCursorPredicate}`:''}
         ORDER BY ${orderBy} LIMIT $${limitParam} OFFSET $${offsetParam}
       )
-      SELECT r.id,r.created_at,r.updated_at,r.owner_id,r.record_type_id,r.is_clone,r.sort_value,
+      SELECT (SELECT fast FROM access_fast) AS access_fast,
+        r.id,r.created_at,r.updated_at,r.owner_id,r.record_type_id,r.is_clone,r.sort_value,
         totals.total_count,
         v.field_api,v.value_text,v.reference_record_id,
         v.value_number,v.value_date,v.value_datetime,v.value_boolean,
@@ -1994,6 +2035,7 @@ export class RecordEngine {
     // Generic slow-list detector: names the Object and the filter fields of any list query that
     // takes over 400 ms, so slow lookups on ANY Object show up in the server log
     // (search the log for "[slow-list]"). Logs field names only, never values.
+    access.learn(rows[0]?.access_fast);
     const slowListMs=performance.now()-slowListStarted;
     if(slowListMs>400)console.warn('[slow-list] object='+objectApi+' ms='+Math.round(slowListMs)
       +' rows='+rows.length+' filters='+JSON.stringify((options.filters??[]).map(f=>f.field+' '+f.operator))
@@ -2575,6 +2617,7 @@ export class RecordEngine {
         FROM unnest($6::text[]) AS fields(field_api)`,
         [tenantId,entry.recordId,entry.objectApi,userId,id,clearedFields]);
     }
+    noteChangedObject(objectApi);
     await client.query(`UPDATE md_records SET is_deleted=true,deleted_at=now(),deleted_by=$4,
       deletion_group_id=$5,deletion_root_id=$6,updated_at=now()
       WHERE tenant_id=$1 AND object_api=$2 AND id=$3 AND is_deleted=false`,

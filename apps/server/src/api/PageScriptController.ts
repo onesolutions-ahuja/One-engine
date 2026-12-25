@@ -225,7 +225,7 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
    const from={...(request.deviceKey?{device:request.deviceKey}:{}),...(request.sessionId?{session:request.sessionId}:{})};
    if(live?.changes?.length)void deps.live!.relay(actor,'preview',{batch:live.batch,...from,changes:live.changes}).catch(()=>undefined);
    // @ThisPage.Device.Ip / Agent: what the server itself saw, never what the browser says.
-   const result=await executePageCodeAction(deps,actor,build.serverCode,key,request,source);
+   const result=await executePageCodeAction(deps,actor,build.serverCode,key,request,source,{allSets:body.allSets===true});
    res.setHeader('Server-Timing','action;dur='+(performance.now()-started).toFixed(1));
    // A failed action is kept in the page error log (with the request's correlation id).
    if(!result.ok&&!result.needs&&result.error){
@@ -268,7 +268,9 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
    if(!build){res.json({ok:false,stale:true,sets:{}});return;}
    const started=performance.now();
    const request=parsePageCodeRequest(body.request);
-   const sets=await loadPageRecordSets(deps,actor,build.serverCode,request,{shownOnly:body.shownOnly===true});
+   // `objects`: only the lists over what another part of the page just saved.
+   const objects=Array.isArray(body.objects)?body.objects.filter((name):name is string=>typeof name==='string'&&api.test(name)).slice(0,200):undefined;
+   const sets=await loadPageRecordSets(deps,actor,build.serverCode,request,{shownOnly:body.shownOnly===true,...(objects?{objects}:{})});
    // Totals the page asked for while it opened come in the same request (no second round trip).
    const values=Array.isArray(body.aggregates)&&body.aggregates.length
     ?await pageCodeAggregates(deps,actor,request,body.aggregates):undefined;

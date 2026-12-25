@@ -537,7 +537,11 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     assert.equal(said(b),said(a),what);
    }
    const point={buildId:node.script.buildId,key:'Point:click',live:{batch:'0000abcd'},sets,request:{...request,shown:{Kinds:[first,second]},event:{recordId:first}}};
-   const answers=[await ask(mainBase,'POST','/api'+at+'/page-code/execute',point),await ask(goBase,'POST','/api/go/ui'+at+'/page-code/execute',point)];
+   // The main server's answer carries only the lists a tap could change (none here: a Basket is no list of this page); the Go
+   // server still sends every list, changed or not. What the page then holds is the same; asked for every list, so are the answers.
+   const short=await ask(mainBase,'POST','/api'+at+'/page-code/execute',point);
+   assert.deepEqual([short.body.ok,Object.keys(short.body.sets)],[true,[]]);
+   const answers=[await ask(mainBase,'POST','/api'+at+'/page-code/execute',{...point,allSets:true}),await ask(goBase,'POST','/api/go/ui'+at+'/page-code/execute',point)];
    assert.deepEqual(answers.map(answer=>[answer.body.ok,Object.keys(answer.body.sets).length]),[[true,1],[true,1]],JSON.stringify(answers.map(answer=>answer.body)));
    assert.equal(said(answers[1]!),said(answers[0]!));
    await records.removeMany(tenant,owner,'KindsLine',((await records.list(tenant,owner,'KindsLine',100,0) as Any).records as Any[]).filter(row=>row.Name==='a line').map(row=>row.Id));

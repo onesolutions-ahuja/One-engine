@@ -1,6 +1,6 @@
 import {codeBody,type PageCode} from './pageCode.js';
 import {checkScriptCode} from '../../system-support/script-check.js';
-import {legacyHost,runLegacyAction,runLegacyValue} from '../../system-support/legacy-isolate.js';
+import {legacyHost,runLegacyAction,runLegacyValue,runLegacyValues,type LegacyAnswer} from '../../system-support/legacy-isolate.js';
 import type {PageValueRules} from './pageValueRules.js';
 
 /**
@@ -13,7 +13,12 @@ import type {PageValueRules} from './pageValueRules.js';
  */
 export type ServerPageCode={
  actions:Record<string,{data:boolean;reads:string[];writes:string[];ui:string[];run:(scope:unknown)=>Promise<void>}>;
- recordSets:Array<{key:string;object:string;parent?:{key:string;field:string};fields?:string[];criteria:(scope:unknown)=>Array<[string,unknown]>|Record<string,unknown>}>;
+ recordSets:Array<{key:string;object:string;parent?:{key:string;field:string};fields?:string[];
+  /** The criteria's own code: what they read besides records (typed values, page state). */
+  text?:string;criteria:(scope:unknown)=>Array<[string,unknown]>|Record<string,unknown>}>;
+ /** The criteria of several of `recordSets` (by position), worked out together in one isolate.
+  * Absent (a hand-made page code, a test): each set's own `criteria` is asked. */
+ criteriaOf?:(scope:unknown,positions:readonly number[])=>Promise<LegacyAnswer[]>;
  /** Page values the server keeps itself (page-session-values.ts); absent = the device's values are used. */
  values?:PageValueRules;
 };
@@ -38,8 +43,10 @@ export function serverPageCode(code:PageCode,values?:PageValueRules):ServerPageC
    run:(scope:unknown)=>runLegacyAction({code:source,entry:at(action.key)+'.run',
     host:legacyHost(scope),filename:'server page code'}) as Promise<void>};
  const recordSets=code.recordSets.map((set,index)=>({key:set.key,object:set.object,
-  ...(set.parent?{parent:set.parent}:{}),...(set.fields?{fields:set.fields}:{}),
+  ...(set.parent?{parent:set.parent}:{}),...(set.fields?{fields:set.fields}:{}),text:set.criteria.map(item=>item.js).join(' '),
   criteria:(scope:unknown)=>runLegacyValue({code:source,entry:'__une_page.recordSets['+index+'].criteria',
    host:legacyHost(scope),filename:'server page code'}) as Array<[string,unknown]>}));
- return {actions,recordSets,...(values?{values}:{})};
+ const criteriaOf=(scope:unknown,positions:readonly number[])=>runLegacyValues({code:source,host:legacyHost(scope),
+  filename:'server page code',entries:positions.map(at=>'__une_page.recordSets['+at+'].criteria')});
+ return {actions,recordSets,criteriaOf,...(values?{values}:{})};
 }

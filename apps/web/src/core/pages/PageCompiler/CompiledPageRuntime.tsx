@@ -51,7 +51,7 @@ import {PURE_ACTION_FUNCTIONS} from '../../../../../server/src/page-compiler/run
 import {isCompiledStateReference,declarativeSource,COMPONENT_VALUES} from '../../../../../server/src/expression-engine/PageReferences.js';
 import type {LoadedPageScript} from './serverPageScript';
 import type {Expression} from '../../../../../server/src/expression-engine/FormulaParser.js';
-import {createPageCodeRuntime,type PageCodeRuntime,type Effect} from './pageCodeRuntime';
+import {createPageCodeRuntime,requestAfter,saveBehindPopup,type PageCodeRuntime,type Effect} from './pageCodeRuntime';
 import {pageStateDependencies} from '../PageRuntime/pageStateDependencies';
 import {componentInstanceNames} from '../../../../../server/src/system-support/page-component-names';
 import {componentStateFromEvent,componentStateName,setComponentProperty,uiPropertyProps,uiProperty,uiPropertyValue,UI_PROPERTIES,TEXT_UI_PROPERTIES,COMPONENT_PROPERTIES,type ComponentState,type UiProperty} from '../../../../../server/src/expression-engine/FormulaComponentState';
@@ -124,7 +124,7 @@ function pageSessionId(pageSessionKey:string,override?:string):string{
  }catch{return crypto.randomUUID();}
 }
 
-export function CompiledPageProvider({compiled:browserPlan,script=null,components,objects,request,pageSessionKey,initialState,sessionIdOverride,recordId='',children}:{
+export function CompiledPageProvider({compiled:browserPlan,script=null,components,objects,request:sendRequest,pageSessionKey,initialState,sessionIdOverride,recordId='',children}:{
  compiled:CompiledPage;script?:LoadedPageScript|null;components:readonly PageComponentMetadata[];objects:ObjectMetadata[];request:Request;pageSessionKey:string;
  initialState?:Record<string,unknown>;sessionIdOverride?:string;recordId?:string;children:ReactNode;
 }){
@@ -135,6 +135,10 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
  const carried=useRef<CarriedPageState|null>(null);
  const runtime=useMemo<Runtime>(()=>{
   let sessionId=pageSessionId(pageSessionKey,sessionIdOverride);
+  // Opened over a tap that is still saving (Pay): on screen at once, read once that save is done.
+  let opening=saveBehindPopup();
+  const request=requestAfter(opening,sendRequest);
+  void opening?.then(()=>{opening=null;});
   markPageOpen(compiled.apiName);
   const sessionListeners=new Set<()=>void>();
   // Which selections clear which (Category → Product): computed once for the page.
@@ -149,7 +153,10 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
      body:JSON.stringify({...(script.app?{buildId:script.app.buildId}:{previewId:script.previewId}),object,...body})});
     if(!answer?.ok||!Array.isArray(answer.groups))throw Error('Server groups are not available');
     return {groups:answer.groups,cut:answer.cut===true};
-   },source=>lateValuesReady(source,{till:()=>loadDeviceTill(request),company:ensureTenantBrand}));
+   },source=>{
+    const known=()=>lateValuesReady(source,{till:()=>loadDeviceTill(sendRequest),company:ensureTenantBrand});
+    return opening?opening.then(known):known();
+   });
   // Local copy: last rows drawn at once on open (per user; session and followed till in the key).
   const localContext=()=>[sessionId,mirrorDeviceKey(),tillDeviceKey()];
   const data=createCompiledDataLayer(compiled,sourceLoader,store.get,objects,
@@ -159,7 +166,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    :script?.previewId?'/pages/'+encodeURIComponent(compiled.apiName):'';
   const code=script?.code&&endpoint?createPageCodeRuntime(script.code,{request,endpoint,
    build:script.app?{buildId:script.app.buildId}:{previewId:script.previewId},
-   sessionId:()=>sessionId,state:store.get,page:compiled.apiName,recordId:()=>recordId,company:ensureTenantBrand,
+   sessionId:()=>sessionId,state:store.get,page:compiled.apiName,recordId:()=>recordId,company:ensureTenantBrand,live:isLiveConnected,
    local:{key:()=>currentSessionUserId()?'sets|'+compiled.apiName+'|'+fingerprint([script!.code!.recordSets.map((set:{key:string})=>set.key),localContext()]):null,
     read:key=>readLocal(currentSessionUserId(),key),write:(key,value)=>writeLocal(currentSessionUserId(),key,value)},
    // Rows of an Object the page shows now (a product grid): held rows follow them.
@@ -270,7 +277,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
      detail:{...detail,pageSessionKey,sessionId,origin:compiledOrigin}}));
    }};
  // One runtime per compiled page version; metadata edits recompile.
- },[compiled,script,components,objects,request,pageSessionKey,sessionIdOverride,recordId]);
+ },[compiled,script,components,objects,sendRequest,pageSessionKey,sessionIdOverride,recordId]);
  useEffect(()=>{
   // Lists on screen first; those on hidden tabs when opened, or quietly afterwards.
   void runtime.data.start({shownFirst:true});

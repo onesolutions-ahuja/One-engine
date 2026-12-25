@@ -98,7 +98,7 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 		return errors.New("a till needs its own database")
 	}
 	if config.Every <= 0 {
-		config.Every = 3 * time.Second
+		config.Every = time.Second
 	}
 	if config.Client == nil {
 		config.Client = &http.Client{Timeout: 2 * time.Minute}
@@ -109,26 +109,82 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 		return err
 	}
 	server.till = till
-	go func() {
-		wait, said := config.Every, ""
-		for ctx.Err() == nil {
-			err := till.Round(ctx)
-			if err != nil && ctx.Err() == nil {
-				if err.Error() != said { // once, not every few seconds for a month
-					said = err.Error()
-					log.Printf("till: sync: %s", said)
-				}
-				wait = min(wait*2, 8*time.Second)
-			} else {
-				wait, said = config.Every, ""
+	go till.run(ctx)
+	return nil
+}
+
+// tillSafety: even with nothing told, a round runs this often (a field added
+// in Object Manager says nothing on the line).
+const tillSafety = time.Minute
+
+// run: a round, then wait for the platform to say something changed, or for
+// a save on this till; then a round again. With no internet, it tries again
+// after a few seconds, longer and longer up to 8.
+func (till *tillSync) run(ctx context.Context) {
+	local := make(chan struct{}, 1)
+	go till.listenHere(ctx, local)
+	var since int64
+	said, backoff := "", till.config.Every
+	for ctx.Err() == nil {
+		err := till.Round(ctx)
+		if err != nil {
+			if err.Error() != said { // once, not every few seconds for a month
+				said = err.Error()
+				log.Printf("till: sync: %s", said)
 			}
 			select {
 			case <-ctx.Done():
-			case <-time.After(wait):
+			case <-local:
+			case <-time.After(backoff):
 			}
+			backoff = min(backoff*2, 8*time.Second)
+			continue
 		}
-	}()
-	return nil
+		said, backoff = "", till.config.Every
+		waitCtx, stop := context.WithTimeout(ctx, tillSafety)
+		told := make(chan int64, 1)
+		go func() {
+			var answer struct {
+				Number int64 `json:"number"`
+			}
+			if till.ask(waitCtx, "wait", map[string]int64{"since": since}, &answer) == nil {
+				told <- answer.Number
+			} else {
+				told <- -1
+			}
+		}()
+		select {
+		case number := <-told:
+			if number > 0 {
+				since = number
+			} else if number < 0 && ctx.Err() == nil {
+				select { // the line broke: a short rest, not a busy loop
+				case <-ctx.Done():
+				case <-local:
+				case <-time.After(till.config.Every):
+				}
+			}
+		case <-local:
+		case <-waitCtx.Done():
+		}
+		stop()
+	}
+}
+
+// listenHere: a save on this till sends it straight away.
+func (till *tillSync) listenHere(ctx context.Context, wake chan<- struct{}) {
+	for ctx.Err() == nil {
+		_ = till.database.listen(ctx, "md_live_changes", func() {}, func(string) {
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		})
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func (server *Server) handleTillStatus(writer http.ResponseWriter, _ *http.Request) {

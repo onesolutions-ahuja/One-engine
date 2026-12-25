@@ -155,6 +155,28 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   });
 
   let sale='',line1='';
+  await t.test('the platform pushes a change to the till at once, and the till sends a sale at once',async()=>{
+   await shop.synced('quiet first');
+   await new Promise(done=>setTimeout(done,1500)); // the till is now waiting on the line
+   let from=Date.now();
+   await records.update(tenant,owner.id,'Product',cake,{Price:4.5} as never);
+   await until('pushed',async()=>(await values(shop.pool,'Product',cake))?.Price==4.5,10_000);
+   const there=Date.now()-from;
+   await new Promise(done=>setTimeout(done,1500));
+   from=Date.now();
+   const made=await shop.call('POST','/records/Sale',{Name:'Quick'}),id=String(made.body.record?.Id??made.body.id);
+   await until('sent',async()=>(await values(db.pool as never,'Sale',id))?.Name==='Quick',10_000);
+   const back=Date.now()-from;
+   // Asking every minute would take up to 60 s; told, it takes about one.
+   assert.ok(there<2500&&back<2500,'pushed in '+there+' ms, sent in '+back+' ms');
+   // A right taken away reaches the till the same way.
+   const as=await signIn(shop.pool,cashier.id);
+   await db.query("INSERT INTO md_permission_rules VALUES($1,$2,'Product.Price','read','allow')",[tenant,cashier.set]);
+   from=Date.now();
+   await until('right pushed',async()=>Number((await shop.pool.query("SELECT count(*) AS n FROM md_permission_rules WHERE resource='Product.Price' AND permission_set_id=$1",[cashier.set])).rows[0].n)===1,10_000);
+   assert.ok(Date.now()-from<2500,'right pushed in '+(Date.now()-from)+' ms');
+   void as;
+  });
   await t.test('with no internet the till reads, sells and refuses as before',async()=>{
    online=false;
    await until('the till knows it is offline',async()=>!(await shop.status()).online);
@@ -165,7 +187,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal(row.status<300,true,JSON.stringify(row));line1=String(row.body.record?.Id??row.body.id);
    assert.equal((await shop.call('PATCH','/records/Product/'+tea,{Stock:7,Tags:'y'})).status<300,true);
    assert.equal((await shop.call('PATCH','/records/Sale/'+sale,{Total:8})).status<300,true);
-   assert.equal((await shop.call('GET','/records/Sale?limit=10')).body.total,1);
+   assert.ok((await shop.call('GET','/records/Sale?limit=10')).body.records.some((row:Any)=>row.Id===sale));
    // The cashier's own rights, from the till's copy.
    const as=await signIn(shop.pool,cashier.id);
    assert.equal((await shop.call('PATCH','/records/Product/'+tea,{Price:1},as)).status,403);
@@ -242,13 +264,17 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal((await values(db.pool as never,'Product',tea))!.Stock,before);
   });
   await t.test('blocked: nothing goes either way, and it goes on when unblocked',async()=>{
-   await db.query('UPDATE go_till_links SET blocked_at=now() WHERE till_id=$1',[till]);
+   assert.equal((await ask(cloud.base,worker,'POST','/api/go/till-sync/block',{tillId:till,blocked:true})).status,403);
+   const listed=(await ask(cloud.base,boss,'GET','/api/go/till-sync/tills')).body.tills as Any[];
+   assert.deepEqual(listed.map(item=>item.tillId).sort(),[till,till2].sort());
+   assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-sync/block',{tillId:till,blocked:true})).status,200);
+   assert.equal(((await ask(cloud.base,boss,'GET','/api/go/till-sync/tills')).body.tills as Any[]).find(item=>item.tillId===till).blocked,true);
    await until('it is told',async()=>(await shop.status()).blocked);
    const made=await shop.call('POST','/records/Sale',{Name:'While blocked'}),id=String(made.body.record?.Id??made.body.id);
    assert.equal(made.status<300,true);
    await new Promise(done=>setTimeout(done,3500));
    assert.equal(await values(db.pool as never,'Sale',id),undefined);
-   await db.query('UPDATE go_till_links SET blocked_at=NULL WHERE till_id=$1',[till]);
+   assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-sync/block',{tillId:till,blocked:false})).status,200);
    await until('it is sent',async()=>(await values(db.pool as never,'Sale',id))?.Name==='While blocked',90_000);
   });
  }catch(error){console.log(log.slice(-4000));throw error;}

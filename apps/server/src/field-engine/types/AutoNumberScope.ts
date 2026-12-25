@@ -45,6 +45,23 @@ export function autoNumberFieldTokens(format:string,valueOf:(field:string)=>unkn
   return value===null||value===undefined?'':String(value).replace(/[{}]/g,'');
  });
 }
+/** {Lookup.Field} in the format puts a field of the linked record in the number: with
+ * "{InvoiceType}-{TillId.Code}-{0}" a sale on till T1 is INV-T1-12. Only a lookup of this
+ * record, one step; a blank link or field gives "". Run before autoNumberFieldTokens. */
+const LINK_TOKEN=/\{([A-Za-z][A-Za-z0-9_]{0,79})\.([A-Za-z][A-Za-z0-9_]{0,79})\}/g;
+const RECORD_ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export async function autoNumberLinkTokens(client:Pick<PoolClient,'query'>,tenantId:string,format:string,
+ valueOf:(field:string)=>unknown):Promise<string>{
+ let out=format;
+ for(const [token,link,field] of new Map([...format.matchAll(LINK_TOKEN)].map(match=>[match[0],match] as const)).values()){
+  const id=String(valueOf(link!)??'');
+  const value=RECORD_ID.test(id)
+   ?(await client.query<{value:string|null}>('SELECT md_record_field($1,$2::uuid,$3) AS value',[tenantId,id,field])).rows[0]?.value??''
+   :'';
+  out=out.split(token!).join(String(value).replace(/[{}]/g,''));
+ }
+ return out;
+}
 /** Field types a series can be split by: one value per record, stable, chosen from a list. */
 export const AUTO_NUMBER_SCOPE_TYPES=['reference','lookup','masterdetail','picklist'] as const;
 export const autoNumberScopeTypeAllowed=(dataType:string)=>

@@ -127,9 +127,11 @@ func (table setupTable) parts() (where, row, hash string) {
 
 func (server *Server) tillRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/go/till-sync/enroll", server.requireSession(server.handleTillEnroll))
+	mux.HandleFunc("GET /api/go/till-sync/tills", server.requireSession(server.handleTillList))
+	mux.HandleFunc("POST /api/go/till-sync/block", server.requireSession(server.handleTillBlock))
 	for path, run := range map[string]func(context.Context, tillLink, *http.Request) (any, error){
 		"schema": server.core.tillSchema, "setup": server.core.tillSetup,
-		"records": server.core.tillRecords, "push": server.core.tillPush,
+		"records": server.core.tillRecords, "push": server.core.tillPush, "wait": server.core.tillWait,
 	} {
 		mux.HandleFunc("POST /api/go/till-sync/"+path, server.requireTill(run))
 	}
@@ -207,6 +209,64 @@ ON CONFLICT (tenant_id, till_id) DO UPDATE SET token_hash = EXCLUDED.token_hash,
 	writeJSON(writer, http.StatusOK, map[string]any{"token": token, "tenantId": session.tenantID})
 }
 
+// handleTillList: the tills that have the app, for Named Devices.
+func (server *Server) handleTillList(writer http.ResponseWriter, request *http.Request, session Session) {
+	ctx := request.Context()
+	err := server.core.ensureTillTables(ctx)
+	if err == nil {
+		err = server.services.Permissions.Require(ctx, session, "Security", "read")
+	}
+	var rows []map[string]any
+	if err == nil {
+		rows, err = server.core.database.query(ctx, `
+SELECT till_id::text AS "tillId", last_sync_at AS "lastSync", waiting, attention, blocked_at IS NOT NULL AS blocked
+FROM go_till_links WHERE tenant_id = $1 ORDER BY created_at`, session.tenantID)
+	}
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	if rows == nil {
+		rows = []map[string]any{}
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"tills": rows})
+}
+
+// handleTillBlock: a blocked till syncs nothing, either way, until unblocked.
+func (server *Server) handleTillBlock(writer http.ResponseWriter, request *http.Request, session Session) {
+	ctx := request.Context()
+	var body struct {
+		TillID  string `json:"tillId"`
+		Blocked bool   `json:"blocked"`
+	}
+	err := readJSON(request, &body)
+	if err == nil {
+		err = server.core.ensureTillTables(ctx)
+	}
+	if err == nil {
+		err = server.services.Permissions.Require(ctx, session, "Security", "manage")
+	}
+	var changed int64
+	if err == nil {
+		changed, err = server.core.database.exec(ctx, `
+UPDATE go_till_links SET blocked_at = CASE WHEN $3 THEN COALESCE(blocked_at, now()) END,
+  blocked_by = CASE WHEN $3 THEN $4::uuid END
+WHERE tenant_id = $1 AND till_id = $2`, session.tenantID, body.TillID, body.Blocked, session.userID)
+	}
+	if err == nil && changed == 0 {
+		err = &Error{Code: CodeNotFound, Message: "This till does not have the app"}
+	}
+	if err == nil {
+		_, err = server.core.database.exec(ctx, `INSERT INTO md_security_events (tenant_id, actor_user_id, action) VALUES ($1, $2, $3)`,
+			session.tenantID, session.userID, map[bool]string{true: "till.blocked", false: "till.unblocked"}[body.Blocked])
+	}
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"tillId": body.TillID, "blocked": body.Blocked})
+}
+
 func (server *Server) requireTill(run func(context.Context, tillLink, *http.Request) (any, error)) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		ctx := request.Context()
@@ -263,6 +323,39 @@ func readTillJSON(request *http.Request, target any) error {
 		return &Error{Code: CodeValidation, Message: "Invalid request body"}
 	}
 	return nil
+}
+
+// ---- push: the platform tells the till ----
+
+const tillWaitFor = 25 * time.Second
+
+// tillWait holds the line open until something of this company changes
+// (a record, a right, a page), then answers at once. The till then takes it.
+// The first call (since 0) only gives the number to wait from.
+func (core *engineCore) tillWait(ctx context.Context, link tillLink, request *http.Request) (any, error) {
+	var body struct {
+		Since int64 `json:"since"`
+	}
+	if err := readTillJSON(request, &body); err != nil {
+		return nil, err
+	}
+	store, _ := core.database.(*postgresStore)
+	core.live.listen(store, core.pollerStop)
+	timer := time.NewTimer(tillWaitFor)
+	defer timer.Stop()
+	for {
+		changed, now, wake := core.live.changedFor(body.Since, link.tenantID)
+		if changed || body.Since <= 0 {
+			return map[string]any{"number": now, "changed": changed}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timer.C:
+			return map[string]any{"number": now, "changed": false}, nil
+		case <-wake:
+		}
+	}
 }
 
 // ---- schema ----

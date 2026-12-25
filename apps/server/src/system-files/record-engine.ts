@@ -7,7 +7,7 @@ import {scopedMetadata} from '../system-support/record-read-scope.js';
 import {cachedMetadata} from '../system-support/metadata-cache.js';
 import {recordReadScope,forgetScopedRecords,noteChangedObject,resetRecordReadScope,withRecordReadScope as withSaveScope} from '../system-support/record-read-scope.js';
 import {OBJECT_FIELDS_SQL,OBJECT_RETAINED_SQL,checkedFieldRows,fieldsKey,objectSetup,primeObjectSaveSetup,ensureObjectSaveSetup} from './object-save-setup.js';
-import {autoNumberFieldTokens,autoNumberScopeFields,autoNumberSeriesKey,nextScopedAutoNumber} from '../field-engine/types/AutoNumberScope.js';
+import {autoNumberFieldTokens,autoNumberLinkTokens,autoNumberScopeFields,autoNumberSeriesKey,nextScopedAutoNumber} from '../field-engine/types/AutoNumberScope.js';
 export {withRecordReadScope} from '../system-support/record-read-scope.js';
 import type {RecordStoredValue} from './record-value-write.js';
 import {writeNativeValues,writeNativeValuesMany} from './native-values.js';
@@ -1474,12 +1474,12 @@ export class RecordEngine {
         RETURNING (next_value-$4::bigint)::text AS first`,[tenantId,objectApi,field.api_name,needing.length]);
       const first=Number(counter.rows[0]?.first);
       if(!Number.isSafeInteger(first))throw new Error('Unable to allocate auto-number value');
-      needing.forEach((values,index)=>{
+      for(const [index,values] of needing.entries()){
         const storedValue=(name:string)=>{const stored=values.get(name);return stored?.reference_record_id??stored?.value_text??'';};
-        const format=autoNumberFieldTokens(field.auto_number_format??'{000000}',storedValue);
+        const format=autoNumberFieldTokens(await autoNumberLinkTokens(client,tenantId,field.auto_number_format??'{000000}',storedValue),storedValue);
         values.set(field.api_name,{value_text:formatAutoNumberValue(format,first+index),reference_record_id:null,
           is_unique:requiresUniqueValue(field),case_sensitive:field.case_sensitive});
-      });
+      }
     }
     await writeNativeValuesMany(client,tenantId,objectApi,ids.map((id,index)=>({id,values:prepared[index]})));
     await refreshRollups(client,tenantId,objectApi,await rollupParentsMany(client,tenantId,objectApi,ids));
@@ -1590,7 +1590,7 @@ export class RecordEngine {
       if(prepared.has(field.api_name))continue;
       const storedValue=(name:string)=>{const stored=prepared.get(name);return stored?.reference_record_id??stored?.value_text??'';};
       // {FieldName} tokens: the record's own value in the number ("{InvoiceType}-{0}").
-      const format=autoNumberFieldTokens(field.auto_number_format??'{000000}',storedValue);
+      const format=autoNumberFieldTokens(await autoNumberLinkTokens(client,tenantId,field.auto_number_format??'{000000}',storedValue),storedValue);
       // Numbered separately for each value (or pair of values) of other fields, e.g. each
       // Location, or each Location and Invoice Type. A blank value has its own series.
       const scopeFields=autoNumberScopeFields(field.auto_number_scope_field);

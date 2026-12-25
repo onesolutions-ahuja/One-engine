@@ -1,0 +1,40 @@
+name: Till app file
+
+# Builds quidtill.deb, the one file for every till (download it from the run's Artifacts).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/go-runtime/**'
+      - '.github/workflows/till-app.yml'
+  pull_request:
+    paths:
+      - 'apps/go-runtime/engine/till/**'
+      - 'apps/go-runtime/till-deb/**'
+      - '.github/workflows/till-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/go-runtime/go.mod
+          cache-dependency-path: apps/go-runtime/go.sum
+      - name: Check the installer
+        run: bash -n apps/go-runtime/engine/till/install.sh && node --check apps/go-runtime/engine/till/app/main.js
+      - name: Build quidtill.deb
+        run: |
+          mkdir -p out
+          apps/go-runtime/till-deb/build.sh "1.0.${{ github.run_number }}" out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quidtill-deb
+          path: out/*.deb
+          retention-days: 30

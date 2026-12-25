@@ -6,6 +6,7 @@
 //	PORT              listen port, default 8080
 //	TILL_PLATFORM     this is a till's own server: the platform's address
 //	TILL_TOKEN        and the key the platform gave this till
+//	TILL_TOKEN_FILE   or where the key is kept; with none yet the till shows a pairing code
 //
 // Named-credential keys use the platform variables
 // METADRIVE_CREDENTIAL_KEYS / METADRIVE_CREDENTIAL_ENCRYPTION_KEY.
@@ -51,7 +52,21 @@ func main() {
 	tillCtx, stopTill := context.WithCancel(context.Background())
 	defer stopTill()
 	if platform := os.Getenv("TILL_PLATFORM"); platform != "" {
-		if err := server.StartTill(tillCtx, engine.TillConfig{Platform: platform, Token: os.Getenv("TILL_TOKEN")}); err != nil {
+		token, app := os.Getenv("TILL_TOKEN"), os.Getenv("TILL_APP")
+		keyFile := os.Getenv("TILL_TOKEN_FILE")
+		if key, ok := engine.ReadTillKey(keyFile); token == "" && keyFile != "" && ok {
+			token, app = key.Token, key.App
+		}
+		if token == "" && keyFile != "" {
+			// Not paired yet: show a code until it is, then start again as a till
+			// (systemd starts it again at once).
+			paired := server.StartTillPairing(tillCtx, platform, keyFile)
+			go func() {
+				<-paired
+				time.Sleep(time.Second)
+				os.Exit(0)
+			}()
+		} else if err := server.StartTill(tillCtx, engine.TillConfig{Platform: platform, Token: token, App: app}); err != nil {
 			log.Fatalf("go-runtime: till: %v", err)
 		}
 	}

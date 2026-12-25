@@ -140,6 +140,12 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/go/till-sync/block", server.requireSession(server.handleTillBlock))
 	mux.HandleFunc("POST /api/go/till-sync/install-link", server.requireSession(server.handleTillInstallLink))
 	mux.HandleFunc("GET /api/go/till/{code}", server.handleTillInstaller)
+	mux.HandleFunc("POST /api/go/till-pair/start", server.handleTillPairStart)
+	mux.HandleFunc("POST /api/go/till-pair/poll", server.handleTillPairPoll)
+	mux.HandleFunc("POST /api/go/till-sync/pair", server.requireSession(server.handleTillPair))
+	if server.pairing != nil {
+		mux.HandleFunc("GET /till-pair", server.handleTillPairPage)
+	}
 	for path, run := range map[string]func(context.Context, tillLink, *http.Request) (any, error){
 		"schema": server.core.tillSchema, "setup": server.core.tillSetup,
 		"records": server.core.tillRecords, "push": server.core.tillPush, "wait": server.core.tillWait,

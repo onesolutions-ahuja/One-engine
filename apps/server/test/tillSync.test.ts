@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawn,type ChildProcess} from 'node:child_process';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {createServer as createHttp,request as httpRequest} from 'node:http';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -39,7 +39,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
  const {AuthenticationService}=await import('../src/system-files/authentication.js');
  const {TillPinService}=await import('../src/system-support/till-pin-service.js');
 
- const work=mkdtempSync(join(tmpdir(),'till-sync-')),stamp=Date.now(),names=['till_cloud_'+stamp,'till_shop_'+stamp,'till_second_'+stamp,'till_third_'+stamp];
+ const work=mkdtempSync(join(tmpdir(),'till-sync-')),stamp=Date.now(),names=['till_cloud_'+stamp,'till_shop_'+stamp,'till_second_'+stamp,'till_third_'+stamp,'till_fourth_'+stamp];
  const admin=new Pool({connectionString:url}),processes:ChildProcess[]=[],pools:InstanceType<typeof Pool>[]=[];
  const address=(name:string)=>{const own=new URL(url!);own.pathname='/'+name;return own.toString();};
  for(const name of names)await admin.query('CREATE DATABASE '+name);
@@ -379,6 +379,28 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     assert.equal((await ask(shop.base,'Bearer x','POST','/api/auth/app/refresh',{app:'quidtill',refresh_token:'unknown'})).status,401);
     assert.equal((await ask(shop.base,'Bearer x','POST','/api/auth/app/sign-in',{app:'quidtill',email:'a@b.c',password:'x'})).status,503);
    }finally{online=true;}
+  });
+  await t.test('the one till file: a new till shows a code, Named Devices links it, nobody else can',async()=>{
+   const fourth=await make('NamedDevice',{Name:'Till 4',DeviceType:'POS Terminal',Active:true});
+   const keyFile=join(mkdtempSync(join(tmpdir(),'till-key-')),'till.key');
+   const env={TILL_PLATFORM:platform,TILL_TOKEN_FILE:keyFile,GO_PUBLISH_ROOT:mkdtempSync(join(tmpdir(),'till-own-'))};
+   const fresh=await start(names[4]!,env);
+   const look=async()=>(await fetch(fresh.base+'/api/go/till-sync/status')).json() as Promise<Any>;
+   const shown=await until('a code on the screen',async()=>{const now=await look();return now.paired===false&&now.code&&now;});
+   assert.match(shown.code,/^[2-9A-HJKMNP-Z]{4}$/);
+   assert.match(await (await fetch(fresh.base+'/till-pair')).text(),/Named Devices/);
+   const pair=(who:string,code:string)=>ask(cloud.base,who,'POST','/api/go/till-sync/pair',{code,tillId:fourth,app:'TILL'});
+   assert.equal((await pair(worker,shown.code)).status,403);
+   assert.equal((await pair(boss,shown.code==='ZZZZ'?'YYYY':'ZZZZ')).status,400);
+   // The code alone gives no key: only the till's own secret collects it.
+   assert.equal((await ask(cloud.base,'Bearer x','POST','/api/go/till-pair/poll',{secret:'x'.repeat(43)})).body.paired,false);
+   assert.equal((await pair(boss,shown.code.toLowerCase())).status,200);
+   await once(fresh.run,'exit');
+   assert.equal(statSync(keyFile).mode&0o777,0o600);
+   assert.equal(JSON.parse(readFileSync(keyFile,'utf8')).app,'TILL');
+   assert.equal((await pair(boss,shown.code)).status,400); // used
+   const linked=await start(names[4]!,env);
+   await until('it is a till with the shop',async()=>{const now=await (await fetch(linked.base+'/api/go/till-sync/status')).json() as Any;return now.paired&&now.ready&&now.app==='TILL';},120_000);
   });
  }catch(error){console.log(log.slice(-4000));throw error;}
  finally{

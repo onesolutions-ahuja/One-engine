@@ -15,7 +15,8 @@ try {
 } catch { /* the defaults below */ }
 const port = env.PORT || '8090';
 const own = 'http://127.0.0.1:' + port;
-const start = own + '/' + String(env.TILL_APP || 'quidtill').toLowerCase() + '_go/';
+const appPage = (name) => own + '/' + String(name || env.TILL_APP || 'quidtill').toLowerCase() + '_go/';
+const pairPage = own + '/till-pair';
 
 app.commandLine.appendSwitch('kiosk-printing'); // print straight to the printer, no dialog
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -67,9 +68,15 @@ async function open() {
   window.webContents.on('render-process-gone', () => window.reload());
   window.webContents.setVisualZoomLevelLimits(1, 1);
 
-  // The till's server starts at the same time; wait for it.
-  while (!(await status())) await wait(300);
-  await window.loadURL(start).catch(() => {});
+  // The till's server starts at the same time; wait for it. A new till shows
+  // its pairing code first, and the app once it is linked and has the shop.
+  let now = null;
+  while (!(now = await status())) await wait(300);
+  if (now.paired === false) {
+    await window.loadURL(pairPage).catch(() => {});
+    while (!(now = await status()) || !now.paired || !now.ready) await wait(1000);
+  }
+  await window.loadURL(appPage(now.app)).catch(() => {});
 
   // Internet on or off, as the till's server knows it (offline permissions use it),
   // and a newly switched version of the app, taken when nobody is touching the screen.
@@ -77,7 +84,7 @@ async function open() {
   window.webContents.on('input-event', () => { lastTouch = Date.now(); });
   for (;;) {
     await wait(3000);
-    const now = await status();
+    now = await status();
     if (!now) continue;
     await window.webContents.executeJavaScript('window.__uneOffline=' + (now.online ? 'false' : 'true')).catch(() => {});
     if (seen !== null && now.switched !== seen && Date.now() - lastTouch > 60_000) {

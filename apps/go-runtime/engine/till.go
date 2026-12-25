@@ -63,6 +63,7 @@ END $$`
 type TillConfig struct {
 	Platform string
 	Token    string
+	App      string // the app this till runs (from pairing)
 	Every    time.Duration
 	Client   *http.Client
 }
@@ -90,13 +91,15 @@ type tillSync struct {
 // TillStatus is what the till's own screen may show.
 type TillStatus struct {
 	Till        bool       `json:"till"`
-	Ready       bool       `json:"ready"`       // it has everything it needs to work
-	Online      bool       `json:"online"`      // the last round reached the platform
-	Blocked     bool       `json:"blocked"`     // the platform refuses this till
-	Waiting     int        `json:"waiting"`     // saves not sent yet
-	Attention   int        `json:"attention"`   // saves the platform refused
-	NewVersions int        `json:"newVersions"` // downloaded, waiting for the update time (or updates are off)
-	Switched    int        `json:"switched"`    // versions taken since the server started: the window reloads
+	Ready       bool       `json:"ready"`         // it has everything it needs to work
+	Paired      bool       `json:"paired"`        // it has its key
+	App         string     `json:"app,omitempty"` // the app it runs
+	Online      bool       `json:"online"`        // the last round reached the platform
+	Blocked     bool       `json:"blocked"`       // the platform refuses this till
+	Waiting     int        `json:"waiting"`       // saves not sent yet
+	Attention   int        `json:"attention"`     // saves the platform refused
+	NewVersions int        `json:"newVersions"`   // downloaded, waiting for the update time (or updates are off)
+	Switched    int        `json:"switched"`      // versions taken since the server started: the window reloads
 	LastSync    *time.Time `json:"lastSync,omitempty"`
 	Error       string     `json:"error,omitempty"`
 }
@@ -114,7 +117,7 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 		config.Client = &http.Client{Timeout: 2 * time.Minute}
 	}
 	config.Platform = strings.TrimRight(config.Platform, "/")
-	till := &tillSync{config: config, core: server.core, database: server.database, state: TillStatus{Till: true},
+	till := &tillSync{config: config, core: server.core, database: server.database, state: TillStatus{Till: true, Paired: true, App: config.App},
 		root: server.loader.root, reload: server.Reload, checkApps: make(chan struct{}, 1)}
 	if err := till.prepare(ctx); err != nil {
 		return err
@@ -200,6 +203,10 @@ func (till *tillSync) listenHere(ctx context.Context, wake chan<- struct{}) {
 }
 
 func (server *Server) handleTillStatus(writer http.ResponseWriter, _ *http.Request) {
+	if server.till == nil && server.pairing != nil {
+		writeJSON(writer, http.StatusOK, server.pairing.status())
+		return
+	}
 	if server.till == nil {
 		writeJSON(writer, http.StatusOK, TillStatus{})
 		return

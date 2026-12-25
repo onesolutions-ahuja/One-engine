@@ -88,6 +88,7 @@ type tillSync struct {
 	unknownTokens   sync.Map // sign-ins the platform does not know, not asked again for a while
 	tillRecord      string   // the Named Device this till is (from the platform)
 	tellMu          sync.Mutex
+	tellSaid        string       // the last trouble with it, logged once
 	setupAt         time.Time    // the shop's set-up last changed: answers kept before it are asked again
 	freshening      sync.Map     // kept answers being asked again now
 	updateNow       bool         // someone at the till asked for the new version now
@@ -285,7 +286,10 @@ func keepTillState(ctx context.Context, tx querier, key string, value any) error
 	return err
 }
 
-var errTillBlocked = errors.New("this till is blocked")
+var (
+	errTillBlocked   = errors.New("this till is blocked")
+	errPlatformOlder = errors.New("the platform does not have this yet: it needs its update")
+)
 
 func (till *tillSync) ask(ctx context.Context, path string, body, answer any) error {
 	encoded, err := json.Marshal(body)
@@ -305,6 +309,9 @@ func (till *tillSync) ask(ctx context.Context, path string, body, answer any) er
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusUnauthorized {
 		return errTillBlocked
+	}
+	if response.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%s: %w", path, errPlatformOlder)
 	}
 	if response.StatusCode != http.StatusOK {
 		text, _ := io.ReadAll(io.LimitReader(response.Body, 500))
@@ -357,8 +364,10 @@ func (till *tillSync) round(ctx context.Context) error {
 	if err := till.takeSetup(ctx); err != nil {
 		return fmt.Errorf("setup: %w", err)
 	}
-	if err := till.tell(ctx); err != nil {
-		return err
+	// What is told waits its turn: it never holds up the sales.
+	if err := till.tell(ctx); err != nil && err.Error() != till.tellSaid {
+		till.tellSaid = err.Error()
+		log.Printf("till: %v", err)
 	}
 	if err := till.send(ctx); err != nil {
 		return fmt.Errorf("send: %w", err)

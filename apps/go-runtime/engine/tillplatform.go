@@ -305,7 +305,10 @@ func (core *engineCore) tillFileIn(ctx context.Context, link tillLink, news till
 
 // ---- the till's side ----
 
-var errTillNeedsInternet = &Error{Code: CodeUnavailable, Message: "No internet: this needs the platform"}
+var (
+	errTillNeedsInternet = &Error{Code: CodeUnavailable, Message: "No internet: this needs the platform"}
+	errTillNeedsUpdate   = &Error{Code: CodeUnavailable, Message: "The platform needs its update before the till can do this"}
+)
 
 // doOnPlatform: the platform does it now, as this person.
 func (till *tillSync) doOnPlatform(ctx context.Context, session Session, work tillWork) (CalloutResult, error) {
@@ -313,6 +316,9 @@ func (till *tillSync) doOnPlatform(ctx context.Context, session Session, work ti
 	// What it may speak of (a sign-in, a PDF to attach) must be there first.
 	if err := till.tell(ctx); err != nil {
 		log.Printf("till: %s waits: %v", work.Kind, err)
+		if errors.Is(err, errPlatformOlder) {
+			return CalloutResult{}, errTillNeedsUpdate
+		}
 		return CalloutResult{}, errTillNeedsInternet
 	}
 	var answer tillWorkAnswer
@@ -320,6 +326,9 @@ func (till *tillSync) doOnPlatform(ctx context.Context, session Session, work ti
 		log.Printf("till: %s %s: %v", work.Kind, work.Operation+work.Credential, err)
 		if errors.Is(err, errTillBlocked) {
 			return CalloutResult{}, &Error{Code: CodePermissionDenied, Message: "This till is blocked"}
+		}
+		if errors.Is(err, errPlatformOlder) {
+			return CalloutResult{}, errTillNeedsUpdate
 		}
 		return CalloutResult{}, errTillNeedsInternet
 	}

@@ -46,7 +46,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
  for(const name of names)await admin.query('CREATE DATABASE '+name);
  const db=new SqlPersistence(address(names[0]!));
  // The shop's internet: switched off, every call to the platform breaks.
- let online=true,cloudPort=0,lose=false;
+ let online=true,cloudPort=0,lose=false,older=false;
  // The main server's part of the platform (/api, not /api/go): the few calls the test needs.
  let mainDb:{query(sql:string,values?:unknown[]):Promise<{rows:Any[]}>}|undefined;
  const mainCalls:string[]=[],mainOrigins:string[]=[];
@@ -90,6 +90,8 @@ test('a till works from its own database and syncs with the platform',{skip:!url
  await once(main,'listening');
  const line=createHttp((request,answer)=>{
   if(!online){request.socket.destroy();return;}
+  // A platform from before this till file: it does not know these.
+  if(older&&/\/till-sync\/(?:tell|do)$/.test(request.url!)){request.resume();answer.writeHead(404);answer.end();return;}
   const port=request.url!.startsWith('/api/go/')?cloudPort:(main.address() as {port:number}).port;
   const forward=httpRequest({host:'127.0.0.1',port,path:request.url,method:request.method,headers:request.headers},reply=>{
    // The platform did it, but its answer never arrives.
@@ -514,6 +516,15 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const kept=await (await renew(next)).json() as Any;
    assert.equal(kept.offline,true);assert.deepEqual(kept.appRuntime,{app:'quidtill',kept:true});
    assert.equal((await me(kept.access_token)).status,200);
+   // A till ahead of its platform: what it cannot tell waits, and the sales still go.
+   online=true;older=true;
+   assert.equal((await shop.call('POST','/me/staff-signin',{userId:ann,secret:'7315'},access)).status,200);
+   const ahead=await shop.call('POST','/records/Sale',{Name:'Ahead'});
+   await until('the sale goes',async()=>(await values(db.pool as never,'Sale',String(ahead.body.record?.Id??ahead.body.id)))?.Name==='Ahead');
+   assert.equal(Number((await shop.pool.query('SELECT count(*) AS n FROM till_tell')).rows[0].n)>0,true);
+   older=false;
+   await until('and the news follows',async()=>Number((await shop.pool.query('SELECT count(*) AS n FROM till_tell')).rows[0].n)===0,90_000);
+   online=false;
    // Signing out ends it here at once, and there when the line is back.
    const out=await fetch(shop.base+'/api/auth/logout',{method:'POST',headers:{authorization:'Bearer '+now.access_token,cookie:next}});
    assert.equal(out.status,204);

@@ -3,6 +3,7 @@ import {RbacEngine, type PermissionCheck, OBJECT_RIGHTS, permissionCheck} from '
 import {systemPermissionBindings} from '../system-support/permission-resource-map.js';
 import {loadConnectionSnapshot} from '../system-support/tenant-connections.js';
 import {loadUserCustomFields} from '../system-support/tenant-formula-values.js';
+import {offlineBlocked} from '../system-support/offline-permissions.js';
 
 /** Granted custom permission names for page formulas. */
 async function customPermissionSnapshot(db:SqlPersistence,rbac:RbacEngine,tenantId:string,userId:string){
@@ -63,8 +64,9 @@ export async function sessionMetadata(db:SqlPersistence,tenantId:string,userId:s
   const connections=await loadConnectionSnapshot(db,tenantId);
   // @ThisTenant.User.<custom field> and @ThisTenant.Permission.<Name> in page formulas (display).
   // Page actions re-read both on the server, so a changed browser copy cannot pass a limit.
-  const [customFields,customPermissions]=await Promise.all([
-    loadUserCustomFields(db,tenantId,userId),customPermissionSnapshot(db,rbac,tenantId,userId)]);
+  const [customFields,customPermissions,offline]=await Promise.all([
+    loadUserCustomFields(db,tenantId,userId),customPermissionSnapshot(db,rbac,tenantId,userId),
+    offlineBlocked(db,tenantId,userId,staff?.staff_id)]);
   if(!sessionUser)throw new Error('Authenticated formula context is unavailable');
   const checks:PermissionCheck[]=[
     ...capabilities,
@@ -97,6 +99,8 @@ export async function sessionMetadata(db:SqlPersistence,tenantId:string,userId:s
     managerId:sessionUser.manager_id??'',managerName:sessionUser.manager_name??'',
     staffId:staff?.staff_id??'',staffName:staff?.staff_name??'',
     landingAppApi:landing.rows[0]?.landing_app_api??'Setup',permissions,fieldAccess,recordTypeAccess,
-    connections,customFields,customPermissions
+    connections,customFields,customPermissions,
+    // What this person may not use without internet: {"GiftCard":"Gift Card","Customer.CreditLimit":"…"}.
+    offlineBlocked:offline
   }};
 }

@@ -114,14 +114,14 @@ export async function changeSetupRecord(db:SqlPersistence,rbac:RbacEngine,tenant
   if((policy==='OneEngine'||policy==='PlatformDeveloper')&&!await holdsReservedPermissionSet(client,tenant,user,policy))throw Error('Reserved permission set');
   if(name==='UserPermissionSet'){
    if(link.User===user)throw Error('Cannot change own permission set assignment');
-   const rules=await client.query('SELECT resource,action FROM md_permission_rules WHERE tenant_id=$1 AND permission_set_id=$2 AND effect=$3',[tenant,link.PermissionSet,values?'allow':'deny']);
+   const rules=await client.query('SELECT resource,action FROM md_permission_rules WHERE tenant_id=$1 AND permission_set_id=$2 AND effect=$3 AND resource NOT LIKE \'Offline:%\'',[tenant,link.PermissionSet,values?'allow':'deny']);
    const checks=rules.rows.map(r=>({resource:String(r.resource),action:String(r.action)}));
    if(values&&set.navigation_default_access==='Allow')checks.push({resource:'App:*',action:'read'},{resource:'Tab:*',action:'read'});
    // Broad grants can intersect a more specific deny or a muted group permission.
    for(const rule of [...checks]){
     if(!['*','Flow','App:*','Tab:*'].includes(rule.resource)&&rule.action!=='*')continue;
     const exceptions=await client.query<{resource:string;action:string}>(`SELECT DISTINCT resource,action FROM (
-      SELECT resource,action FROM md_permission_rules WHERE tenant_id=$1 AND effect='deny'
+      SELECT resource,action FROM md_permission_rules WHERE tenant_id=$1 AND effect='deny' AND resource NOT LIKE 'Offline:%'
       UNION SELECT resource,action FROM md_permission_group_mutes WHERE tenant_id=$1
      ) exceptions WHERE ($2='*' OR resource IN('*',$2) OR ($2='Flow' AND resource LIKE 'Flow:%')
       OR ($2 IN('App:*','Tab:*') AND split_part(resource,':',1)=split_part($2,':',1)))

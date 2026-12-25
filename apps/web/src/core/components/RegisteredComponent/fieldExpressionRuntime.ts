@@ -21,6 +21,8 @@ export type FormulaBindingContext={
   customPermissions?:Readonly<{names:Readonly<Record<string,boolean>>;others:boolean}>|null;
   /** Object.Field names the user may not read (display shows •••• for them). */
   hiddenFields?:Readonly<Record<string,true>>;
+  /** Objects and Object.Fields this person may not use without internet -> the name to show. */
+  offlineBlocked?:Readonly<Record<string,string>>;
   rootObjectApiName?:string;
   /** The page's converter for a formula given at run time (page code `$`: totals come from the server). */
   compile?:(text:unknown)=>((row:Record<string,unknown>)=>unknown)|null;
@@ -64,6 +66,7 @@ function setAuthenticatedFormulaSession(context:FormulaBindingContext|null):void
       // @ThisTenant.Permission.<Name>: TRUE/FALSE per name, `others` for names no rule mentions.
       customPermissions:context?.customPermissions??null,
       hiddenFields:context?.hiddenFields??Object.freeze(Object.create(null)),
+      offlineBlocked:context?.offlineBlocked??Object.freeze(Object.create(null)),
       connections:connections?Object.freeze({systemAvailable:names(connections.systemAvailable),
         systemConnected:names(connections.systemConnected),customConnected:names(connections.customConnected)}):null}):null;
 }
@@ -102,9 +105,17 @@ export function setAuthenticatedFormulaBindingContext(user:unknown):void {
     organization:Object.freeze({Id:session.tenantId,Name:session.tenantName}),
     connections:sessionConnections(session.connections),
     customPermissions:sessionPermissions(session.customPermissions),
-    hiddenFields:sessionHiddenFields(session.fieldAccess)
+    hiddenFields:sessionHiddenFields(session.fieldAccess),
+    offlineBlocked:Object.freeze(offlineNames(session.offlineBlocked))
   });
   setAuthenticatedFormulaSession(authenticatedFormulaBindingContext);
+}
+function offlineNames(value:unknown):Record<string,string>{
+  const out:Record<string,string>=Object.create(null);
+  if(value&&typeof value==='object'&&!Array.isArray(value))
+    for(const [key,label] of Object.entries(value))
+      if(/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)?$/.test(key)&&typeof label==='string')out[key]=label;
+  return out;
 }
 /** Fields the session says this user may not read ({"Product.Cost":{read:false}}). */
 function sessionHiddenFields(value:unknown):Readonly<Record<string,true>>{

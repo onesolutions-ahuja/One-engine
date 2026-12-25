@@ -24,7 +24,7 @@ let version=0;
 let lastSeen:string|null=null;
 const accessOf=(payload:unknown):string=>{
  const user=(payload as {user?:Record<string,unknown>}|null)?.user??{};
- try{return JSON.stringify([user.permissions,user.fieldAccess,user.customPermissions,user.recordTypeAccess,user.customFields]);}
+ try{return JSON.stringify([user.permissions,user.fieldAccess,user.customPermissions,user.offlineBlocked,user.recordTypeAccess,user.customFields]);}
  catch{return String(Math.random());}
 };
 /** Permission reloads so far (a component can compare to know it must read its access again). */

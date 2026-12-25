@@ -31,6 +31,7 @@ import { insertFlowElementAtPath } from '../../builders/FlowBuilder/flowInsertEl
 import {resolveSetupNavigation} from '../../platform/Workspace/platformSetupNavigation';
 import {readVerifiedMetadata,saveVerifiedMetadata,type MetadataPublicationResponse} from '../../metadata/Cache/verifiedMetadataCache';
 import { queueOfflineRecord, listOfflineRecords, markOfflineRecord, removeOfflineRecord, synchronizeOfflineRecords, type OfflineQueueOwner, type OfflineRecordItem } from '../../metadata/Cache/offlineRecordQueue';
+import {assertRecordSaveAllowed} from '../../security/offlineAccess';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -1391,6 +1392,7 @@ function RecordWorkspace({
       const globalCreation=route.kind==='record-list'&&!editingId?route.globalCreation:undefined;
       if (!navigator.onLine) {
         if(relatedCreation||globalCreation)throw new Error('Creating related records requires an active connection for relationship and Action permission checks.');
+        assertRecordSaveAllowed('/records/'+object.apiName,{method:editingId?'PUT':'POST',body:JSON.stringify(writableValues)});
         await queueRecordLocally(writableValues, 'pending');
         return;
       }

@@ -24,6 +24,7 @@ import {hasExcelWildcardCriteria} from '../../../../../server/src/expression-eng
 import {isOptimisticId,optimisticIdPrefix} from '../PageRuntime/optimisticIds';
 import {startTap} from './pageTimings';
 import {noteOwnBatch} from './liveChanges';
+import {assertOnlineFor} from '../../security/offlineAccess';
 import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,onFormulaCompilerReady,sessionValue,tenantValue,companySettingsKnown,permissionValue} from './formulaText';
 import type {Expression} from '../../../../../server/src/expression-engine/FormulaParser.js';
 import {deviceTillState,deviceTillValue,loadDeviceTill,mirrorDeviceKey,openerMirrorKey,subscribeDeviceTill,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
@@ -32,6 +33,8 @@ type Row=Record<string,unknown>;
 type Criteria=Array<[string,unknown]>;
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;
 export type PageCodeAction={data:boolean;reads:string[];writes:string[];ui:string[];
+ /** Object.Field names it reads or writes (pages published before this list have none). */
+ fields?:string[];
  /** It writes a value the server keeps (pageValueRules.ts): always sent to the server. */
  server?:boolean;run:(scope:unknown)=>Promise<void>};
 export type PageCodeSet={key:string;object:string;parent?:{key:string;field:string};criteria:(scope:unknown)=>Criteria|Record<string,unknown>};
@@ -884,6 +887,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   async run(key:string,ev:Row,rowObject:string,io:TapIo):Promise<void>{
    const action=code.actions[key];
    if(!action)throw Error('Unknown page action '+key);
+   // Offline permission: asked before the first step, so nothing is half done.
+   assertOnlineFor([...action.reads,...action.writes,...action.fields??[]]);
    // Taps run in order: each starts once the previous tap's change is on screen
    // (never after its save), so 1-2-3-3 typed fast reads 123 and gives 1233.
    let release!:()=>void;

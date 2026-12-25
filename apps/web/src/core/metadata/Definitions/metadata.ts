@@ -894,13 +894,13 @@ export type PermissionSetMetadata = PermissionPolicyExtras & {
   license: string;
   description: string;
   systemPermissions: string[];
-  objectPermissions: Record<string, { read: boolean; create: boolean; edit: boolean; delete: boolean; viewAll: boolean; modifyAll: boolean }>;
+  objectPermissions: Record<string, { read: boolean; create: boolean; edit: boolean; delete: boolean; viewAll: boolean; modifyAll: boolean; offline?: boolean }>;
   recordTypePermissions: Record<string, boolean>;
   appPermissions?: Record<string, boolean>;
   tabPermissions?: Record<string, boolean>;
   navigationDefaultAccess?: 'Allow' | 'Deny';
   recordDataScopes?: Record<string, 'all' | 'descendants' | 'own'>;
-  fieldPermissions: Record<string, { read: boolean; edit: boolean; create?: boolean; delete?: boolean }>;
+  fieldPermissions: Record<string, { read: boolean; edit: boolean; create?: boolean; delete?: boolean; offline?: boolean }>;
 };
 
 export type PermissionSetGroupMetadata = {
@@ -912,7 +912,7 @@ export type PermissionSetGroupMetadata = {
   calculationStatus: 'Updated' | 'Updating' | 'Failed';
   lastCalculatedAt: string | null;
   mutedSystemPermissions: string[];
-  mutedObjectPermissions: Record<string, { read: boolean; create: boolean; edit: boolean; delete: boolean; viewAll: boolean; modifyAll: boolean }>;
+  mutedObjectPermissions: Record<string, { read: boolean; create: boolean; edit: boolean; delete: boolean; viewAll: boolean; modifyAll: boolean; offline?: boolean }>;
   mutedRecordTypePermissions: Record<string, boolean>;
   mutedAppPermissions?: Record<string, boolean>;
   mutedTabPermissions?: Record<string, boolean>;
@@ -927,11 +927,11 @@ export type ProfileMetadata = ProfilePolicyExtras & {
   description: string;
   isStandard: boolean;
   systemPermissions: string[];
-  objectPermissions: Record<string, { read: boolean; create: boolean; edit: boolean; delete: boolean; viewAll: boolean; modifyAll: boolean }>;
+  objectPermissions: Record<string, { read: boolean; create: boolean; edit: boolean; delete: boolean; viewAll: boolean; modifyAll: boolean; offline?: boolean }>;
   recordTypePermissions: Record<string, boolean>;
   appPermissions?: Record<string, boolean>;
   tabPermissions?: Record<string, boolean>;
-  fieldPermissions: Record<string, { read: boolean; edit: boolean; create?: boolean; delete?: boolean }>;
+  fieldPermissions: Record<string, { read: boolean; edit: boolean; create?: boolean; delete?: boolean; offline?: boolean }>;
 };
 
 export type UserMetadata = {

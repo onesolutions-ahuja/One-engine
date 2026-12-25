@@ -55,6 +55,12 @@ export type PolicySet=z.infer<typeof policySet>;
 export type Rule=z.infer<typeof rule>;
 export const objectActions=['read','create','edit','delete','viewAll','modifyAll'];
 export const fieldActions=['read','edit','create','delete'];
+/**
+ * Offline: may this Object or field be used with no internet? Yes unless a permission set says no,
+ * so only the "no" is stored. It is a rule on its own resource ("Offline:GiftCard"), never on the
+ * Object itself: a rule on the Object would change what a staff set gives (md_staff_allowed).
+ */
+export const OFFLINE_PREFIX='Offline:',OFFLINE_ACTION='use';
 export function grantRules(set:Pick<PolicySet,keyof typeof grants>):Rule[]{
  const rules=new Map<string,Rule>();
  const put=(resource:string,action:string,effect:'allow'|'deny')=>{
@@ -76,6 +82,7 @@ export function grantRules(set:Pick<PolicySet,keyof typeof grants>):Rule[]{
  for(const [resource,actions] of Object.entries(set.objectPermissions)){
   api.parse(resource);
   for(const [action,on] of Object.entries(actions)){
+   if(action==='offline'){if(!on)put(OFFLINE_PREFIX+resource,OFFLINE_ACTION,'deny');continue;}
    if(!objectActions.includes(action))throw Error('Invalid object permission');
    if(on||wildcard)put(resource,action,on?'allow':'deny');
   }
@@ -84,6 +91,7 @@ export function grantRules(set:Pick<PolicySet,keyof typeof grants>):Rule[]{
   if(resource.split('.').length!==2)throw Error('Invalid field permission');
   resource.split('.').forEach(part=>api.parse(part));
   for(const [action,on] of Object.entries(actions)){
+   if(action==='offline'){if(!on)put(OFFLINE_PREFIX+resource,OFFLINE_ACTION,'deny');continue;}
    if(!fieldActions.includes(action))throw Error('Invalid field permission');
    if(on||wildcard)put(resource,action,on?'allow':'deny');
   }
@@ -108,15 +116,18 @@ export function displayRules(rules:Rule[],objects:string[],fields:string[],types
  const allowed=(resource:string,action:string)=>!rules.some(r=>r.effect==='deny'&&
   (r.resource===resource||r.resource==='*')&&(r.action===action||r.action==='*'))&&
   (wildcard||rules.some(r=>r.effect==='allow'&&r.resource===resource&&(r.action===action||r.action==='*')));
+ const offline=(name:string)=>!rules.some(r=>r.effect==='deny'&&r.resource===OFFLINE_PREFIX+name);
  if(wildcard)data.systemPermissions.push('*:*');
  for(const token of Object.keys(systemPermissionBindings)){
   const r=toPermissionRule(token);if(allowed(r.resource,r.action))data.systemPermissions.push(token);
  }
- for(const name of objects){data.objectPermissions[name]=Object.fromEntries(objectActions.map(a=>[a,allowed(name,a)]));data.tabPermissions[name]=allowed('Tab:'+name,'read');}
- for(const name of fields)data.fieldPermissions[name]=Object.fromEntries(fieldActions.map(a=>[a,allowed(name,a)]));
+ for(const name of objects){data.objectPermissions[name]={...Object.fromEntries(objectActions.map(a=>[a,allowed(name,a)])),offline:offline(name)};data.tabPermissions[name]=allowed('Tab:'+name,'read');}
+ for(const name of fields)data.fieldPermissions[name]={...Object.fromEntries(fieldActions.map(a=>[a,allowed(name,a)])),offline:offline(name)};
  for(const name of types)data.recordTypePermissions[name]=allowed('RecordType:'+name,'read');
  for(const name of apps)data.appPermissions[name]=allowed('App:'+name,'read');
  for(const r of rules){
+  // Shown as the Offline tick of its Object or field.
+  if(r.resource.startsWith(OFFLINE_PREFIX))continue;
   if((r.resource.includes('*')||r.action==='*')&&!(r.resource==='*'&&r.action==='*'&&r.effect==='allow')){data.advancedRules.push(r);continue;}
   if(r.effect==='deny')data.deniedPermissions.push(toDisplayedPermission(r.resource,r.action));
   if(r.resource==='*'||objects.includes(r.resource)||fields.includes(r.resource))continue;

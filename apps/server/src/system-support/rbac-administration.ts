@@ -1,7 +1,7 @@
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {PoolClient} from 'pg';
 import {RbacEngine} from '../system-files/rbac-engine.js';
-import {snapshot,grantRules,type Snapshot,type Rule} from './rbac-contract.js';
+import {OFFLINE_PREFIX,snapshot,grantRules,type Snapshot,type Rule} from './rbac-contract.js';
 import {readRbac} from './rbac-description.js';
 import {validateRbac,groupMutes} from './rbac-validation.js';
 import {writeRbac} from './rbac-persistence.js';
@@ -111,7 +111,8 @@ export class RbacAdministration{
     const updated=[...next.permissionSets,...next.profiles].find(o=>o.id===p.id);
     if(!updated)continue;
     const desired=grantRules(updated);
-    for(const r of grantRules(p).filter(r=>r.effect==='deny')){
+    // The Offline tick gives no right: whoever manages permissions may switch it back on.
+    for(const r of grantRules(p).filter(r=>r.effect==='deny'&&!r.resource.startsWith(OFFLINE_PREFIX))){
      if(!desired.some(n=>stable(n)===stable(r)))newAllows.push({...r,effect:'allow'});
     }
    }
@@ -168,7 +169,7 @@ export class RbacAdministration{
    // Capture the actor's complete finite permission boundary, plus changed wildcard probes.
    // This catches indirect escalation through profiles, groups, hierarchy and removal of denies.
    await tx.query('CREATE TEMP TABLE md_rbac_actor_before(resource text,action text,allowed boolean,PRIMARY KEY(resource,action)) ON COMMIT DROP');
-   await tx.query("INSERT INTO md_rbac_actor_before SELECT DISTINCT resource,action,md_rbac_allowed($1,$2,resource,action) FROM (SELECT resource,action FROM md_permission_rules WHERE tenant_id=$1 UNION SELECT api_name,a FROM md_object_definitions CROSS JOIN unnest(ARRAY['read','create','edit','delete','viewAll','modifyAll']) a WHERE tenant_id=$1 UNION SELECT object_api||'.'||api_name,a FROM md_field_definitions CROSS JOIN unnest(ARRAY['read','create','edit','delete']) a WHERE tenant_id=$1 UNION SELECT 'RecordType:'||object_api||'.'||record_type_id,'read' FROM md_object_record_types WHERE tenant_id=$1 UNION SELECT 'App:'||api_name,'read' FROM md_tenant_app_metadata WHERE tenant_id=$1 UNION SELECT 'Tab:'||api_name,'read' FROM md_object_definitions WHERE tenant_id=$1 UNION SELECT 'Flow:'||api_name,'execute' FROM md_flow_definitions WHERE tenant_id=$1) checks",
+   await tx.query("INSERT INTO md_rbac_actor_before SELECT DISTINCT resource,action,md_rbac_allowed($1,$2,resource,action) FROM (SELECT resource,action FROM md_permission_rules WHERE tenant_id=$1 AND resource NOT LIKE 'Offline:%' UNION SELECT api_name,a FROM md_object_definitions CROSS JOIN unnest(ARRAY['read','create','edit','delete','viewAll','modifyAll']) a WHERE tenant_id=$1 UNION SELECT object_api||'.'||api_name,a FROM md_field_definitions CROSS JOIN unnest(ARRAY['read','create','edit','delete']) a WHERE tenant_id=$1 UNION SELECT 'RecordType:'||object_api||'.'||record_type_id,'read' FROM md_object_record_types WHERE tenant_id=$1 UNION SELECT 'App:'||api_name,'read' FROM md_tenant_app_metadata WHERE tenant_id=$1 UNION SELECT 'Tab:'||api_name,'read' FROM md_object_definitions WHERE tenant_id=$1 UNION SELECT 'Flow:'||api_name,'execute' FROM md_flow_definitions WHERE tenant_id=$1) checks",
     [tenant,actor]);
    for(const r of newAllows)await tx.query('INSERT INTO md_rbac_actor_before VALUES($3,$4,md_rbac_allowed($1,$2,$3,$4)) ON CONFLICT DO NOTHING',
     [tenant,actor,r.resource,r.action]);

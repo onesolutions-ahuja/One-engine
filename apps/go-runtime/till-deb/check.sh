@@ -6,7 +6,7 @@
 set -euo pipefail
 [ "${CI:-}" = true ] || { echo "only on a throwaway computer" >&2; exit 1; }
 deb=$(readlink -f "$1") pictures=$2
-mkdir -p "$pictures"
+mkdir -p "$pictures"; pictures=$(readlink -f "$pictures")
 failed=0
 check(){ local what=$1; shift; if "$@" >/tmp/check.out 2>&1; then echo "ok    $what"; else echo "FAIL  $what"; tail -5 /tmp/check.out; failed=1; fi; }
 within(){ local seconds=$1; shift; for _ in $(seq "$seconds"); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done; "$@"; }
@@ -37,6 +37,9 @@ check "Device settings may run its commands" sudo -u quidtill sudo -n /usr/bin/q
 check "and nothing else" bash -c '! sudo -u quidtill sudo -n /usr/bin/quidtill undo'
 check "Device settings answers the till" bash -c "curl -fsS -H 'X-Till: 1' http://127.0.0.1:8090/till-local/time | jq -e .zone"
 check "brightness can be set" bash -c "curl -fsS -H 'X-Till: 1' -H 'Content-Type: application/json' -d '{\"percent\":70}' http://127.0.0.1:8090/till-local/screen "
+started_with(){ local image; for image in /boot/initrd.img-*; do lsinitramfs "$image" 2>/dev/null || lsinitrd "$image"; done | grep "themes/quidtill/$1"; }
+check "the logo is in the start files" started_with logo.png
+check "and its script" started_with quidtill.script
 check "remote help runs" within 20 systemctl is-active rustdesk.service
 check "remote help has a number and this till's password" within 120 test -s /etc/quidtill/remote.json
 check "the pairing screen shows them" bash -c "curl -fsS http://127.0.0.1:8090/api/go/till-sync/status | jq -e '(.remoteId|length>=6) and (.remotePassword|length==10)'"
@@ -48,7 +51,13 @@ cd /tmp
 picture pairing 8
 # A touch on "Device settings", as a person would.
 sudo -u quidtill DISPLAY=:0 xdotool mousemove 683 668 click 1 || true
-picture settings 5
+on_screen(){ sudo -u quidtill DISPLAY=:0 xdotool search --onlyvisible --name "^$1\$"; }
+check "a touch on Device settings opens it" within 15 on_screen "Device settings"
+picture settings 3
+sudo -u quidtill DISPLAY=:0 xdotool mousemove 145 722 click 1 || true # Back to the till
+sleep 2
+check "Back to the till closes it" bash -c '! sudo -u quidtill DISPLAY=:0 xdotool search --onlyvisible --name "^Device settings\$"'
+check "and the till is still there" on_screen Quidtill
 systemctl restart rustdesk.service quidtill.service quidtill-server.service
 check "after a restart remote help is back with the same number" within 90 bash -c "timeout 10 rustdesk --get-id | grep -x '$before'"
 check "the till window is back" within 60 pgrep -u quidtill -f /opt/quidtill/electron/quidtill

@@ -101,6 +101,10 @@ func (server *Server) fillPageValues(ctx context.Context, request *http.Request,
 	if !deviceKeyPattern.MatchString(deviceKey) {
 		deviceKey = ""
 	}
+	// A till app is one device: the till it was linked to in Named Devices.
+	if own := server.tillDeviceKey(ctx, session); own != "" {
+		deviceKey = own
+	}
 	putValue(device, "Key", deviceKey)
 	putValue(device, "Ip", limitText(clientAddress(request), 64))
 	putValue(device, "Agent", limitText(request.UserAgent(), 255))

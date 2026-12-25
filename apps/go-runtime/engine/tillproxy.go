@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -137,6 +138,9 @@ func (till *tillSync) proxy() http.Handler {
 		}
 	}
 	forward.Transport = till.config.Client.Transport
+	if forward.Transport == nil {
+		forward.Transport = tillTransport()
+	}
 	forward.ModifyResponse = func(response *http.Response) error {
 		// The app runs on this computer's own address, over http: a cookie the
 		// platform marks for its https name would never come back.
@@ -340,4 +344,19 @@ VALUES ($1, $2, $3, now() + $4 * interval '1 second', $5, $6, $7)`,
 // tillProxies: /api/... that goes on to the platform (the till answers /api/go/ itself).
 func tillProxies(path string) bool {
 	return strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/api/go/")
+}
+
+// tillTransport: a till reaches the platform over IPv4 first. Shop lines
+// often carry an IPv6 route that connects and then drops (connection reset by
+// peer); IPv6 is tried only when IPv4 cannot connect at all.
+func tillTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if conn, err := dialer.DialContext(ctx, "tcp4", address); err == nil {
+			return conn, nil
+		}
+		return dialer.DialContext(ctx, network, address)
+	}
+	return transport
 }

@@ -195,6 +195,9 @@ WHERE code_hash = $1 AND expires_at > now() AND approved_at IS NULL`,
 	if err == nil && changed == 0 {
 		err = &Error{Code: CodeValidation, Message: "That code is not right or is too old. Look at the till's screen again."}
 	}
+	if err == nil {
+		err = server.giveTillDeviceKey(ctx, session, body.TillID)
+	}
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -246,7 +249,7 @@ type tillPairing struct {
 // key and returns it on Paired. The server then starts again as a till.
 func (server *Server) StartTillPairing(ctx context.Context, platform, keyFile string) <-chan TillKey {
 	pairing := &tillPairing{platform: strings.TrimRight(platform, "/"), keyFile: keyFile,
-		client: &http.Client{Timeout: 30 * time.Second}, paired: make(chan TillKey, 1)}
+		client: &http.Client{Timeout: 30 * time.Second, Transport: tillTransport()}, paired: make(chan TillKey, 1)}
 	server.pairing = pairing
 	go pairing.run(ctx)
 	return pairing.paired
@@ -377,4 +380,90 @@ async function look(){
 }
 look();
 </script></html>`, html.EscapeString(logo))
+}
+
+// giveTillDeviceKey: a till app is its own device. Its Named Device gets a
+// device key when it has none, so the app never asks "which till is this?"
+// and customer displays pair with it. A key the till already has is kept.
+func (server *Server) giveTillDeviceKey(ctx context.Context, session Session, tillID string) error {
+	record, err := server.services.Records.Get(ctx, session, tillObject, tillID)
+	if err != nil {
+		return err
+	}
+	if deviceKeyPattern.MatchString(toText(record["DeviceId"])) {
+		return nil
+	}
+	if _, err := server.services.Records.Update(ctx, session, tillObject, tillID, map[string]Value{"DeviceId": "till-app-" + tillID}, UpdateOptions{}); err != nil {
+		// Linking still works; the app then asks which till it is, as in a browser.
+		log.Printf("till: no device key for %s: %v", tillID, err)
+	}
+	return nil
+}
+
+// tillDeviceKey (till): this till's device key, "" when it is not a till app
+// or its Named Device has none yet.
+func (server *Server) tillDeviceKey(ctx context.Context, session Session) string {
+	if server.till == nil {
+		return ""
+	}
+	id := server.till.thisTill()
+	if id == "" {
+		return ""
+	}
+	record, err := server.services.Records.Get(ctx, session, tillObject, id)
+	if err != nil {
+		return ""
+	}
+	if key := toText(record["DeviceId"]); deviceKeyPattern.MatchString(key) {
+		return key
+	}
+	return ""
+}
+
+var pairDisplayPage = regexp.MustCompile(`PAIRDISPLAY\(\s*\\?"?([A-Za-z][A-Za-z0-9_]{0,79})`)
+
+// handleTillPairDisplay (till): the till's own second screen is paired with
+// the till by itself, showing the page the app's PAIRDISPLAY shows. The
+// till window calls this with the cashier's sign-in and the code the second
+// screen shows; no one types it.
+func (server *Server) handleTillPairDisplay(writer http.ResponseWriter, request *http.Request, session Session) {
+	ctx := request.Context()
+	var body struct {
+		Code string `json:"code"`
+		App  string `json:"app"`
+	}
+	if err := readJSON(request, &body); err != nil || server.till == nil {
+		writeError(writer, &Error{Code: CodeValidation, Message: "Only a till app pairs its own screen"})
+		return
+	}
+	pkg := server.loader.currentByAPIFold(session.tenantID, body.App)
+	if pkg == nil {
+		writeError(writer, &Error{Code: CodeNotFound, Message: "App package is not published"})
+		return
+	}
+	page := ""
+	for _, name := range []string{"live.json", "ui.json", "functions.json"} {
+		if content, err := os.ReadFile(filepath.Join(pkg.dir, name)); err == nil {
+			if match := pairDisplayPage.FindSubmatch(content); match != nil {
+				page = string(match[1])
+				break
+			}
+		}
+	}
+	if page == "" {
+		writeError(writer, &Error{Code: CodeValidation, Message: "The app has no customer display page (PAIRDISPLAY)"})
+		return
+	}
+	device, err := server.core.pairingDeviceFor(ctx, session, server.tillDeviceKey(ctx, session))
+	if err != nil {
+		writePairingError(writer, err)
+		return
+	}
+	bearer := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
+	screen, err := server.core.screenApprove(ctx, session, server.core.sessionMFA(ctx, bearer), body.Code, device, pkg.app.AppID, page, "Customer display")
+	if err != nil {
+		writePairingError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, screen)
 }

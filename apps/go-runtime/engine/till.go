@@ -86,6 +86,7 @@ type tillSync struct {
 	waitingVersions int
 	tenant          string
 	unknownTokens   sync.Map // sign-ins the platform does not know, not asked again for a while
+	tillRecord      string   // the Named Device this till is (from the platform)
 }
 
 // TillStatus is what the till's own screen may show.
@@ -114,7 +115,7 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 		config.Every = time.Second
 	}
 	if config.Client == nil {
-		config.Client = &http.Client{Timeout: 2 * time.Minute}
+		config.Client = &http.Client{Timeout: 2 * time.Minute, Transport: tillTransport()}
 	}
 	config.Platform = strings.TrimRight(config.Platform, "/")
 	till := &tillSync{config: config, core: server.core, database: server.database, state: TillStatus{Till: true, Paired: true, App: config.App},
@@ -238,7 +239,18 @@ func (till *tillSync) prepare(ctx context.Context) error {
 		return err
 	}
 	till.state.Ready = ready
+	var record string
+	if found, _ := till.load(ctx, "till", &record); found {
+		till.tillRecord = record
+	}
 	return nil
+}
+
+// thisTill: the Named Device this till is; "" until the platform has said.
+func (till *tillSync) thisTill() string {
+	till.stateMu.Lock()
+	defer till.stateMu.Unlock()
+	return till.tillRecord
 }
 
 func (till *tillSync) load(ctx context.Context, key string, target any) (bool, error) {

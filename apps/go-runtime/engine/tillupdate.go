@@ -51,6 +51,7 @@ type tillRuntime struct {
 }
 
 type tillAppsAnswer struct {
+	TillID  string           `json:"tillId"` // the till (Named Device) this is
 	Apps    []tillAppVersion `json:"apps"`
 	Runtime *tillRuntime     `json:"runtime,omitempty"`
 }
@@ -139,7 +140,7 @@ func (core *engineCore) tillApps(ctx context.Context, link tillLink, request *ht
 			settings[rowString(row, "app")] = row
 		}
 	}
-	answer := tillAppsAnswer{Apps: []tillAppVersion{}}
+	answer := tillAppsAnswer{TillID: link.tillID, Apps: []tillAppVersion{}}
 	for _, pkg := range core.loader.all() {
 		if pkg.app.TenantID != link.tenantID {
 			continue
@@ -240,6 +241,12 @@ func (till *tillSync) update(ctx context.Context) error {
 	var answer tillAppsAnswer
 	if err := till.ask(ctx, "apps", map[string]string{"os": runtime.GOOS, "arch": runtime.GOARCH}, &answer); err != nil {
 		return err
+	}
+	if answer.TillID != "" {
+		till.stateMu.Lock()
+		till.tillRecord = answer.TillID
+		till.stateMu.Unlock()
+		_ = keepTillState(ctx, till.database, "till", answer.TillID)
 	}
 	waiting, switched := 0, false
 	var firstErr error

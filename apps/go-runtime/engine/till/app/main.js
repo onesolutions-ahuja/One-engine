@@ -56,21 +56,39 @@ async function open() {
     choose(details.deviceList[0]?.deviceId);
   });
 
+  // The main screen is the one the system calls primary; the customer display goes on another.
+  const primary = screen.getPrimaryDisplay();
   const window = new BrowserWindow({
-    fullscreen: true, kiosk: true, frame: false, autoHideMenuBar: true, backgroundColor: '#ffffff', show: false,
+    ...primary.bounds, frame: false, autoHideMenuBar: true, backgroundColor: '#ffffff', show: false,
     webPreferences: {contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false},
   });
   window.webContents.on('select-bluetooth-device', (event, list, choose) => {
     event.preventDefault();
     if (list.length) choose(list[0].deviceId);
   });
-  window.once('ready-to-show', () => window.show());
+  // A window is put on its screen first and made full screen there afterwards:
+  // a window made full screen before it is shown opens on whichever screen the system picks.
+  const fill = (win, display) => {
+    win.setBounds(display.bounds);
+    win.setFullScreen(true);
+    win.setKiosk(true);
+  };
+  window.once('ready-to-show', () => { window.show(); fill(window, primary); });
   // Only the app: a link elsewhere does nothing, and no other windows open.
   window.webContents.on('will-navigate', (event, url) => { if (!mine(url)) event.preventDefault(); });
   window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
   window.webContents.on('render-process-gone', () => window.reload());
   window.webContents.setVisualZoomLevelLimits(1, 1);
-  window.webContents.on('dom-ready', () => { window.webContents.executeJavaScript(keyboard).catch(() => {}); });
+  window.webContents.on('dom-ready', () => {
+    try { window.webContents.executeJavaScript(keyboard).catch(() => {}); } catch { /* the page went away */ }
+  });
+  // The cashier's sign-in, as the till window sends it: used to pair the till's own second screen.
+  let bearer = '';
+  devices.webRequest.onBeforeSendHeaders({urls: [own + '/api/*']}, (details, done) => {
+    const auth = details.requestHeaders.Authorization || details.requestHeaders.authorization;
+    if (details.webContentsId === window.webContents.id && /^Bearer [A-Za-z0-9_-]+$/.test(auth || '')) bearer = auth;
+    done({requestHeaders: details.requestHeaders});
+  });
 
   // The till's server starts at the same time; wait for it. A new till shows
   // its pairing code first, and the app once it is linked and has the shop.
@@ -80,23 +98,36 @@ async function open() {
     await window.loadURL(pairPage).catch(() => {});
     while (!(now = await status()) || !now.paired || !now.ready) await wait(1000);
   }
+  // A new till downloads the app after the first copy: wait until its page is there.
+  const appReady = async () => {
+    try { return (await fetch(appPage(now.app), {method: 'HEAD', signal: AbortSignal.timeout(3000)})).ok; }
+    catch { return false; }
+  };
+  if (!(await appReady())) {
+    await window.loadURL(pairPage).catch(() => {});
+    while (!(await appReady())) await wait(2000);
+  }
   await window.loadURL(appPage(now.app)).catch(() => {});
   // A till with a second screen: the customer display opens there. It shows a
   // code the first time; the app pairs it (PAIRDISPLAY), as any customer screen.
   const displayPage = appPage(now.app) + 'display';
   let customer = null;
   const openCustomer = () => {
-    const main = screen.getDisplayMatching(window.getBounds());
+    const main = screen.getPrimaryDisplay();
     const other = screen.getAllDisplays().find((display) => display.id !== main.id);
     if (!other || (customer && !customer.isDestroyed())) return;
     customer = new BrowserWindow({
-      x: other.bounds.x, y: other.bounds.y, width: other.bounds.width, height: other.bounds.height,
-      fullscreen: true, kiosk: true, frame: false, autoHideMenuBar: true, backgroundColor: '#ffffff', focusable: false,
+      ...other.bounds, frame: false, autoHideMenuBar: true, backgroundColor: '#ffffff', focusable: false, show: false,
       webPreferences: {contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false},
     });
     customer.webContents.on('will-navigate', (event, url) => { if (!mine(url)) event.preventDefault(); });
     customer.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
     customer.webContents.on('render-process-gone', () => customer.reload());
+    customer.once('ready-to-show', () => {
+      customer.showInactive();
+      fill(customer, other);
+      window.focus(); // the cashier's screen keeps the keyboard and the touches
+    });
     customer.loadURL(displayPage).catch(() => {});
   };
   openCustomer();
@@ -107,8 +138,23 @@ async function open() {
   // and a newly switched version of the app, taken when nobody is touching the screen.
   let lastTouch = Date.now(), seen = null;
   window.webContents.on('input-event', () => { lastTouch = Date.now(); });
+  // The second screen shows a pairing code the first time: the till pairs it
+  // with itself once the cashier has signed in. It stays paired after that.
+  let triedCode = '';
+  const pairCustomer = async () => {
+    if (!customer || customer.isDestroyed() || !bearer || !/\/display$/.test(new URL(customer.webContents.getURL() || own).pathname)) return;
+    let code = '';
+    try { code = await customer.webContents.executeJavaScript("document.querySelector('.paired-screen-code')?.textContent||''"); } catch { return; }
+    if (!/^\d{4}$/.test(code) || code === triedCode) return;
+    triedCode = code;
+    try {
+      await fetch(own + '/api/go/till-sync/pair-display', {method: 'POST', signal: AbortSignal.timeout(10000),
+        headers: {'Content-Type': 'application/json', Authorization: bearer}, body: JSON.stringify({code, app: now.app})});
+    } catch { triedCode = ''; }
+  };
   for (;;) {
     await wait(3000);
+    await pairCustomer();
     now = await status();
     if (!now) continue;
     await window.webContents.executeJavaScript('window.__uneOffline=' + (now.online ? 'false' : 'true')).catch(() => {});

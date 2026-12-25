@@ -436,6 +436,20 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    // The UI's icons come from the platform (the dock and buttons show them).
    const icon=await fetch(linked.base+'/smart-icons/lock.svg');
    assert.equal(icon.status,200);assert.equal(await icon.text(),'<svg id="lock"/>');
+   // Once here, the till shows its own copy: a page opens without waiting for the platform.
+   const asked=mainCalls.filter(call=>call==='GET /smart-icons/lock.svg').length;
+   assert.equal(await (await fetch(linked.base+'/smart-icons/lock.svg')).text(),'<svg id="lock"/>');
+   assert.equal(mainCalls.filter(call=>call==='GET /smart-icons/lock.svg').length,asked);
+   // Live changes come from the till itself: a sale saved here is told at once (the customer screen follows it).
+   const stop=new AbortController(),live=await fetch(linked.base+'/api/live-changes',{headers:{authorization:'Bearer '+cashierP},signal:stop.signal});
+   assert.equal(live.status,200);
+   const reader=live.body!.getReader(),decoder=new TextDecoder();let heard='';
+   const hear=async(what:string)=>{const from=Date.now();while(!heard.includes(what)){if(Date.now()-from>20_000)throw Error('not heard: '+what+' in '+heard);const {value,done}=await reader.read();if(done)throw Error('stream ended');heard+=decoder.decode(value);}};
+   await hear('event: ready');
+   const sold=await ask(linked.base,cashierP,'POST','/api/go/ui/records/Sale',{Name:'Heard at once'});
+   assert.equal(sold.status<300,true,JSON.stringify(sold.body));
+   await hear('"object":"Sale"');
+   stop.abort();
   });
  }catch(error){console.log(log.slice(-4000));throw error;}
  finally{

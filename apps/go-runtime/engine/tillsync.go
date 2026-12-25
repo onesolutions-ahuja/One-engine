@@ -166,6 +166,14 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 			server.till.whoAsks(request) // copies a sign-in made on the platform
 			tillCurrent(writer, request)
 		})
+		// Live changes come from the till itself: a sale saved here reaches the
+		// customer screen and every page at once, not after a trip to the platform.
+		// Platform changes copied in say so here too (tillNoteFunction).
+		liveHere := server.requireSession(server.uiLive)
+		mux.HandleFunc("GET /api/live-changes", func(writer http.ResponseWriter, request *http.Request) {
+			server.till.whoAsks(request) // copies a sign-in made on the platform
+			liveHere(writer, request)
+		})
 		// The shared UI's own files that the platform serves beside every app
 		// (icons, fonts): from the platform, and kept for when there is no internet.
 		for _, path := range []string{"/smart-icons/{path...}", "/fonts/{path...}", "/frontend-release.json"} {

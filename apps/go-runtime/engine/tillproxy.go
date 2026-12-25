@@ -199,8 +199,37 @@ func (till *tillSync) proxy() http.Handler {
 			request.Body = io.NopCloser(bytes.NewReader(body))
 			request = request.WithContext(context.WithValue(request.Context(), renewalBodyKey{}, body))
 		}
+		if request.Method == http.MethodGet && keptFirst(request.URL.Path) && till.servedKept(writer, request) {
+			return
+		}
 		forward.ServeHTTP(writer, request)
 	})
+}
+
+// keptFirst: files that do not change once made (pictures, icons, fonts).
+// The till shows its own copy at once instead of fetching it from the
+// platform each time a page opens.
+func keptFirst(path string) bool {
+	return strings.HasPrefix(path, "/api/media-assets/") || strings.HasPrefix(path, "/smart-icons/") || strings.HasPrefix(path, "/fonts/")
+}
+
+// tillKeptFor: a kept picture is asked for again after this long.
+const tillKeptFor = 24 * time.Hour
+
+// servedKept writes the till's own copy when it has a recent one.
+func (till *tillSync) servedKept(writer http.ResponseWriter, request *http.Request) bool {
+	rows, err := till.database.query(request.Context(), `SELECT content_type, body FROM till_answers
+WHERE who = $1 AND key = $2 AND at > now() - $3 * interval '1 second'`,
+		till.whoAsks(request), request.URL.RequestURI(), int64(tillKeptFor.Seconds()))
+	if err != nil || len(rows) == 0 {
+		return false
+	}
+	body, _ := rows[0]["body"].([]byte)
+	writer.Header().Set("Content-Type", rowString(rows[0], "content_type"))
+	writer.Header().Set("Cache-Control", "private, max-age=3600")
+	writer.WriteHeader(http.StatusOK)
+	_, _ = writer.Write(body)
+	return true
 }
 
 type renewalBodyKey struct{}

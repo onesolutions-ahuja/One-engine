@@ -96,6 +96,7 @@ type TillStatus struct {
 	Waiting     int        `json:"waiting"`     // saves not sent yet
 	Attention   int        `json:"attention"`   // saves the platform refused
 	NewVersions int        `json:"newVersions"` // downloaded, waiting for the update time (or updates are off)
+	Switched    int        `json:"switched"`    // versions taken since the server started: the window reloads
 	LastSync    *time.Time `json:"lastSync,omitempty"`
 	Error       string     `json:"error,omitempty"`
 }

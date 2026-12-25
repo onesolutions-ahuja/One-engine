@@ -1,0 +1,8 @@
+{
+  "name": "quidtill",
+  "productName": "Quidtill",
+  "version": "1.0.0",
+  "description": "Quidtill till window",
+  "main": "main.js",
+  "private": true
+}

@@ -1,0 +1,551 @@
+# shellcheck shell=bash disable=SC2154
+# Quidtill till app. The platform made this file for one till (the lines above).
+#
+#   curl -fsSL <link from Named Devices> | sudo bash      set the till up (one time; the link works once)
+#   sudo quidtill remote                                  turn on remote control
+#   sudo quidtill claude                                  let Claude check and fix this till
+#   sudo quidtill undo                                    put the normal desktop back
+#   quidtill help                                         every command
+#
+# What it sets up: the till's own database (PostgreSQL), the till's own server
+# (it keeps the database in step with the platform and works with no internet),
+# the Quidtill window, the Quidtill logo while Linux starts, and switches off
+# what a till never uses. Updates come by themselves (App Studio > Updates).
+set -euo pipefail
+
+ELECTRON_VERSION=45.8.2
+KIOSK=quidtill
+CARE=tillcare
+OPT=/opt/quidtill
+LIB=/usr/local/lib/quidtill
+STATE=/var/lib/quidtill
+ETC=/etc/quidtill
+THEME=/usr/share/plymouth/themes/quidtill
+XORG_SNIP=/etc/X11/xorg.conf.d/90-quidtill.conf
+PORT=8090
+
+# Things a till never uses. Nothing is removed: each is switched off and `undo` switches it back on.
+# Kept on purpose: network, Wi-Fi, Bluetooth, USB, sound, printing (cups), clock sync, firewall, SSH.
+OFF_LIST="
+ModemManager.service|mobile modems; it also grabs serial ports that printers, drawers and scales use
+brltty.service|braille displays; it also grabs USB-serial adapters
+brltty-udev.service|braille displays
+cups-browsed.service|searching for other people's printers (printing itself stays on)
+whoopsie.service|crash reports to Ubuntu
+apport.service|crash pop-ups
+kerneloops.service|crash reports
+motd-news.timer|news shown at login
+ua-timer.timer|Ubuntu Pro adverts
+packagekit.service|software-store updates in the background
+fwupd-refresh.timer|firmware checks
+geoclue.service|location
+snapd.service|snap store updates in the background
+apt-daily.timer|updates during trading (moved to 04:00)
+apt-daily-upgrade.timer|updates during trading (moved to 04:00)
+NetworkManager-wait-online.service|waiting for the internet before starting
+systemd-networkd-wait-online.service|waiting for the internet before starting
+"
+SLEEP_LIST="sleep.target suspend.target hibernate.target hybrid-sleep.target"
+
+say(){ printf '\n\033[1m%s\033[0m\n' "$*"; }
+ok(){ printf '  ok    %s\n' "$*"; }
+bad(){ printf '  FIX   %s\n' "$*"; }
+note(){ printf '        %s\n' "$*"; }
+die(){ printf '\nStopped: %s\n' "$*" >&2; exit 1; }
+root(){ [ "$(id -u)" = 0 ] || die "put sudo in front: sudo quidtill ${1:-}"; }
+unit_exists(){ [ -n "$(systemctl list-unit-files --no-legend "$1" 2>/dev/null)" ]; }
+os_ok(){
+  [ -r /etc/os-release ] || return 1
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  case " ${ID:-} ${ID_LIKE:-} " in *" debian "*|*" ubuntu "*) ;; *) return 1;; esac
+  command -v apt-get >/dev/null && command -v systemctl >/dev/null
+}
+envval(){ sed -n "s/^$1=//p" "$ETC/till.env" 2>/dev/null | head -1 | sed "s/^'\(.*\)'$/\1/"; }
+
+# ---------------------------------------------------------------- install
+step_packages(){
+  say "1/7 Programs"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends xserver-xorg xserver-xorg-legacy xinit xauth x11-xserver-utils openbox \
+    unclutter-xfixes plymouth plymouth-themes libpam-systemd dbus-user-session curl ca-certificates unzip jq \
+    postgresql unattended-upgrades x11vnc tmux sudo \
+    libnss3 libgbm1 libgtk-3-0 libxss1 libasound2t64 libdrm2 libxkbcommon0 libxshmfence1 libcups2 libsecret-1-0 >/dev/null 2>&1 ||
+  apt-get install -y -qq --no-install-recommends xserver-xorg xserver-xorg-legacy xinit xauth x11-xserver-utils openbox \
+    unclutter-xfixes plymouth plymouth-themes libpam-systemd dbus-user-session curl ca-certificates unzip jq \
+    postgresql unattended-upgrades x11vnc tmux sudo \
+    libnss3 libgbm1 libgtk-3-0 libxss1 libasound2 libdrm2 libxkbcommon0 libxshmfence1 libcups2 libsecret-1-0 >/dev/null
+  ok "programs in place"
+}
+step_user(){
+  id "$KIOSK" >/dev/null 2>&1 || useradd -m -s /bin/bash -c "Quidtill till" "$KIOSK"
+  passwd -l "$KIOSK" >/dev/null
+  local g
+  for g in video audio input render dialout lp plugdev bluetooth; do getent group "$g" >/dev/null && usermod -aG "$g" "$KIOSK"; done
+  mkdir -p "$OPT" "$LIB" "$STATE/apps" "$ETC"
+}
+step_database(){
+  say "2/7 The till's own database"
+  systemctl enable --now postgresql >/dev/null 2>&1 || true
+  local conf
+  conf=$(sudo -u postgres psql -tAc 'SHOW config_file' 2>/dev/null) || die "PostgreSQL did not start"
+  # Small and quick on a till: enough memory for the shop's products and two years of sales.
+  cat >"$(dirname "$conf")/conf.d/90-quidtill.conf" <<'P'
+listen_addresses = ''
+shared_buffers = 256MB
+effective_cache_size = 768MB
+work_mem = 8MB
+maintenance_work_mem = 128MB
+synchronous_commit = on
+max_connections = 40
+P
+  systemctl restart postgresql
+  sudo -u postgres psql -qtAc "SELECT 1 FROM pg_roles WHERE rolname='$KIOSK'" | grep -q 1 ||
+    sudo -u postgres psql -qc "CREATE ROLE $KIOSK LOGIN SUPERUSER"
+  sudo -u postgres psql -qtAc "SELECT 1 FROM pg_database WHERE datname='$KIOSK'" | grep -q 1 ||
+    sudo -u postgres createdb -O "$KIOSK" "$KIOSK"
+  ok "database ready (only this till can reach it)"
+}
+step_server(){
+  say "3/7 The till's own server"
+  local arch
+  case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) die "this kind of computer ($(uname -m)) is not supported";; esac
+  local answer
+  answer=$(curl -fsS -m 60 -H "Authorization: Till $TOKEN" -H 'Content-Type: application/json' \
+    -d "{\"os\":\"linux\",\"arch\":\"$arch\"}" "$PLATFORM/api/go/till-sync/apps") || die "the platform did not answer. Check the internet and run the link again."
+  [ "$(printf '%s' "$answer" | jq -r '.runtime.sha256 // empty')" != "" ] || die "the platform runs on a different kind of computer than this till ($arch). Tell Claude."
+  if [ ! -x "$OPT/go-runtime" ] || [ "$(sha256sum "$OPT/go-runtime" | cut -d' ' -f1)" != "$(printf '%s' "$answer" | jq -r .runtime.sha256)" ]; then
+    curl -fsS -m 600 -H "Authorization: Till $TOKEN" -H 'Content-Type: application/json' -d '{"runtime":true}' \
+      -o "$OPT/go-runtime.new" "$PLATFORM/api/go/till-sync/file" || die "the till's server could not be downloaded. Run the link again."
+    [ "$(sha256sum "$OPT/go-runtime.new" | cut -d' ' -f1)" = "$(printf '%s' "$answer" | jq -r .runtime.sha256)" ] || die "the download was damaged. Run the link again."
+    chmod 755 "$OPT/go-runtime.new"; mv "$OPT/go-runtime.new" "$OPT/go-runtime"
+  fi
+  umask 077
+  cat >"$ETC/till.env" <<ENV
+TILL_PLATFORM='$PLATFORM'
+TILL_TOKEN='$TOKEN'
+TILL_APP='$TILL_APP'
+DATABASE_URL='postgres:///$KIOSK?host=/var/run/postgresql'
+GO_PUBLISH_ROOT='$STATE/apps'
+PORT='$PORT'
+GO_ENV=production
+ENV
+  umask 022
+  chown root:"$KIOSK" "$ETC/till.env"; chmod 640 "$ETC/till.env"
+  # The server replaces itself when it updates, so it owns its folder.
+  chown -R "$KIOSK:$KIOSK" "$OPT" "$STATE"
+  cat >/etc/systemd/system/quidtill-server.service <<UNIT
+[Unit]
+Description=Quidtill till server (own database, works with no internet)
+After=postgresql.service network.target
+Wants=postgresql.service
+StartLimitIntervalSec=0
+
+[Service]
+User=$KIOSK
+EnvironmentFile=$ETC/till.env
+ExecStart=$OPT/go-runtime
+Restart=always
+RestartSec=2
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now quidtill-server.service >/dev/null 2>&1
+  local n=0
+  until curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$PORT/healthz"; do
+    n=$((n+1)); [ "$n" -lt 60 ] || die "the till's server did not start. Run: sudo quidtill logs"
+    sleep 1
+  done
+  ok "server running"
+  say "   First copy of the shop (products, prices, people). Big shops take a few minutes."
+  n=0
+  until [ "$(curl -fsS -m 3 "http://127.0.0.1:$PORT/api/go/till-sync/status" | jq -r .ready 2>/dev/null)" = true ]; do
+    n=$((n+1)); [ $((n % 15)) -ne 0 ] || note "still copying..."
+    [ "$n" -lt 1800 ] || die "the first copy did not finish. Run: sudo quidtill logs"
+    sleep 2
+  done
+  ok "the shop is on this till"
+}
+step_window(){
+  say "4/7 The Quidtill window"
+  local arch=x64
+  [ "$(uname -m)" = aarch64 ] && arch=arm64
+  if [ "$(cat "$OPT/electron/version" 2>/dev/null)" != "v$ELECTRON_VERSION" ]; then
+    local zip; zip=$(mktemp --suffix=.zip)
+    curl -fsSL -m 900 -o "$zip" "https://github.com/electron/electron/releases/download/v$ELECTRON_VERSION/electron-v$ELECTRON_VERSION-linux-$arch.zip" ||
+      die "the window program could not be downloaded. Run the link again."
+    rm -rf "$OPT/electron.new"; mkdir -p "$OPT/electron.new"; unzip -q "$zip" -d "$OPT/electron.new"; rm -f "$zip"
+    rm -rf "$OPT/electron"; mv "$OPT/electron.new" "$OPT/electron"
+  fi
+  mkdir -p "$OPT/electron/resources/app"
+  app_main_js | base64 -d >"$OPT/electron/resources/app/main.js"
+  app_package_json | base64 -d >"$OPT/electron/resources/app/package.json"
+  mv -f "$OPT/electron/electron" "$OPT/electron/quidtill" 2>/dev/null || true
+  chown -R "$KIOSK:$KIOSK" "$OPT"
+  # The window program's own sandbox needs this one file to belong to root.
+  chown root:root "$OPT/electron/chrome-sandbox"; chmod 4755 "$OPT/electron/chrome-sandbox"
+  logo_png | base64 -d >"$LIB/logo.png"
+
+  cat >"$LIB/session" <<SESSION
+#!/bin/bash
+# Runs as the till user inside the till's own screen. Opens the window again if it ever closes.
+xset s off; xset s noblank; xset -dpms
+xsetroot -solid white
+unclutter --timeout 2 --fork 2>/dev/null
+openbox --config-file $LIB/openbox.xml &
+while true; do
+  $OPT/electron/quidtill --class=Quidtill 2>>"\$HOME/window.log" || true
+  sleep 1
+done
+SESSION
+  chmod 755 "$LIB/session"
+  # No menus, no window keys: Alt+F4, Alt+Tab and right-click on the background do nothing.
+  cat >"$LIB/openbox.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+ <keyboard></keyboard>
+ <mouse><context name="Client"><mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind></context></mouse>
+ <applications><application type="normal"><decor>no</decor></application></applications>
+</openbox_config>
+XML
+  # USB receipt printers and serial adapters: the till user may open them.
+  cat >/etc/udev/rules.d/90-quidtill.rules <<'R'
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", MODE="0660", GROUP="plugdev"
+KERNEL=="ttyUSB*|ttyACM*", MODE="0660", GROUP="dialout"
+R
+  udevadm control --reload-rules 2>/dev/null || true
+  mkdir -p /etc/X11/xorg.conf.d
+  cat >"$XORG_SNIP" <<'X'
+Section "ServerFlags"
+  Option "DontZap" "true"
+  Option "BlankTime" "0"
+  Option "StandbyTime" "0"
+  Option "SuspendTime" "0"
+  Option "OffTime" "0"
+EndSection
+X
+  [ -e "$STATE/Xwrapper.config" ] || cp /etc/X11/Xwrapper.config "$STATE/Xwrapper.config" 2>/dev/null || true
+  printf 'allowed_users=anybody\nneeds_root_rights=yes\n' >/etc/X11/Xwrapper.config
+  cat >/etc/systemd/system/quidtill.service <<UNIT
+[Unit]
+Description=Quidtill till window
+After=systemd-user-sessions.service plymouth-quit.service getty@tty1.service quidtill-server.service
+Wants=quidtill-server.service
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=0
+
+[Service]
+User=$KIOSK
+WorkingDirectory=~
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=x11 XDG_SEAT=seat0 XDG_VTNR=1
+ExecStartPre=+-/usr/bin/plymouth quit --retain-splash
+ExecStart=/usr/bin/startx $LIB/session -- /usr/bin/X :0 vt1 -keeptty -nolisten tcp -background none
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  ok "window ready"
+}
+step_logo(){
+  say "5/7 Quidtill logo while Linux starts"
+  mkdir -p "$THEME"
+  cp "$LIB/logo.png" "$THEME/logo.png"
+  cat >"$THEME/quidtill.plymouth" <<P
+[Plymouth Theme]
+Name=Quidtill
+Description=Quidtill logo while the till starts
+ModuleName=script
+
+[script]
+ImageDir=$THEME
+ScriptFile=$THEME/quidtill.script
+P
+  cat >"$THEME/quidtill.script" <<'P'
+Window.SetBackgroundTopColor(1, 1, 1);
+Window.SetBackgroundBottomColor(1, 1, 1);
+logo.original = Image("logo.png");
+width = Window.GetWidth() * 0.6;
+if (width > 720) width = 720;
+logo.image = logo.original.Scale(width, width * logo.original.GetHeight() / logo.original.GetWidth());
+logo.sprite = Sprite(logo.image);
+logo.sprite.SetX(Window.GetX() + Window.GetWidth() / 2 - logo.image.GetWidth() / 2);
+logo.sprite.SetY(Window.GetY() + Window.GetHeight() / 2 - logo.image.GetHeight() / 2);
+P
+  if [ ! -e "$STATE/plymouth" ]; then readlink -f /usr/share/plymouth/themes/default.plymouth >"$STATE/plymouth" 2>/dev/null || true; fi
+  if [ -e /etc/alternatives/default.plymouth ]; then
+    update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth "$THEME/quidtill.plymouth" 200 >/dev/null
+    update-alternatives --set default.plymouth "$THEME/quidtill.plymouth" >/dev/null
+  elif command -v plymouth-set-default-theme >/dev/null; then plymouth-set-default-theme quidtill
+  fi
+  if [ -d /etc/default ] && command -v update-grub >/dev/null; then
+    mkdir -p /etc/default/grub.d
+    # After a power cut Ubuntu would otherwise wait 30 seconds at a menu.
+    cat >/etc/default/grub.d/99-quidtill.cfg <<'G'
+GRUB_TIMEOUT_STYLE=hidden
+GRUB_TIMEOUT=1
+GRUB_RECORDFAIL_TIMEOUT=1
+GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT quiet splash loglevel=3 vt.global_cursor_default=0"
+G
+    update-grub >/dev/null 2>&1 || bad "start menu not updated (the till still works)"
+  fi
+  if command -v update-initramfs >/dev/null; then update-initramfs -u >/dev/null 2>&1 || bad "start picture not updated (the till still works)"; fi
+  ok "logo set"
+}
+step_extras_off(){
+  say "6/7 Extras off"
+  [ -e "$STATE/units" ] || : >"$STATE/units"
+  local u why
+  while IFS='|' read -r u why; do
+    [ -n "$u" ] && unit_exists "$u" || continue
+    case "$(systemctl is-enabled "$u" 2>/dev/null || true)" in masked|disabled) continue;; esac
+    grep -qxF "$u" "$STATE/units" || echo "$u" >>"$STATE/units"
+    systemctl stop "$u" 2>/dev/null || true
+    systemctl disable "$u" >/dev/null 2>&1 || true
+    systemctl mask "$u" >/dev/null 2>&1 || true
+    ok "$u - $why"
+  done <<<"$OFF_LIST"
+  # shellcheck disable=SC2086
+  systemctl mask $SLEEP_LIST ctrl-alt-del.target >/dev/null 2>&1 || true
+  ok "sleep and Ctrl+Alt+Del"
+  # Linux security updates stay on, at night; the till never restarts by itself.
+  cat >/etc/systemd/system/quidtill-os-update.service <<'UNIT'
+[Unit]
+Description=Quidtill nightly Linux security updates
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/bin/apt-get update -qq
+ExecStart=/usr/bin/unattended-upgrade
+UNIT
+  cat >/etc/systemd/system/quidtill-os-update.timer <<'UNIT'
+[Unit]
+Description=Quidtill nightly Linux security updates
+[Timer]
+OnCalendar=*-*-* 04:00
+RandomizedDelaySec=20m
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+  printf 'Unattended-Upgrade::Automatic-Reboot "false";\n' >/etc/apt/apt.conf.d/90-quidtill
+  systemctl enable quidtill-os-update.timer >/dev/null 2>&1
+  ok "Linux security updates at 04:00"
+}
+step_start_at_boot(){
+  say "7/7 The till opens when it is switched on"
+  [ -e "$STATE/target" ] || systemctl get-default >"$STATE/target"
+  systemctl set-default multi-user.target >/dev/null 2>&1
+  systemctl enable quidtill.service >/dev/null 2>&1
+  # The everyday commands, without the till's key (that stays in $ETC/till.env only).
+  if [ "$(readlink -f "$0")" != /usr/local/bin/quidtill ]; then
+    sed '/^# >>> this till$/,/^# <<< this till$/d' "$0" >/usr/local/bin/quidtill; chmod 755 /usr/local/bin/quidtill
+  fi
+  ok "the desktop is kept but no longer starts"
+}
+cmd_install(){
+  root install
+  os_ok || die "this Linux is not Debian, Ubuntu or Mint. Tell Claude what 'cat /etc/os-release' shows."
+  step_packages; step_user; step_database; step_server; step_window; step_logo; step_extras_off; step_start_at_boot
+  systemctl daemon-reload
+  say "Done"
+  note "Restart the till now:   sudo reboot"
+  note "Remote control (once):  sudo quidtill remote"
+}
+
+# ---------------------------------------------------------------- remote control
+cmd_remote(){
+  root remote
+  say "Private connection (Tailscale)"
+  if ! command -v tailscale >/dev/null; then
+    local t; t=$(mktemp); curl -fsSL https://tailscale.com/install.sh -o "$t"; sh "$t"; rm -f "$t"
+  fi
+  note "Open the link below on your phone or computer and sign in. That adds this till to your own private network."
+  tailscale up --ssh --hostname=quidtill-till
+  say "See the till's screen from your computer"
+  if [ ! -s "$STATE/vnc.pass" ]; then
+    local p q
+    read -rsp "  Make a screen password (8 characters): " p </dev/tty; echo; read -rsp "  Type it again: " q </dev/tty; echo
+    [ "$p" = "$q" ] && [ "${#p}" -ge 8 ] || die "the passwords differ or are shorter than 8 characters. Run it again."
+    x11vnc -storepasswd "$p" "$STATE/vnc.pass" >/dev/null 2>&1
+  fi
+  chown "$KIOSK" "$STATE/vnc.pass"; chmod 400 "$STATE/vnc.pass"
+  cat >"$LIB/screen" <<'S'
+#!/bin/bash
+# The screen is offered on the private network only, never on the shop's Wi-Fi or the internet.
+until ip=$(tailscale ip -4 2>/dev/null) && [ -n "$ip" ]; do sleep 5; done
+exec x11vnc -display :0 -auth "$HOME/.Xauthority" -listen "$ip" -rfbport 5900 -no6 -rfbauth /var/lib/quidtill/vnc.pass -forever -shared -noxdamage
+S
+  chmod 755 "$LIB/screen"
+  cat >/etc/systemd/system/quidtill-screen.service <<UNIT
+[Unit]
+Description=Quidtill screen for remote help (private network only)
+After=quidtill.service tailscaled.service
+[Service]
+User=$KIOSK
+ExecStart=$LIB/screen
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload; systemctl enable quidtill-screen.service >/dev/null 2>&1; systemctl restart quidtill-screen.service
+  ok "remote control is on. This till's private address: $(tailscale ip -4 | head -1)"
+  note "On your computer: Tailscale (same account) and a VNC viewer, then open quidtill-till:5900"
+  note "In Tailscale's Machines page choose 'Disable key expiry' for this till."
+}
+cmd_remote_off(){
+  root remote-off
+  systemctl disable --now quidtill-screen.service quidtill-claude.service >/dev/null 2>&1 || true
+  command -v tailscale >/dev/null && tailscale down || true
+  ok "remote control is off"
+}
+
+# ---------------------------------------------------------------- Claude on the till
+# Claude gets its own Linux user. Its only root rights are the fixed quidtill commands below.
+cmd_claude(){
+  root claude
+  id "$CARE" >/dev/null 2>&1 || useradd -m -s /bin/bash -c "Till care" "$CARE"
+  passwd -l "$CARE" >/dev/null; usermod -aG systemd-journal "$CARE"
+  local s c; s=$(mktemp)
+  for c in status doctor logs restart screenshot reboot; do echo "$CARE ALL=(root) NOPASSWD: /usr/local/bin/quidtill $c"; done >"$s"
+  visudo -cqf "$s" || die "could not set Claude's rights"
+  install -m 440 "$s" /etc/sudoers.d/quidtill; rm -f "$s"
+  local home=/home/$CARE work=/home/$CARE/till; mkdir -p "$work"
+  cat >"$work/CLAUDE.md" <<'M'
+# This is a live shop till
+- Start with `sudo quidtill status` and `sudo quidtill doctor`; `sudo quidtill logs` shows the last lines.
+- Fixes you may run: `sudo quidtill restart` (reopens the till), `sudo quidtill reboot`. Ask the owner first: a sale may be open.
+- `sudo quidtill screenshot` saves the screen to /home/tillcare/till/screen.png. It can show customer details: delete it after.
+- Never read /etc/quidtill/till.env (it holds the till's key) or the till's database.
+- You have no other root rights. If something needs them, tell the owner the exact command to run.
+- The app is the One-engine platform's Publish GO app; this till runs its own server and database for it.
+M
+  chown -R "$CARE:$CARE" "$work"
+  if [ ! -x "$home/.local/bin/claude" ]; then
+    say "Installing Claude Code"
+    sudo -u "$CARE" -H bash -c 'cd && curl -fsSL https://claude.ai/install.sh | bash'
+  fi
+  if [ ! -e "$STATE/claude-ready" ]; then
+    say "First time only: sign Claude in"
+    note "1. Claude opens now. Sign in, answer its questions, then type /exit"
+    note "2. It then asks to trust the folder and to enable Remote Control. Answer y to both."
+    note "3. When it shows a link, it works. Press Ctrl+C and this carries on by itself."
+    read -rp "  Press Enter to start " _ </dev/tty
+    sudo -u "$CARE" -H bash -c 'cd ~/till && ~/.local/bin/claude' </dev/tty || true
+    trap : INT
+    sudo -u "$CARE" -H bash -c 'cd ~/till && ~/.local/bin/claude remote-control --name "Quidtill till"' </dev/tty || true
+    trap - INT
+    local a; read -rp "  Did it show a link? (y/n) " a </dev/tty; [ "$a" = y ] || die "Claude is not connected yet. Run: sudo quidtill claude"
+    touch "$STATE/claude-ready"
+  fi
+  cat >/etc/systemd/system/quidtill-claude.service <<UNIT
+[Unit]
+Description=Claude for this till
+After=network-online.target
+[Service]
+Type=forking
+User=$CARE
+WorkingDirectory=$work
+ExecStart=/usr/bin/tmux -L till new-session -d -s claude '$home/.local/bin/claude remote-control --name "Quidtill till"'
+ExecStop=/usr/bin/tmux -L till kill-server
+Restart=always
+RestartSec=30
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload; systemctl enable quidtill-claude.service >/dev/null 2>&1; systemctl restart quidtill-claude.service
+  ok "open claude.ai/code or the Claude app and pick 'Quidtill till'"
+}
+
+# ---------------------------------------------------------------- everyday
+till_status(){ curl -fsS -m 3 "http://127.0.0.1:$PORT/api/go/till-sync/status" 2>/dev/null; }
+cmd_status(){
+  local s; s=$(till_status || true)
+  say "Till"
+  note "Window: $(systemctl is-active quidtill.service 2>/dev/null || true)   Server: $(systemctl is-active quidtill-server.service 2>/dev/null || true)   Database: $(systemctl is-active postgresql 2>/dev/null || true)"
+  if [ -n "$s" ]; then
+    note "Internet: $(printf '%s' "$s" | jq -r 'if .online then "yes" else "no" end')   Blocked: $(printf '%s' "$s" | jq -r .blocked)   Last sync: $(printf '%s' "$s" | jq -r '.lastSync // "never"')"
+    note "Sales waiting to send: $(printf '%s' "$s" | jq -r .waiting)   Refused by the platform: $(printf '%s' "$s" | jq -r .attention)   New version waiting: $(printf '%s' "$s" | jq -r .newVersions)"
+  else
+    note "the till's server does not answer"
+  fi
+  note "On since: $(uptime -s)   Free disk: $(df -h / | awk 'NR==2{print $4}')   Free memory: $(free -h | awk '/^Mem/{print $7}')"
+  if [ -e /var/run/reboot-required ]; then note "A Linux update wants a restart: sudo quidtill reboot (when the shop is closed)"; fi
+}
+cmd_doctor(){
+  root doctor
+  say "Checks"
+  if systemctl is-active -q quidtill-server.service; then ok "till server is running"; else bad "till server is not running: sudo quidtill restart"; fi
+  if systemctl is-active -q postgresql; then ok "database is running"; else bad "database is not running: sudo systemctl restart postgresql"; fi
+  if pgrep -u "$KIOSK" -f "$OPT/electron/quidtill" >/dev/null; then ok "till window is open"; else bad "till window is not open: sudo quidtill restart"; fi
+  if ip route | grep -q '^default'; then ok "network connected"; else bad "no network: check the cable or Wi-Fi (the till still sells)"; fi
+  if curl -fsS -m 10 -o /dev/null "$(envval TILL_PLATFORM)/api/go/till-sync/status"; then ok "platform answers"; else bad "platform does not answer (the till still sells)"; fi
+  if [ "$(till_status | jq -r .blocked 2>/dev/null)" = true ]; then bad "this till is blocked in Named Devices"; fi
+  if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]; then ok "clock is right"; else bad "clock not synced (a wrong clock breaks sign-in)"; fi
+  local use; use=$(df --output=pcent / | tail -1 | tr -dc 0-9)
+  if [ "$use" -lt 90 ]; then ok "disk ${use}% full"; else bad "disk ${use}% full"; fi
+  local failed; failed=$(systemctl --failed --no-legend --plain | awk '{print $1}' | tr '\n' ' ')
+  if [ -z "$failed" ]; then ok "no failed services"; else bad "failed: $failed"; fi
+}
+cmd_logs(){ root logs; journalctl -u quidtill-server -u quidtill -u postgresql -u NetworkManager -n 150 --no-pager; }
+cmd_restart(){ root restart; systemctl restart quidtill-server.service quidtill.service; ok "till reopened"; }
+cmd_reboot(){ root reboot; systemctl reboot; }
+cmd_screenshot(){
+  root screenshot
+  command -v import >/dev/null || apt-get install -y -qq imagemagick >/dev/null
+  sudo -u "$KIOSK" DISPLAY=:0 XAUTHORITY="/home/$KIOSK/.Xauthority" import -window root /tmp/quidtill-screen.png
+  local to=/home/$CARE/till/screen.png
+  if [ -d "/home/$CARE/till" ]; then install -o "$CARE" -m 600 /tmp/quidtill-screen.png "$to"; else to=/root/quidtill-screen.png; mv /tmp/quidtill-screen.png "$to"; fi
+  rm -f /tmp/quidtill-screen.png; ok "saved $to"
+}
+cmd_undo(){
+  root undo
+  systemctl disable --now quidtill.service quidtill-server.service quidtill-screen.service quidtill-claude.service quidtill-os-update.timer >/dev/null 2>&1 || true
+  systemctl set-default "$(cat "$STATE/target" 2>/dev/null || echo graphical.target)" >/dev/null 2>&1
+  local u
+  while read -r u; do [ -n "$u" ] && { systemctl unmask "$u" >/dev/null 2>&1; systemctl enable "$u" >/dev/null 2>&1 || true; }; done <"$STATE/units" 2>/dev/null || true
+  # shellcheck disable=SC2086
+  systemctl unmask $SLEEP_LIST ctrl-alt-del.target >/dev/null 2>&1 || true
+  if [ -s "$STATE/plymouth" ] && [ -e /etc/alternatives/default.plymouth ]; then update-alternatives --set default.plymouth "$(cat "$STATE/plymouth")" >/dev/null 2>&1 || true; fi
+  rm -f /etc/default/grub.d/99-quidtill.cfg "$XORG_SNIP" /etc/apt/apt.conf.d/90-quidtill
+  [ -e "$STATE/Xwrapper.config" ] && cp "$STATE/Xwrapper.config" /etc/X11/Xwrapper.config
+  command -v update-grub >/dev/null && update-grub >/dev/null 2>&1 || true
+  command -v update-initramfs >/dev/null && update-initramfs -u >/dev/null 2>&1 || true
+  ok "the normal desktop is back after a restart. The till's database and sales are kept in PostgreSQL (database '$KIOSK')."
+}
+cmd_help(){
+  cat <<'H'
+quidtill status       how the till is (internet, sales waiting, versions)
+sudo quidtill doctor  check everything
+sudo quidtill logs    last lines of the till's programs
+sudo quidtill restart reopen the till
+sudo quidtill remote  turn on remote control (Tailscale and screen sharing)
+sudo quidtill remote-off
+sudo quidtill claude  let Claude check and fix this till
+sudo quidtill undo    put the normal desktop back
+H
+}
+
+case "${1:-install}" in
+  install) shift || true; cmd_install "$@";;
+  remote) cmd_remote;; remote-off) cmd_remote_off;; claude) cmd_claude;;
+  status) cmd_status;; doctor) cmd_doctor;; logs) cmd_logs;; restart) cmd_restart;; reboot) cmd_reboot;;
+  screenshot) cmd_screenshot;; undo) cmd_undo;; help|-h|--help) cmd_help;;
+  *) cmd_help; exit 1;;
+esac

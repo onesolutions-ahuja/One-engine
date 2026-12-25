@@ -331,6 +331,24 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    await setting(true,clock(1));
    await until('version 2 is used at the update time',async()=>using()===2,200_000);
   });
+  await t.test('Named Devices makes a one-time link that sets a till up',async()=>{
+   const third=(await db.query("SELECT r.id FROM md_records r WHERE r.tenant_id=$1 AND r.object_api='NamedDevice' ORDER BY r.created_at DESC LIMIT 1",[tenant])).rows[0].id as string;
+   assert.equal((await ask(cloud.base,worker,'POST','/api/go/till-sync/install-link',{tillId:third,app:'TILL'})).status,403);
+   assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-sync/install-link',{tillId:third,app:'Nope'})).status,400);
+   const made=await ask(cloud.base,boss,'POST','/api/go/till-sync/install-link',{tillId:third,app:'TILL'});
+   assert.equal(made.status,200);
+   assert.match(made.body.command,/^curl -fsSL http:\/\/127\.0\.0\.1:\d+\/api\/go\/till\/[a-z2-9]{10} \| sudo bash$/);
+   const link=String(made.body.link).replace(/^http:\/\/[^/]+/,cloud.base);
+   const script=await (await fetch(link)).text();
+   assert.match(script,/^#!\/usr\/bin\/env bash/);
+   const token=/TOKEN='([0-9a-f]{64})'/.exec(script)?.[1];
+   assert.ok(token,'the till key is in the file');
+   assert.equal((await ask(cloud.base,'Till '+token,'POST','/api/go/till-sync/apps',{})).status,200);
+   const checked=join(work,'installer.sh');writeFileSync(checked,script);execFileSync('bash',['-n',checked]);
+   const again=await fetch(link);
+   assert.equal(again.status,404);
+   assert.match(await again.text(),/used already/);
+  });
   await t.test('a sign-in made on the platform works on the till, and goes on with no internet',async()=>{
    mainDb=db as never;
    const access=randomBytes(32).toString('base64url'),refresh=randomBytes(32).toString('base64url'),family=randomUUID();

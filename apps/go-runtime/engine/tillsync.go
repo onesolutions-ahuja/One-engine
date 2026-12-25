@@ -54,6 +54,15 @@ CREATE TABLE IF NOT EXISTS go_till_pushes (
   till_id uuid NOT NULL,
   applied_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (tenant_id, push_id)
+);
+CREATE TABLE IF NOT EXISTS go_till_install_codes (
+  code_hash text PRIMARY KEY,
+  tenant_id uuid NOT NULL,
+  till_id uuid NOT NULL,
+  app_api text NOT NULL,
+  created_by uuid NOT NULL,
+  expires_at timestamptz NOT NULL,
+  used_at timestamptz
 )`
 
 type tillLink struct {
@@ -129,6 +138,8 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/go/till-sync/enroll", server.requireSession(server.handleTillEnroll))
 	mux.HandleFunc("GET /api/go/till-sync/tills", server.requireSession(server.handleTillList))
 	mux.HandleFunc("POST /api/go/till-sync/block", server.requireSession(server.handleTillBlock))
+	mux.HandleFunc("POST /api/go/till-sync/install-link", server.requireSession(server.handleTillInstallLink))
+	mux.HandleFunc("GET /api/go/till/{code}", server.handleTillInstaller)
 	for path, run := range map[string]func(context.Context, tillLink, *http.Request) (any, error){
 		"schema": server.core.tillSchema, "setup": server.core.tillSetup,
 		"records": server.core.tillRecords, "push": server.core.tillPush, "wait": server.core.tillWait,
@@ -188,38 +199,51 @@ func (server *Server) handleTillEnroll(writer http.ResponseWriter, request *http
 	}
 	err := readJSON(request, &body)
 	if err == nil {
-		err = server.core.ensureTillTables(ctx)
+		err = server.mayEnrollTill(ctx, session, body.TillID)
 	}
+	var token string
 	if err == nil {
-		err = server.services.Permissions.Require(ctx, session, "Security", "manage")
-	}
-	var till Record
-	if err == nil {
-		till, err = server.services.Records.Get(ctx, session, tillObject, body.TillID)
-	}
-	if err == nil && (toText(till["DeviceType"]) != tillDeviceType || !truthy(till["Active"])) {
-		err = &Error{Code: CodeValidation, Message: "Choose an active Till"}
+		token, err = server.core.issueTillToken(ctx, session.tenantID, body.TillID, session.userID)
 	}
 	if err != nil {
 		writeError(writer, err)
 		return
 	}
+	writeJSON(writer, http.StatusOK, map[string]any{"token": token, "tenantId": session.tenantID})
+}
+
+// mayEnrollTill: only someone who manages security, and only an active till.
+func (server *Server) mayEnrollTill(ctx context.Context, session Session, tillID string) error {
+	if err := server.core.ensureTillTables(ctx); err != nil {
+		return err
+	}
+	if err := server.services.Permissions.Require(ctx, session, "Security", "manage"); err != nil {
+		return err
+	}
+	till, err := server.services.Records.Get(ctx, session, tillObject, tillID)
+	if err != nil {
+		return err
+	}
+	if toText(till["DeviceType"]) != tillDeviceType || !truthy(till["Active"]) {
+		return &Error{Code: CodeValidation, Message: "Choose an active Till"}
+	}
+	return nil
+}
+
+// issueTillToken: a new key for the till; an older key stops working.
+func (core *engineCore) issueTillToken(ctx context.Context, tenantID, tillID, by string) (string, error) {
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
-		writeError(writer, err)
-		return
+		return "", err
 	}
 	token := hex.EncodeToString(secret)
 	// A blocked till stays blocked: letting it in again does not undo that.
-	if _, err := server.core.database.exec(ctx, `
+	_, err := core.database.exec(ctx, `
 INSERT INTO go_till_links (tenant_id, till_id, token_hash, created_by) VALUES ($1, $2, $3, $4)
 ON CONFLICT (tenant_id, till_id) DO UPDATE SET token_hash = EXCLUDED.token_hash,
   created_by = EXCLUDED.created_by, created_at = now()`,
-		session.tenantID, body.TillID, tillTokenHash(token), session.userID); err != nil {
-		writeError(writer, err)
-		return
-	}
-	writeJSON(writer, http.StatusOK, map[string]any{"token": token, "tenantId": session.tenantID})
+		tenantID, tillID, tillTokenHash(token), by)
+	return token, err
 }
 
 // handleTillList: the tills that have the app, for Named Devices.

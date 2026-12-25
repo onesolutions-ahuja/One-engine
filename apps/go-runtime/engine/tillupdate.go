@@ -284,6 +284,9 @@ func (till *tillSync) update(ctx context.Context) error {
 	till.stateMu.Lock()
 	till.waitingVersions = waiting
 	till.state.NewVersions = waiting
+	if switched {
+		till.state.Switched++
+	}
 	till.stateMu.Unlock()
 	if switched && till.reload != nil {
 		keep(till.reload())

@@ -56,6 +56,10 @@ sends what was saved and takes what changed. Its database user must be a superus
 - Changes reach the till at once: it waits on `wait` (the platform answers when something changed).
 - Named Devices: Block / Unblock (`POST /api/go/till-sync/block`), and a one-time link to set a till
   up (`install-link`; `GET /api/go/till/<code>` is the installer from `engine/till/install.sh`).
+- The one till file: `till-deb/build.sh` makes `quidtill.deb` (also built by the "Till app file"
+  check). Installed, the till has no key: it shows a 4-character code (10 minutes, `till-pair/start`
+  and `poll` with its own secret); Named Devices > Link till app types it (`till-sync/pair`). The key
+  is kept in `TILL_TOKEN_FILE`.
 - Updates (`engine/tillupdate.go`): a newly published version is downloaded at once and used at the
   time set in App Studio > Updates (`md_app_update_settings`); off keeps the version it has. The
   till's program is updated the same way when the platform runs the same kind of computer.

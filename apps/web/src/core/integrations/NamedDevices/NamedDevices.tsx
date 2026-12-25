@@ -118,7 +118,23 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
   try{await testPrint(draft);setStatus('Test sent. Nothing or rubbish printed? Try another baud rate.');}
   catch(e){setError(message(e));}finally{setBusy(false);}
  }
- /** The till app: a one-time command to run on the till (it works for 30 minutes). */
+ /** The till app (installed from quidtill.deb) shows a 4-character code on its screen: link it to this till. */
+ async function linkTillApp(device:NamedDevice){
+  const code=window.prompt('Type the code shown on the till\'s screen');
+  if(!code)return;
+  setBusy(true);setError('');setStatus('');setSetup(null);
+  try{
+   const {apps}=await request<{apps:Array<{AppAPI?:string;Go?:boolean}>}>('/go/apps');
+   const names=apps.filter(app=>app.Go!==false).map(app=>String(app.AppAPI??'')).filter(Boolean);
+   if(!names.length)throw new Error('Publish GO the till app first: the till runs its GO version.');
+   const chosen=names.length===1?names[0]:window.prompt('Which app does this till run? '+names.join(', '),names[0]);
+   if(!chosen)return;
+   await request('/go/till-sync/pair',{method:'POST',body:JSON.stringify({code:code.trim(),tillId:device.Id,app:chosen})});
+   setStatus(device.Name+' is linked. It copies the shop and opens the app by itself.');
+   await reload();
+  }catch(e){setError(message(e));}finally{setBusy(false);}
+ }
+ /** The till app without the .deb: a one-time command to run on the till (it works for 30 minutes). */
  async function setUpTillApp(device:NamedDevice){
   setBusy(true);setError('');setStatus('');setSetup(null);
   try{
@@ -209,7 +225,8 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
      <td>{device.Active?'Yes':'No'}</td>
      <td>{(()=>{const app=device.Id?tillApps[device.Id]:undefined;
       const setUp=canManage&&device.Active&&device.DeviceType==='POS Terminal'
-       ?<button type="button" className="btn btn-small" disabled={busy} onClick={()=>void setUpTillApp(device)}>{app?'Set up again':'Set up till app'}</button>:null;
+       ?<><button type="button" className="btn btn-small" disabled={busy} onClick={()=>void linkTillApp(device)}>{app?'Link again':'Link till app'}</button>
+        <button type="button" className="btn btn-small" disabled={busy} onClick={()=>void setUpTillApp(device)}>Install link</button></>:null;
       if(!app)return setUp;
       return <>{app.blocked?<strong>Blocked</strong>:ago(app.lastSync)}{app.waiting>0&&<> · {app.waiting} waiting</>}{app.attention>0&&<> · <strong>{app.attention} need a look</strong></>}
        {canManage&&<> <button type="button" className="btn btn-small" disabled={busy} onClick={()=>void block(device,!app.blocked)}>{app.blocked?'Unblock':'Block'}</button></>} {setUp}</>;})()}</td>

@@ -109,6 +109,7 @@ P
 }
 step_server(){
   say "3/7 The till's own server"
+  if [ "${MODE:-}" = deb ]; then server_env_and_unit; return; fi
   local arch
   case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; *) die "this kind of computer ($(uname -m)) is not supported";; esac
   local answer
@@ -121,17 +122,37 @@ step_server(){
     [ "$(sha256sum "$OPT/go-runtime.new" | cut -d' ' -f1)" = "$(printf '%s' "$answer" | jq -r .runtime.sha256)" ] || die "the download was damaged. Run the link again."
     chmod 755 "$OPT/go-runtime.new"; mv "$OPT/go-runtime.new" "$OPT/go-runtime"
   fi
-  umask 077
+  # The key goes where a paired till keeps it.
+  mkdir -p "$STATE"
+  printf '{"token":"%s","app":"%s"}' "$TOKEN" "$TILL_APP" >"$STATE/till.key"
+  chown "$KIOSK:$KIOSK" "$STATE/till.key"; chmod 600 "$STATE/till.key"
+  server_env_and_unit
+  local n=0
+  until curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$PORT/healthz"; do
+    n=$((n+1)); [ "$n" -lt 60 ] || die "the till's server did not start. Run: sudo quidtill logs"
+    sleep 1
+  done
+  ok "server running"
+  say "   First copy of the shop (products, prices, people). Big shops take a few minutes."
+  n=0
+  until [ "$(curl -fsS -m 3 "http://127.0.0.1:$PORT/api/go/till-sync/status" | jq -r .ready 2>/dev/null)" = true ]; do
+    n=$((n+1)); [ $((n % 15)) -ne 0 ] || note "still copying..."
+    [ "$n" -lt 1800 ] || die "the first copy did not finish. Run: sudo quidtill logs"
+    sleep 2
+  done
+  ok "the shop is on this till"
+}
+# The server's settings and its service. A till with no key yet shows a pairing code.
+server_env_and_unit(){
+  [ -s "$ETC/till.env" ] && grep -q '^TILL_PLATFORM=' "$ETC/till.env" && PLATFORM=$(envval TILL_PLATFORM)
   cat >"$ETC/till.env" <<ENV
 TILL_PLATFORM='$PLATFORM'
-TILL_TOKEN='$TOKEN'
-TILL_APP='$TILL_APP'
+TILL_TOKEN_FILE='$STATE/till.key'
 DATABASE_URL='postgres:///$KIOSK?host=/var/run/postgresql'
 GO_PUBLISH_ROOT='$STATE/apps'
 PORT='$PORT'
 GO_ENV=production
 ENV
-  umask 022
   chown root:"$KIOSK" "$ETC/till.env"; chmod 640 "$ETC/till.env"
   # The server replaces itself when it updates, so it owns its folder.
   chown -R "$KIOSK:$KIOSK" "$OPT" "$STATE"
@@ -154,41 +175,32 @@ Nice=-5
 WantedBy=multi-user.target
 UNIT
   systemctl daemon-reload
-  systemctl enable --now quidtill-server.service >/dev/null 2>&1
-  local n=0
-  until curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$PORT/healthz"; do
-    n=$((n+1)); [ "$n" -lt 60 ] || die "the till's server did not start. Run: sudo quidtill logs"
-    sleep 1
-  done
-  ok "server running"
-  say "   First copy of the shop (products, prices, people). Big shops take a few minutes."
-  n=0
-  until [ "$(curl -fsS -m 3 "http://127.0.0.1:$PORT/api/go/till-sync/status" | jq -r .ready 2>/dev/null)" = true ]; do
-    n=$((n+1)); [ $((n % 15)) -ne 0 ] || note "still copying..."
-    [ "$n" -lt 1800 ] || die "the first copy did not finish. Run: sudo quidtill logs"
-    sleep 2
-  done
-  ok "the shop is on this till"
+  systemctl enable quidtill-server.service >/dev/null 2>&1
+  systemctl restart quidtill-server.service
 }
 step_window(){
   say "4/7 The Quidtill window"
   local arch=x64
   [ "$(uname -m)" = aarch64 ] && arch=arm64
-  if [ "$(cat "$OPT/electron/version" 2>/dev/null)" != "v$ELECTRON_VERSION" ]; then
+  if [ "${MODE:-}" != deb ] && [ "$(cat "$OPT/electron/version" 2>/dev/null)" != "$ELECTRON_VERSION" ]; then
     local zip; zip=$(mktemp --suffix=.zip)
     curl -fsSL -m 900 -o "$zip" "https://github.com/electron/electron/releases/download/v$ELECTRON_VERSION/electron-v$ELECTRON_VERSION-linux-$arch.zip" ||
       die "the window program could not be downloaded. Run the link again."
     rm -rf "$OPT/electron.new"; mkdir -p "$OPT/electron.new"; unzip -q "$zip" -d "$OPT/electron.new"; rm -f "$zip"
     rm -rf "$OPT/electron"; mv "$OPT/electron.new" "$OPT/electron"
   fi
-  mkdir -p "$OPT/electron/resources/app"
-  app_main_js | base64 -d >"$OPT/electron/resources/app/main.js"
-  app_package_json | base64 -d >"$OPT/electron/resources/app/package.json"
-  mv -f "$OPT/electron/electron" "$OPT/electron/quidtill" 2>/dev/null || true
+  if [ "${MODE:-}" != deb ]; then
+    mkdir -p "$OPT/electron/resources/app"
+    app_main_js | base64 -d >"$OPT/electron/resources/app/main.js"
+    app_package_json | base64 -d >"$OPT/electron/resources/app/package.json"
+    mv -f "$OPT/electron/electron" "$OPT/electron/quidtill" 2>/dev/null || true
+    logo_png | base64 -d >"$LIB/logo.png"
+  else
+    cp "$OPT/logo.png" "$LIB/logo.png"
+  fi
   chown -R "$KIOSK:$KIOSK" "$OPT"
   # The window program's own sandbox needs this one file to belong to root.
   chown root:root "$OPT/electron/chrome-sandbox"; chmod 4755 "$OPT/electron/chrome-sandbox"
-  logo_png | base64 -d >"$LIB/logo.png"
 
   cat >"$LIB/session" <<SESSION
 #!/bin/bash
@@ -352,11 +364,27 @@ step_start_at_boot(){
   [ -e "$STATE/target" ] || systemctl get-default >"$STATE/target"
   systemctl set-default multi-user.target >/dev/null 2>&1
   systemctl enable quidtill.service >/dev/null 2>&1
-  # The everyday commands, without the till's key (that stays in $ETC/till.env only).
-  if [ "$(readlink -f "$0")" != /usr/local/bin/quidtill ]; then
+  # The everyday commands, without the till's key (that stays in $STATE/till.key only).
+  if [ "${MODE:-}" != deb ] && [ "$(readlink -f "$0")" != /usr/local/bin/quidtill ]; then
     sed '/^# >>> this till$/,/^# <<< this till$/d' "$0" >/usr/local/bin/quidtill; chmod 755 /usr/local/bin/quidtill
   fi
   ok "the desktop is kept but no longer starts"
+}
+# From quidtill.deb (its postinst): the programs came with the package and
+# the till links itself with a code on its screen, so nothing is asked here.
+cmd_install_deb(){
+  root install-deb
+  MODE=deb
+  PLATFORM=${PLATFORM:-https://unesolutions.co.uk}
+  step_user; step_database; step_server; step_window; step_logo; step_extras_off; step_start_at_boot
+  systemctl daemon-reload
+  # Tell whoever is at the screen to restart (App Center shows no text).
+  local who
+  for who in $(loginctl list-users --no-legend 2>/dev/null | awk '{print $2}'); do
+    sudo -u "$who" DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u "$who")/bus" \
+      notify-send -u critical "Quidtill is installed" "Restart the till. It then shows a code: type it in Named Devices on your computer." 2>/dev/null || true
+  done
+  ok "installed. Restart the till; it then shows a code for Named Devices."
 }
 cmd_install(){
   root install
@@ -538,12 +566,13 @@ sudo quidtill restart reopen the till
 sudo quidtill remote  turn on remote control (Tailscale and screen sharing)
 sudo quidtill remote-off
 sudo quidtill claude  let Claude check and fix this till
-sudo quidtill undo    put the normal desktop back
+sudo quidtill undo    put the normal desktop back (removing the Quidtill app does it too)
 H
 }
 
 case "${1:-install}" in
   install) shift || true; cmd_install "$@";;
+  install-deb) cmd_install_deb;;
   remote) cmd_remote;; remote-off) cmd_remote_off;; claude) cmd_claude;;
   status) cmd_status;; doctor) cmd_doctor;; logs) cmd_logs;; restart) cmd_restart;; reboot) cmd_reboot;;
   screenshot) cmd_screenshot;; undo) cmd_undo;; help|-h|--help) cmd_help;;

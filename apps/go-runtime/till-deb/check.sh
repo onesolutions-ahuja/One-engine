@@ -64,16 +64,11 @@ echo "--- by hand"; fc-list | wc -l; ls -ld /dev/shm /run/user/1002 /home/quidti
 try(){ local what=$1; shift; rm -f /tmp/try.log; ( sudo -u quidtill -H env DISPLAY=:0 "$@" >/tmp/try.log 2>&1 ) & sleep 7; if pgrep -u quidtill -f 'type=renderer' >/dev/null; then echo "RUNS  $what"; else echo "stops $what"; fi; grep -v '^$' /tmp/try.log | cut -c1-220 | head -6 || true; pkill -u quidtill -f electron/quidtill || true; sleep 1; }
 E=/opt/quidtill/electron/quidtill
 mkdir -p /tmp/blank && printf '{"name":"b","main":"m.js"}' >/tmp/blank/package.json && printf "const {app,BrowserWindow}=require('electron');app.whenReady().then(()=>{console.log('ready');new BrowserWindow().loadURL('about:blank');});" >/tmp/blank/m.js; chmod -R a+rX /tmp/blank
-try "as it is" $E --enable-logging=stderr
-try "no sandbox" $E --no-sandbox --enable-logging=stderr
-try "x11 named" $E --ozone-platform=x11 --enable-logging=stderr
-try "in memory of its own" $E --disable-dev-shm-usage
-try "with a session bus" dbus-run-session $E
-apt-get install -y -qq fonts-dejavu-core gsettings-desktop-schemas adwaita-icon-theme libgl1-mesa-dri upower >/dev/null 2>&1 || true
-try "with fonts and themes" $E --enable-logging=stderr
-mv /opt/quidtill/electron/resources/app /tmp/app-keep; cp -r /tmp/blank /opt/quidtill/electron/resources/app
-try "an empty window" $E --enable-logging=stderr
-rm -rf /opt/quidtill/electron/resources/app; mv /tmp/app-keep /opt/quidtill/electron/resources/app
+apt-get install -y -qq strace >/dev/null 2>&1 || true
+sudo -u quidtill -H env DISPLAY=:0 timeout -s KILL 15 strace -f -s 160 -o /tmp/trace $E --no-sandbox >/dev/null 2>&1 || true
+P=$(grep -m1 'SIGTRAP' /tmp/trace | awk '{print $1}'); grep "^$P " /tmp/trace | grep -B45 -m1 SIGTRAP | cut -c1-230 || tail -40 /tmp/trace | cut -c1-230
+try "with a language" LANG=C.UTF-8 $E
+try "as root made home" HOME=/tmp/hh $E --user-data-dir=/tmp/hh
 pkill Xvfb || true; systemctl start quidtill.service; sleep 6
 on_screen(){ sudo -u quidtill DISPLAY=:0 xdotool search --onlyvisible --name "^$1\$"; }
 check "a touch on Device settings opens it" within 15 on_screen "Device settings"

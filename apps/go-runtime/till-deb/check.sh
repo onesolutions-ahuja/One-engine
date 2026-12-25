@@ -20,8 +20,9 @@ cat >/etc/systemd/system/quidtill.service.d/check.conf <<'U'
 ExecStart=
 ExecStart=/bin/bash -c 'rm -f /tmp/.X0-lock; Xvfb :0 -screen 0 1366x768x24 -nolisten tcp & export DISPLAY=:0; sleep 2; exec /usr/local/lib/quidtill/session'
 U
-# The build's computer gives new users a home full of its own tools' settings; a till does not.
-rm -rf /etc/skel/.[a-z]* 2>/dev/null || true
+# The build's computer sends every user's settings to its own user's folder (XDG_CONFIG_HOME); a till does not.
+grep XDG_ /etc/environment || true
+sed -i '/^XDG_/d' /etc/environment
 # What an earlier way of installing left behind.
 printf '#!/bin/bash\n# Quidtill till app. old\n' >/usr/local/bin/quidtill
 mkdir -p /var/lib/quidtill/apps/tenants/unknown

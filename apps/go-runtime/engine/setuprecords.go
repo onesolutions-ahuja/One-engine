@@ -490,7 +490,7 @@ AND action = 'read' AND effect = 'allow' AND `+grantID+` = $2 RETURNING `+grantI
 func (core *engineCore) mayHandOver(ctx context.Context, session Session, setID string, giving, opensNavigation bool) error {
 	database := core.querierFor(ctx)
 	effect := map[bool]string{true: "allow", false: "deny"}[giving]
-	rules, err := database.query(ctx, `SELECT resource, action FROM md_permission_rules WHERE tenant_id = $1 AND permission_set_id::text = $2 AND effect = $3`,
+	rules, err := database.query(ctx, `SELECT resource, action FROM md_permission_rules WHERE tenant_id = $1 AND permission_set_id::text = $2 AND effect = $3 AND resource NOT LIKE 'Offline:%'`,
 		session.tenantID, setID, effect)
 	if err != nil {
 		return err
@@ -509,7 +509,7 @@ func (core *engineCore) mayHandOver(ctx context.Context, session Session, setID 
 		}
 		exceptions, err := database.query(ctx, `
 SELECT DISTINCT resource, action FROM (
-  SELECT resource, action FROM md_permission_rules WHERE tenant_id = $1 AND effect = 'deny'
+  SELECT resource, action FROM md_permission_rules WHERE tenant_id = $1 AND effect = 'deny' AND resource NOT LIKE 'Offline:%'
   UNION SELECT resource, action FROM md_permission_group_mutes WHERE tenant_id = $1) e
 WHERE ($2 = '*' OR resource IN ('*', $2) OR ($2 = 'Flow' AND resource LIKE 'Flow:%')
     OR ($2 IN ('App:*', 'Tab:*') AND split_part(resource, ':', 1) = split_part($2, ':', 1)))

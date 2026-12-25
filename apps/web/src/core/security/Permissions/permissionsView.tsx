@@ -72,6 +72,8 @@ import {
   pageBuilderPaletteCategories
 } from '../../builders/PageBuilder/pageBuilderPalette';
 import { type ObjectMetadata, type AccessControlMetadata, type PermissionSetMetadata, type PermissionSetGroupMetadata, type PublicGroupMetadata, type QueueMetadata, type SharingRuleMetadata } from '../../metadata/Definitions/metadata';
+/** The Offline tick of an Object or a field. */
+const offlineHelp='Ticked: may be used without internet. Not ticked: a button or save that uses it shows a "No internet" popup.';
 
 
 function PermissionFieldGroup({label,children}:{label:string;children:()=>ReactNode}) {
@@ -489,11 +491,11 @@ function Permissions({
   const toggleString = (values: string[], value: string) => values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
   const toggleObjectPermission = (set: PermissionSetMetadata, objectName: string, permission: keyof PermissionSetMetadata['objectPermissions'][string]) => {
     const current = set.objectPermissions[objectName] ?? { read: false, create: false, edit: false, delete: false, viewAll: false, modifyAll: false };
-    patchSet(set.id, { objectPermissions: { ...set.objectPermissions, [objectName]: { ...current, [permission]: !current[permission] } } });
+    patchSet(set.id, { objectPermissions: { ...set.objectPermissions, [objectName]: { ...current, [permission]: permission === 'offline' ? current.offline === false : !current[permission] } } });
   };
-  const toggleFieldPermission = (set: PermissionSetMetadata, fieldName: string, permission: 'read' | 'edit' | 'create' | 'delete') => {
+  const toggleFieldPermission = (set: PermissionSetMetadata, fieldName: string, permission: 'read' | 'edit' | 'create' | 'delete' | 'offline') => {
     const current = set.fieldPermissions[fieldName] ?? { read: false, edit: false };
-    patchSet(set.id, { fieldPermissions: { ...set.fieldPermissions, [fieldName]: { ...current, [permission]: !current[permission] } } });
+    patchSet(set.id, { fieldPermissions: { ...set.fieldPermissions, [fieldName]: { ...current, [permission]: permission === 'offline' ? current.offline === false : !current[permission] } } });
   };
   const [allSystemPermissions,setSystemPermissions]=useState<string[][]>([]);
   useEffect(()=>{void apiRequest<{permissions:Array<{permission_key:string;label:string}>}>('/security/permissions')
@@ -777,16 +779,19 @@ function Permissions({
           </label>)}</div>
           </details>
           <details className="md-permission-collapsible md-profile-advanced"><summary>Object Permissions</summary>
-          <ObjectPermissionPhoneList objects={objects} values={selectedProfile.objectPermissions}
+          <ObjectPermissionPhoneList offline objects={objects} values={selectedProfile.objectPermissions}
             subject={selectedProfile.label} onToggle={(objectApi,permission)=>{
               const current=selectedProfile.objectPermissions[objectApi]??{read:false,create:false,edit:false,delete:false,viewAll:false,modifyAll:false};
               patchProfile(selectedProfile.id,{objectPermissions:{...selectedProfile.objectPermissions,
-                [objectApi]:{...current,[permission]:!current[permission]}}});
+                [objectApi]:{...current,[permission]:permission==='offline'?current.offline===false:!current[permission]}}});
             }}/>
-          <div className="permission-table-wrap permission-desktop-matrix" role="region" aria-label="Object permission matrix" tabIndex={0}><table className="slds-table permission-matrix"><thead><tr><th scope="col">Object</th><th scope="col">API Name</th>{(['read', 'create', 'edit', 'delete', 'viewAll', 'modifyAll'] as const).map((permission) => <th scope="col" key={permission}>{permission === 'viewAll' ? 'View All' : permission === 'modifyAll' ? 'Modify All' : permission[0].toUpperCase() + permission.slice(1)}</th>)}</tr></thead><tbody>{objects.map((object) => <tr key={object.apiName}><td><strong>{object.label}</strong></td><td title={object.apiName}><code>{object.apiName}</code></td>{(['read', 'create', 'edit', 'delete', 'viewAll', 'modifyAll'] as const).map((permission) => <td key={permission}><input type="checkbox" aria-label={`${selectedProfile.label} ${object.label} ${permission}`} checked={Boolean(selectedProfile.objectPermissions[object.apiName]?.[permission])} onChange={() => {
+          <div className="permission-table-wrap permission-desktop-matrix" role="region" aria-label="Object permission matrix" tabIndex={0}><table className="slds-table permission-matrix"><thead><tr><th scope="col">Object</th><th scope="col">API Name</th>{(['read', 'create', 'edit', 'delete', 'viewAll', 'modifyAll'] as const).map((permission) => <th scope="col" key={permission}>{permission === 'viewAll' ? 'View All' : permission === 'modifyAll' ? 'Modify All' : permission[0].toUpperCase() + permission.slice(1)}</th>)}<th scope="col" title={offlineHelp}>Offline</th></tr></thead><tbody>{objects.map((object) => <tr key={object.apiName}><td><strong>{object.label}</strong></td><td title={object.apiName}><code>{object.apiName}</code></td>{(['read', 'create', 'edit', 'delete', 'viewAll', 'modifyAll'] as const).map((permission) => <td key={permission}><input type="checkbox" aria-label={`${selectedProfile.label} ${object.label} ${permission}`} checked={Boolean(selectedProfile.objectPermissions[object.apiName]?.[permission])} onChange={() => {
             const current = selectedProfile.objectPermissions[object.apiName] ?? { read: false, create: false, edit: false, delete: false, viewAll: false, modifyAll: false };
             patchProfile(selectedProfile.id, { objectPermissions: { ...selectedProfile.objectPermissions, [object.apiName]: { ...current, [permission]: !current[permission] } } });
-          }} /></td>)}</tr>)}</tbody></table></div>
+          }} /></td>)}<td><input type="checkbox" title={offlineHelp} aria-label={`${selectedProfile.label} ${object.label} offline`} checked={selectedProfile.objectPermissions[object.apiName]?.offline !== false} onChange={event => {
+            const current = selectedProfile.objectPermissions[object.apiName] ?? { read: false, create: false, edit: false, delete: false, viewAll: false, modifyAll: false };
+            patchProfile(selectedProfile.id, { objectPermissions: { ...selectedProfile.objectPermissions, [object.apiName]: { ...current, offline: event.target.checked } } });
+          }} /></td></tr>)}</tbody></table></div>
           </details>
           <details className="md-permission-collapsible md-profile-advanced"><summary>Record Type Access</summary>
           {objects.filter((object) => object.recordTypes?.length).map((object) => <div className="permission-table-wrap" role="region" aria-label={`Record type permissions for ${object.label}`} tabIndex={0} key={object.apiName}><table className="slds-table permission-matrix"><thead><tr><th scope="col">{object.label}</th><th scope="col">Developer Name</th><th scope="col">Available</th></tr></thead><tbody>{object.recordTypes?.filter((recordType) => recordType.active).map((recordType) => {
@@ -798,10 +803,10 @@ function Permissions({
           <FieldSecurityWizard objects={objects} policyName={selectedProfile.label}
            fieldPermissions={selectedProfile.fieldPermissions}
            onApply={fieldPermissions=>patchProfile(selectedProfile.id,{fieldPermissions})}/>
-          {objects.map((object) => <PermissionFieldGroup key={object.apiName} label={object.label+" ("+object.fields.length+" fields)"}>{()=><div className="permission-table-wrap" role="region" aria-label="Record and field access settings" tabIndex={0}><table className="slds-table permission-matrix"><thead><tr><th scope="col">Field</th><th scope="col">API Name</th><th scope="col">Create</th><th scope="col">Read</th><th scope="col">Edit</th><th scope="col">Delete</th></tr></thead><tbody>{object.fields.map((field) => {
+          {objects.map((object) => <PermissionFieldGroup key={object.apiName} label={object.label+" ("+object.fields.length+" fields)"}>{()=><div className="permission-table-wrap" role="region" aria-label="Record and field access settings" tabIndex={0}><table className="slds-table permission-matrix"><thead><tr><th scope="col">Field</th><th scope="col">API Name</th><th scope="col">Create</th><th scope="col">Read</th><th scope="col">Edit</th><th scope="col">Delete</th><th scope="col" title={offlineHelp}>Offline</th></tr></thead><tbody>{object.fields.map((field) => {
             const fieldName = `${object.apiName}.${field.apiName}`;
             const permissions = selectedProfile.fieldPermissions[fieldName] ?? { read: false, edit: false };
-            return <tr key={fieldName}><td><strong>{field.label}</strong></td><td title={field.apiName}><code>{field.apiName}</code></td>{(['create', 'read', 'edit', 'delete'] as const).map((permission) => <td key={permission}><input type="checkbox" aria-label={`${selectedProfile.label} ${object.label}.${field.label} ${permission}`} checked={Boolean(permissions[permission])} onChange={() => patchProfile(selectedProfile.id, { fieldPermissions: { ...selectedProfile.fieldPermissions, [fieldName]: { ...permissions, [permission]: !permissions[permission] } } })} /></td>)}</tr>;
+            return <tr key={fieldName}><td><strong>{field.label}</strong></td><td title={field.apiName}><code>{field.apiName}</code></td>{(['create', 'read', 'edit', 'delete'] as const).map((permission) => <td key={permission}><input type="checkbox" aria-label={`${selectedProfile.label} ${object.label}.${field.label} ${permission}`} checked={Boolean(permissions[permission])} onChange={() => patchProfile(selectedProfile.id, { fieldPermissions: { ...selectedProfile.fieldPermissions, [fieldName]: { ...permissions, [permission]: !permissions[permission] } } })} /></td>)}<td><input type="checkbox" title={offlineHelp} aria-label={`${selectedProfile.label} ${object.label}.${field.label} offline`} checked={permissions.offline !== false} onChange={event => patchProfile(selectedProfile.id, { fieldPermissions: { ...selectedProfile.fieldPermissions, [fieldName]: { ...permissions, offline: event.target.checked } } })} /></td></tr>;
           })}</tbody></table></div>}</PermissionFieldGroup>)}
           </details>
         </>}
@@ -845,9 +850,9 @@ function Permissions({
           </details>
           <details className="md-permission-collapsible" open={permissionSectionsExpanded}><summary>Object Permissions</summary>
 
-          <ObjectPermissionPhoneList objects={objects} values={selectedSet.objectPermissions}
+          <ObjectPermissionPhoneList offline objects={objects} values={selectedSet.objectPermissions}
             subject={selectedSet.label} onToggle={(objectApi,permission)=>toggleObjectPermission(selectedSet,objectApi,permission)}/>
-          <div className="permission-table-wrap permission-desktop-matrix" role="region" aria-label="Object permission matrix" tabIndex={0}><table className="slds-table permission-matrix"><thead><tr><th scope="col">Object</th><th scope="col">API Name</th>{(['read', 'create', 'edit', 'delete', 'viewAll', 'modifyAll'] as const).map((permission) => <th scope="col" key={permission}>{permission === 'viewAll' ? 'View All' : permission === 'modifyAll' ? 'Modify All' : permission[0].toUpperCase() + permission.slice(1)}</th>)}</tr></thead><tbody>{objects.map((object) => <tr key={object.apiName}><td><strong>{object.label}</strong></td><td title={object.apiName}><code>{object.apiName}</code></td>{(['read', 'create', 'edit', 'delete', 'viewAll', 'modifyAll'] as const).map((permission) => <td key={permission}><input type="checkbox" aria-label={`${object.label} ${permission}`} checked={Boolean(selectedSet.objectPermissions[object.apiName]?.[permission])} onChange={() => toggleObjectPermission(selectedSet, object.apiName, permission)} /></td>)}</tr>)}</tbody></table></div>
+          <div className="permission-table-wrap permission-desktop-matrix" role="region" aria-label="Object permission matrix" tabIndex={0}><table className="slds-table permission-matrix"><thead><tr><th scope="col">Object</th><th scope="col">API Name</th>{(['read', 'create', 'edit', 'delete', 'viewAll', 'modifyAll'] as const).map((permission) => <th scope="col" key={permission}>{permission === 'viewAll' ? 'View All' : permission === 'modifyAll' ? 'Modify All' : permission[0].toUpperCase() + permission.slice(1)}</th>)}<th scope="col" title={offlineHelp}>Offline</th></tr></thead><tbody>{objects.map((object) => <tr key={object.apiName}><td><strong>{object.label}</strong></td><td title={object.apiName}><code>{object.apiName}</code></td>{(['read', 'create', 'edit', 'delete', 'viewAll', 'modifyAll'] as const).map((permission) => <td key={permission}><input type="checkbox" aria-label={`${object.label} ${permission}`} checked={Boolean(selectedSet.objectPermissions[object.apiName]?.[permission])} onChange={() => toggleObjectPermission(selectedSet, object.apiName, permission)} /></td>)}<td><input type="checkbox" title={offlineHelp} aria-label={`${object.label} offline`} checked={selectedSet.objectPermissions[object.apiName]?.offline !== false} onChange={() => toggleObjectPermission(selectedSet, object.apiName, 'offline')} /></td></tr>)}</tbody></table></div>
           </details>
           <details className="md-permission-collapsible" open={permissionSectionsExpanded}><summary>User reporting data scopes</summary>
 
@@ -878,10 +883,10 @@ function Permissions({
           <FieldSecurityWizard objects={objects} policyName={selectedSet.label}
            fieldPermissions={selectedSet.fieldPermissions}
            onApply={fieldPermissions=>patchSet(selectedSet.id,{fieldPermissions})}/>
-          {objects.map((object) => <PermissionFieldGroup key={object.apiName} label={object.label+" ("+object.fields.length+" fields)"}>{()=><div className="permission-table-wrap" role="region" aria-label="Record and field access settings" tabIndex={0}><table className="slds-table permission-matrix"><thead><tr><th scope="col">Field</th><th scope="col">API Name</th><th scope="col">Create</th><th scope="col">Read</th><th scope="col">Edit</th><th scope="col">Delete</th></tr></thead><tbody>{object.fields.map((field) => {
+          {objects.map((object) => <PermissionFieldGroup key={object.apiName} label={object.label+" ("+object.fields.length+" fields)"}>{()=><div className="permission-table-wrap" role="region" aria-label="Record and field access settings" tabIndex={0}><table className="slds-table permission-matrix"><thead><tr><th scope="col">Field</th><th scope="col">API Name</th><th scope="col">Create</th><th scope="col">Read</th><th scope="col">Edit</th><th scope="col">Delete</th><th scope="col" title={offlineHelp}>Offline</th></tr></thead><tbody>{object.fields.map((field) => {
             const fieldName = `${object.apiName}.${field.apiName}`;
             const permissions = selectedSet.fieldPermissions[fieldName] ?? { read: false, edit: false };
-            return <tr key={fieldName}><td><strong>{field.label}</strong></td><td title={field.apiName}><code>{field.apiName}</code></td>{(['create', 'read', 'edit', 'delete'] as const).map((permission) => <td key={permission}><input type="checkbox" aria-label={`${object.label}.${field.label} ${permission}`} checked={Boolean(permissions[permission])} onChange={() => toggleFieldPermission(selectedSet, fieldName, permission)} /></td>)}</tr>;
+            return <tr key={fieldName}><td><strong>{field.label}</strong></td><td title={field.apiName}><code>{field.apiName}</code></td>{(['create', 'read', 'edit', 'delete'] as const).map((permission) => <td key={permission}><input type="checkbox" aria-label={`${object.label}.${field.label} ${permission}`} checked={Boolean(permissions[permission])} onChange={() => toggleFieldPermission(selectedSet, fieldName, permission)} /></td>)}<td><input type="checkbox" title={offlineHelp} aria-label={`${object.label}.${field.label} offline`} checked={permissions.offline !== false} onChange={() => toggleFieldPermission(selectedSet, fieldName, 'offline')} /></td></tr>;
           })}</tbody></table></div>}</PermissionFieldGroup>)}
         </>}
         {tab === 'groups' && selectedGroup && <>

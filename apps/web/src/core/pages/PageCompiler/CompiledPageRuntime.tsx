@@ -3,6 +3,7 @@ import {loadFieldAccess,registerRequiredBox,missingRequired,writesRecord} from '
 import RuntimeComponentNotices from '../PageRuntime/RuntimeComponentNotices';
 import {startDevicePresence} from '../../authentication/TillDevice/devicePresence';
 import {showMessageScreen} from '../PageRuntime/messageScreen';
+import {isOfflineRefusal,showOfflineRefusal} from '../../security/offlineAccess';
 import * as React from 'react';
 import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
 import RegisteredComponent from '../../components/RegisteredComponent/RegisteredComponent';
@@ -1005,6 +1006,8 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
     await runtime.code.run(codeKey,payload,objectApiName,codeIo);
     return {updated:true};
    }catch(error){
+    // Not allowed without internet: the person gets a popup, not a page error.
+    if(isOfflineRefusal(error)){await showOfflineRefusal(error);return {updated:false};}
     setActionError(error instanceof Error?error.message:'Action failed');
     throw error;
    }
@@ -1012,6 +1015,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   try{
    return compiledAction?await compiledAction(compiledContext,payload):await runBinding(binding);
   }catch(error){
+   if(isOfflineRefusal(error)){await showOfflineRefusal(error);return {updated:false};}
    setActionError(error instanceof Error?error.message:'Action failed');
    throw error;
   }

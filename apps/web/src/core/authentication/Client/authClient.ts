@@ -6,6 +6,7 @@ import {createRecordPageCoalescer} from './recordPageCoalescer';
 import {invalidatePageMediaAssets,setPageMediaBlobReader} from '../../pages/PageRuntime/pageMediaAssetCoalescer';
 import {setAuthenticatedFormulaBindingContext} from '../../components/RegisteredComponent/fieldExpressionRuntime';
 import {setLocalRecordSetProvider} from '../../../component-libraries/shared/localRecordSets.js';
+import {assertRecordSaveAllowed} from '../../security/offlineAccess';
 import {rememberCompleteRecordSet,recordSetGeneration,rowsForFilters,applyRecordSetMutation,heldRowById,
   type SetFilter} from './recordSetStore';
 /** Page brought by the sign-in refresh (see rememberBootPage). */
@@ -143,6 +144,7 @@ export function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 async function performApiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  assertRecordSaveAllowed(path, init);
   const send = (token: string | undefined) => fetch(`${apiBase}${path}`, {
     ...init,
     credentials: 'include',

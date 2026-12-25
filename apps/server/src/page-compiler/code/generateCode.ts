@@ -55,6 +55,8 @@ type Scope={
  functions:Set<string>;references:Set<string>;
  sets:RecordSetNeed[];
  reads:Set<string>;
+ /** Object.Field names the code reads or writes (the Offline permission is checked with them). */
+ uses?:Set<string>;
  /** AS(x) name -> the record set its GETRECORD row comes from. */
  aliasSets?:Map<string,string>;
  /** LET(x, a.Id) name -> the record set a comes from: x is the Id of that row. */
@@ -101,6 +103,17 @@ const fieldKind=(object:string,field:string):ValueKind=>
  object&&FIELD_TYPES?FIELD_TYPES(object,field):SYSTEM_KIND[field]??'any';
 const IDENT=/^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const access=(base:string,field:string)=>base+(IDENT.test(field)?'?.'+field:'?.['+q(field)+']');
+/** Note Object.Field as used. A lookup path (Product.Name) counts as its first field. */
+function noteUse(scope:Scope,object:string|undefined,field:string):void{
+ if(object&&field)scope.uses?.add(object+'.'+field.split('.')[0]);
+}
+/** Note the fields of `Field, value` pairs. */
+function noteUses(scope:Scope,object:string,pairs:readonly Expression[]):void{
+ for(let i=0;i<pairs.length;i+=2){
+  const field=pairs[i];
+  if(field?.kind==='literal'||field?.kind==='reference')noteUse(scope,object,String(field.value??''));
+ }
+}
 /** A field of a row or a named record (sc.Total, row.Name): its code as it is and its type. */
 function fieldOf(path:string,scope:Scope):{code:string;kind:ValueKind}|null{
  const event=eventRecordField(path,scope);
@@ -110,10 +123,11 @@ function fieldOf(path:string,scope:Scope):{code:string;kind:ValueKind}|null{
  const [root,field]=parts;
  if(scope.aliases.has(root)){
   const bound=scope.aliasCode?.get(root);
+  noteUse(scope,scope.aliasObjects?.get(root),field);
   return {code:access(bound??'v['+q(root)+']',field),kind:fieldKind(scope.aliasObjects?.get(root)??'',field)};
  }
  if(root===scope.rowObject&&root!=='ThisPage'&&root!=='ThisTenant')
-  return {code:access(scope.row,field),kind:fieldKind(scope.rowObject,field)};
+  {noteUse(scope,scope.rowObject,field);return {code:access(scope.row,field),kind:fieldKind(scope.rowObject,field)};}
  if(root==='record'&&!scope.aliases.has('record'))return {code:access('$.event("record")',field),kind:'any'};
  return null;
 }
@@ -316,6 +330,7 @@ function aggregateCall(node:Extract<Expression,{kind:'call'}>,scope:Scope):strin
  if(pairs.length%2)fail(node.name+' needs Field, value pairs');
  const criteria=criteriaCode(pairs,scope,node.name);
  scope.reads.add(object);
+ noteUse(scope,object,valueField);noteUses(scope,object,pairs);
  noteSet(object,pairs,scope);
  const method=AGGREGATE_METHODS[node.name];
  const call=method?'$.'+method+'('+q(object)+', '+(hasValue?q(valueField)+', ':'')+criteria+')'
@@ -461,7 +476,7 @@ function setBasedSteps(body:Expression,object:string,criteria:string,alias:strin
    fields.push(objectKey(field)+': '+(code.includes('await ')?'async (item) => ':'(item) => ')+code);
   }
   if(name!=='DELETERECORD'&&!fields.length)return null;
-  scope.data=true;scope.writes.add(target);
+  scope.data=true;scope.writes.add(target);noteUses(scope,target,args);
   lines.push(name==='CREATERECORD'
    ?'  await $.createFrom('+q(target)+', rows, {'+fields.join(', ')+'});'
    :name==='UPDATERECORD'
@@ -788,7 +803,7 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    const object=literalName(args.shift(),'GETRECORD Object');
    const alias=takeAlias(args.pop(),scope,'GETRECORD needs AS(variable) at the end');
    if(!args.length||args.length%2)fail('GETRECORD needs Field, value pairs');
-   scope.data=true;scope.reads.add(object);
+   scope.data=true;scope.reads.add(object);noteUses(scope,object,args);
    const set=noteSet(object,args,scope);
    if(set)scope.aliasSets!.set(alias,set);else scope.aliasSets!.delete(alias);
    scope.aliasObjects?.set(alias,object);
@@ -809,7 +824,7 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
     pairs.push(objectKey(field)+': '+value(args[i+1]));
    }
    if(alias)scope.aliasObjects?.set(alias,object);
-   scope.data=true;scope.writes.add(object);
+   scope.data=true;scope.writes.add(object);noteUses(scope,object,args);
    // A save whose result is not used (no AS) is queued: the server saves the queued saves
    // together (one bulk save, one read-back per Object) before anything reads or writes
    // records again, runs a service, or the action ends, so later steps still see them.
@@ -837,7 +852,7 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    if(args.length%2)fail('FOREACH needs Field, value pairs');
    scope.aliasObjects?.set(alias,object);
    const criteria=criteriaCode(args,scope,'FOREACH');
-   scope.data=true;scope.reads.add(object);noteSet(object,args,scope);
+   scope.data=true;scope.reads.add(object);noteUses(scope,object,args);noteSet(object,args,scope);
    // A loop whose whole body is CREATERECORD / UPDATERECORD / DELETERECORD becomes ONE call per
    // step: the server reads the matching rows once and saves them in one bulk statement.
    const batched=setBasedSteps(body,object,criteria,alias,scope);
@@ -1079,6 +1094,8 @@ export type CompiledActionCode={
  js:string;
  /** Objects the action reads / writes. */
  reads:string[];writes:string[];
+ /** Object.Field names the action reads / writes. */
+ fields:string[];
  /** UI steps (SCREEN, PRINT, ...): the browser runs them after the save. */
  ui:string[];
  /** true: the action touches records, so it is saved on the server. */
@@ -1114,7 +1131,7 @@ export function compileActionNode(root:Expression,rowObject='',source='',
  const carried=(options.carried??[]).filter(alias=>name.test(alias)&&!reserved.has(alias));
  const aliases=new Set<string>(carried);
  const scope:ActionScope={rowObject,row:'$.row',aliases,aliasesMutable:aliases,async:true,functions:new Set(),
-  references:new Set(),sets:[],reads:new Set(),writes:new Set(),ui:new Set(),data:false,loop:false,aliasSets:new Map(),idSets:new Map(),aliasObjects:new Map(),boxes:[]};
+  references:new Set(),sets:[],reads:new Set(),writes:new Set(),uses:new Set(),ui:new Set(),data:false,loop:false,aliasSets:new Map(),idSets:new Map(),aliasObjects:new Map(),boxes:[]};
  (scope as {source?:string}).source=source;
  // Aliases are visible to later steps: collect them first (AS names are unique per action).
  const collect=(node:Expression)=>{
@@ -1129,6 +1146,6 @@ export function compileActionNode(root:Expression,rowObject='',source='',
  const usesMap=carried.length>0||lines.some(line=>/(^|[^A-Za-z0-9_$.])v\[/.test(line));
  const start=carried.length?'  const v = Object.assign(Object.create(null), $.carried());\n':usesMap?'  const v = Object.create(null);\n':'';
  return {js:'async ($) => {\n'+start+indent(lines).join('\n')+(lines.length?'\n':'')+'}',
-  reads:[...scope.reads],writes:[...scope.writes],ui:[...scope.ui],data:scope.data,sets:scope.sets,
+  reads:[...scope.reads],writes:[...scope.writes],fields:[...scope.uses!].sort(),ui:[...scope.ui],data:scope.data,sets:scope.sets,
   functions:[...scope.functions],references:[...scope.references],boxes:scope.boxes};
 }

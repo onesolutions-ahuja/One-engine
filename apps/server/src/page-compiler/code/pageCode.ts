@@ -24,6 +24,8 @@ import {F,O} from './formulaLibrary.js';
 export const PAGE_CODE_VERSION=2;
 export type PageCodeAction={key:string;componentId:string;event:string;objectApiName:string;js:string;
  data:boolean;reads:string[];writes:string[];ui:string[];
+ /** Object.Field names the action reads or writes (the Offline permission is checked with them). */
+ fields?:string[];
  /** Writes a value the server owns (pageValueRules.ts): the device always sends it to the server. */
  server?:boolean};
 export type PageCodeFormula={key:string;componentId:string;property:string;source:string;objectApiName:string;js:string};
@@ -184,7 +186,7 @@ function buildPageCodeTyped(compiled:CompiledPage):PageCode{
       const code=compileActionFormula(branchSource,object);
       assertCodeParses(code.js);
       actions.push({key:key+suffix,componentId:component.id,event:action.event+suffix,objectApiName:object,
-       js:code.js,data:code.data,reads:code.reads,writes:code.writes,ui:code.ui});
+       js:code.js,data:code.data,reads:code.reads,writes:code.writes,fields:code.fields,ui:code.ui});
       addSets(code.sets);
       return key+suffix;
      };
@@ -199,7 +201,7 @@ function buildPageCodeTyped(compiled:CompiledPage):PageCode{
     // Message boxes inside the action: each answer (Yes/No/OK steps) is its own action.
     const add=(actionKey:string,event:string,code:ReturnType<typeof compileActionFormula>)=>{
      actions.push({key:actionKey,componentId:component.id,event,objectApiName:object,
-      js:assertCodeParses(code.js.split(ACTION_KEY_MARK).join(actionKey)),data:code.data,reads:code.reads,writes:code.writes,ui:code.ui});
+      js:assertCodeParses(code.js.split(ACTION_KEY_MARK).join(actionKey)),data:code.data,reads:code.reads,writes:code.writes,fields:code.fields,ui:code.ui});
      addSets(code.sets);
      for(const box of code.boxes)for(const [part,branch] of [['__yes',box.yes],['__no',box.no]] as const)
       if(branch)add(actionKey+box.suffix+part,event+box.suffix+part,compileActionNode(branch,object));
@@ -283,7 +285,7 @@ const q=(value:unknown)=>JSON.stringify(value);
 export function codeBody(code:PageCode,withFormulas:boolean):string{
  const formulas=withFormulas?code.formulas.map(f=>'    /** '+f.property.replace(/\*\//g,'')+' */\n    '+q(f.key)+': '+f.js+',\n').join(''):'';
  const sources=withFormulas?code.formulas.map(f=>'    '+q(f.key)+': '+q(f.source)+',\n').join(''):'';
- const actions=code.actions.map(a=>'    '+q(a.key)+': {\n      data: '+a.data+(a.server?', server: true':'')+', reads: '+q(a.reads)+', writes: '+q(a.writes)+', ui: '+q(a.ui)
+ const actions=code.actions.map(a=>'    '+q(a.key)+': {\n      data: '+a.data+(a.server?', server: true':'')+', reads: '+q(a.reads)+', writes: '+q(a.writes)+(a.fields?.length?', fields: '+q(a.fields):'')+', ui: '+q(a.ui)
   +',\n      run: '+a.js.replace(/\n/g,'\n      ')+'\n    },\n').join('');
  const sets=code.recordSets.map(set=>'    { key: '+q(set.key)+', object: '+q(set.object)+(set.parent?', parent: '+q(set.parent):'')
   +(set.fields?', fields: '+q(set.fields):'')

@@ -8,8 +8,6 @@ set -euo pipefail
 deb=$(readlink -f "$1") pictures=$2
 mkdir -p "$pictures"; pictures=$(readlink -f "$pictures")
 failed=0
-here=$(cd "$(dirname "$0")" && pwd)
-git config --global --add safe.directory "*" || true
 check(){ local what=$1; shift; if "$@" >/tmp/check.out 2>&1; then echo "ok    $what"; else echo "FAIL  $what"; tail -5 /tmp/check.out; failed=1; fi; }
 within(){ local seconds=$1; shift; for _ in $(seq "$seconds"); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done; "$@"; }
 status(){ curl -fsS -m 3 http://127.0.0.1:8090/api/go/till-sync/status; }
@@ -22,6 +20,8 @@ cat >/etc/systemd/system/quidtill.service.d/check.conf <<'U'
 ExecStart=
 ExecStart=/bin/bash -c 'rm -f /tmp/.X0-lock; Xvfb :0 -screen 0 1366x768x24 -nolisten tcp & export DISPLAY=:0; sleep 2; exec /usr/local/lib/quidtill/session'
 U
+# The build's computer gives new users a home full of its own tools' settings; a till does not.
+rm -rf /etc/skel/.[a-z]* 2>/dev/null || true
 # What an earlier way of installing left behind.
 printf '#!/bin/bash\n# Quidtill till app. old\n' >/usr/local/bin/quidtill
 mkdir -p /var/lib/quidtill/apps/tenants/unknown
@@ -56,20 +56,6 @@ sudo -u quidtill DISPLAY=:0 xdotool mousemove 683 668 click 1 || true
 windows(){ sudo -u quidtill DISPLAY=:0 xwininfo -root -tree 2>&1 | grep -v 'no name' | head -30; }
 echo "--- on the screen"; windows; identify /tmp/pairing.png /tmp/settings.png 2>&1 || true
 ps -u quidtill -o pid,etimes,args | cut -c1-160 || true
-echo "--- why it stops"
-journalctl -k -n 400 --no-pager | grep -iE 'quidtill|segfault|trap|apparmor.*(DENIED|quidtill)' | tail -8 || true
-coredumpctl info --no-pager 2>/dev/null | grep -vE '^ *(Module|Boot|Machine)' | head -45 || true
-systemctl stop quidtill.service; (sudo -u quidtill Xvfb :0 -screen 0 1366x768x24 -nolisten tcp >/dev/null 2>&1 &) ; sleep 2
-echo "--- by hand"; fc-list | wc -l; ls -ld /dev/shm /run/user/1002 /home/quidtill /home/quidtill/.config 2>&1; df -h /dev/shm | tail -1; ls -l /opt/quidtill/electron/chrome-sandbox
-try(){ local what=$1; shift; rm -f /tmp/try.log; ( sudo -u quidtill -H env DISPLAY=:0 "$@" >/tmp/try.log 2>&1 ) & sleep 7; if pgrep -u quidtill -f 'type=renderer' >/dev/null; then echo "RUNS  $what"; else echo "stops $what"; fi; grep -v '^$' /tmp/try.log | cut -c1-220 | head -6 || true; pkill -u quidtill -f electron/quidtill || true; sleep 1; }
-E=/opt/quidtill/electron/quidtill
-mkdir -p /tmp/blank && printf '{"name":"b","main":"m.js"}' >/tmp/blank/package.json && printf "const {app,BrowserWindow}=require('electron');app.whenReady().then(()=>{console.log('ready');new BrowserWindow().loadURL('about:blank');});" >/tmp/blank/m.js; chmod -R a+rX /tmp/blank
-apt-get install -y -qq strace >/dev/null 2>&1 || true
-sudo -u quidtill -H env DISPLAY=:0 timeout -s KILL 15 strace -f -s 160 -o /tmp/trace $E --no-sandbox >/dev/null 2>&1 || true
-P=$(grep -m1 'SIGTRAP' /tmp/trace | awk '{print $1}'); grep "^$P " /tmp/trace | grep -B45 -m1 SIGTRAP | cut -c1-230 || tail -40 /tmp/trace | cut -c1-230
-try "with a language" LANG=C.UTF-8 $E
-try "as root made home" HOME=/tmp/hh $E --user-data-dir=/tmp/hh
-pkill Xvfb || true; systemctl start quidtill.service; sleep 6
 on_screen(){ sudo -u quidtill DISPLAY=:0 xdotool search --onlyvisible --name "^$1\$"; }
 check "a touch on Device settings opens it" within 15 on_screen "Device settings"
 picture settings 3

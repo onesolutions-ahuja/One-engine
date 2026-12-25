@@ -48,9 +48,9 @@ test('a till works from its own database and syncs with the platform',{skip:!url
  let online=true,cloudPort=0,lose=false;
  // The main server's part of the platform (/api, not /api/go): the few calls the test needs.
  let mainDb:{query(sql:string,values?:unknown[]):Promise<{rows:Any[]}>}|undefined;
- const mainCalls:string[]=[];
+ const mainCalls:string[]=[],mainOrigins:string[]=[];
  const main=createHttp(async(request,answer)=>{
-  mainCalls.push(request.method+' '+request.url);
+  mainCalls.push(request.method+' '+request.url);mainOrigins.push(String(request.headers.origin??''));
   const chunks:Buffer[]=[];for await(const chunk of request)chunks.push(chunk as Buffer);
   const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):{};
   const send=(status:number,value:unknown,headers:Record<string,string>={})=>{answer.writeHead(status,{'content-type':'application/json',...headers});answer.end(JSON.stringify(value));};
@@ -360,8 +360,10 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal(products.status,200);
    const settings=await ask(shop.base,access,'GET','/api/apps/quidtill/runtime-metadata');
    assert.deepEqual(settings.body,{app:'quidtill',settings:{theme:'dark'}});
-   const renewed=await fetch(shop.base+'/api/auth/app/refresh',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({app:'quidtill',refresh_token:refresh})});
+   const renewed=await fetch(shop.base+'/api/auth/app/refresh',{method:'POST',headers:{'content-type':'application/json',origin:shop.base},body:JSON.stringify({app:'quidtill',refresh_token:refresh})});
    assert.equal(renewed.status,200);
+   // The platform refuses the till's own address as an origin: it is sent as the platform's.
+   assert.equal(mainOrigins.at(-1),platform);
    assert.doesNotMatch(renewed.headers.get('set-cookie')??'',/secure/i);
    const online1=await renewed.json() as Any;
    assert.equal((await shop.call('GET','/records/Product?limit=5',undefined,online1.access_token)).status,200);

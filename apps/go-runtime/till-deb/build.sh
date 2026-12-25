@@ -22,7 +22,7 @@ mkdir -p "$root/opt/quidtill/electron"
 unzip -q "$zip" -d "$root/opt/quidtill/electron"
 mv "$root/opt/quidtill/electron/electron" "$root/opt/quidtill/electron/quidtill"
 mkdir -p "$root/opt/quidtill/electron/resources/app"
-cp "$runtime/engine/till/app/main.js" "$runtime/engine/till/app/package.json" "$root/opt/quidtill/electron/resources/app/"
+cp "$runtime/engine/till/app/main.js" "$runtime/engine/till/app/keyboard.js" "$runtime/engine/till/app/package.json" "$root/opt/quidtill/electron/resources/app/"
 cp "$runtime/engine/till/logo.png" "$root/opt/quidtill/logo.png"
 
 { printf '#!/usr/bin/env bash\nPLATFORM=${QUIDTILL_PLATFORM:-https://unesolutions.co.uk}\n'; cat "$runtime/engine/till/install.sh"; } >"$root/usr/bin/quidtill"

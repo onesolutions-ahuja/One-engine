@@ -192,6 +192,7 @@ step_window(){
   if [ "${MODE:-}" != deb ]; then
     mkdir -p "$OPT/electron/resources/app"
     app_main_js | base64 -d >"$OPT/electron/resources/app/main.js"
+    app_keyboard_js | base64 -d >"$OPT/electron/resources/app/keyboard.js"
     app_package_json | base64 -d >"$OPT/electron/resources/app/package.json"
     mv -f "$OPT/electron/electron" "$OPT/electron/quidtill" 2>/dev/null || true
     logo_png | base64 -d >"$LIB/logo.png"

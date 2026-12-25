@@ -124,6 +124,17 @@ func (till *tillSync) proxy() http.Handler {
 		direct(request)
 		request.Host = platform.Host
 		request.Header.Del("X-Forwarded-For")
+		// The app runs at this computer's own address; to the platform the call
+		// is the till's, from the platform's own page (it refuses other origins).
+		if request.Header.Get("Origin") != "" {
+			request.Header.Set("Origin", platform.Scheme+"://"+platform.Host)
+		}
+		if referer := request.Header.Get("Referer"); referer != "" {
+			if parsed, err := url.Parse(referer); err == nil {
+				parsed.Scheme, parsed.Host = platform.Scheme, platform.Host
+				request.Header.Set("Referer", parsed.String())
+			}
+		}
 	}
 	forward.Transport = till.config.Client.Transport
 	forward.ModifyResponse = func(response *http.Response) error {

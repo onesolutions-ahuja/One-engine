@@ -146,6 +146,9 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 	if server.pairing != nil {
 		mux.HandleFunc("GET /till-pair", server.handleTillPairPage)
 	}
+	if server.till != nil {
+		mux.HandleFunc("POST /api/go/till-sync/pair-display", server.requireSession(server.handleTillPairDisplay))
+	}
 	for path, run := range map[string]func(context.Context, tillLink, *http.Request) (any, error){
 		"schema": server.core.tillSchema, "setup": server.core.tillSetup,
 		"records": server.core.tillRecords, "push": server.core.tillPush, "wait": server.core.tillWait,

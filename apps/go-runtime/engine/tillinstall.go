@@ -44,6 +44,9 @@ func (server *Server) handleTillInstallLink(writer http.ResponseWriter, request 
 	if err == nil && server.loader.currentByAPIFold(session.tenantID, body.App) == nil {
 		err = &Error{Code: CodeValidation, Message: "Publish GO this app first: the till runs its GO version"}
 	}
+	if err == nil {
+		err = server.giveTillDeviceKey(ctx, session, body.TillID)
+	}
 	code := ""
 	if err == nil {
 		code, err = randomCode(10)

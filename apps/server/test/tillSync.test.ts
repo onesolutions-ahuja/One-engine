@@ -103,7 +103,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    Product:[field('Name','Text(80)'),field('Price','Currency(12,2)'),field('Stock','Number(8,0)'),field('Tags','Multi-Select Picklist',{picklistValues:['x','y','z']}),field('Made','Date')],
    Sale:[field('Name','Text(80)'),field('Total','Currency(12,2)'),field('At','Date/Time'),field('Code','Text(20)',{unique:true})],
    SaleLine:[field('Sale','Lookup(Sale)',{relatedObject:'Sale'}),field('Product','Lookup(Product)',{relatedObject:'Product'}),field('Qty','Number(8,0)')],
-   NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('Active','Checkbox')]};
+   NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('Active','Checkbox'),field('DeviceId','Text(128)')]};
   for(const [name,fields] of Object.entries(objects)){await definitions.create(tenant,name,name,fields as never);await activateNativeObject(db,tenant,name);}
   await definitions.create(other,'Product','Product',objects.Product as never);await activateNativeObject(db,other,'Product');
   const make=(object:string,values:Any)=>records.create(tenant,owner.id,object,values as never);
@@ -403,6 +403,14 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal((await pair(boss,shown.code)).status,400); // used
    const linked=await start(names[4]!,env);
    await until('it is a till with the shop',async()=>{const now=await (await fetch(linked.base+'/api/go/till-sync/status')).json() as Any;return now.paired&&now.ready&&now.app==='TILL';},120_000);
+   // Linked, the till has its own device key: the app never asks which till it is.
+   assert.equal((await values(db.pool as never,'NamedDevice',fourth))?.DeviceId,'till-app-'+fourth);
+   const linkedPool=new Pool({connectionString:address(names[4]!)});pools.push(linkedPool);
+   const cashier4=await signIn(linkedPool,owner.id);
+   await until('the till knows which till it is',async()=>{
+    const answer=await ask(linked.base,cashier4,'POST','/api/go/apps/TILL/till',{values:{}});
+    return answer.status===200&&answer.body?.till?.Id===fourth;
+   },120_000);
   });
  }catch(error){console.log(log.slice(-4000));throw error;}
  finally{

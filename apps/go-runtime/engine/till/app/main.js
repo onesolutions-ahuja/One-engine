@@ -70,7 +70,16 @@ async function open() {
   window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
   window.webContents.on('render-process-gone', () => window.reload());
   window.webContents.setVisualZoomLevelLimits(1, 1);
-  window.webContents.on('dom-ready', () => { window.webContents.executeJavaScript(keyboard).catch(() => {}); });
+  window.webContents.on('dom-ready', () => {
+    try { window.webContents.executeJavaScript(keyboard).catch(() => {}); } catch { /* the page went away */ }
+  });
+  // The cashier's sign-in, as the till window sends it: used to pair the till's own second screen.
+  let bearer = '';
+  devices.webRequest.onBeforeSendHeaders({urls: [own + '/api/*']}, (details, done) => {
+    const auth = details.requestHeaders.Authorization || details.requestHeaders.authorization;
+    if (details.webContentsId === window.webContents.id && /^Bearer [A-Za-z0-9_-]+$/.test(auth || '')) bearer = auth;
+    done({requestHeaders: details.requestHeaders});
+  });
 
   // The till's server starts at the same time; wait for it. A new till shows
   // its pairing code first, and the app once it is linked and has the shop.
@@ -107,8 +116,23 @@ async function open() {
   // and a newly switched version of the app, taken when nobody is touching the screen.
   let lastTouch = Date.now(), seen = null;
   window.webContents.on('input-event', () => { lastTouch = Date.now(); });
+  // The second screen shows a pairing code the first time: the till pairs it
+  // with itself once the cashier has signed in. It stays paired after that.
+  let triedCode = '';
+  const pairCustomer = async () => {
+    if (!customer || customer.isDestroyed() || !bearer || !/\/display$/.test(new URL(customer.webContents.getURL() || own).pathname)) return;
+    let code = '';
+    try { code = await customer.webContents.executeJavaScript("document.querySelector('.paired-screen-code')?.textContent||''"); } catch { return; }
+    if (!/^\d{4}$/.test(code) || code === triedCode) return;
+    triedCode = code;
+    try {
+      await fetch(own + '/api/go/till-sync/pair-display', {method: 'POST', signal: AbortSignal.timeout(10000),
+        headers: {'Content-Type': 'application/json', Authorization: bearer}, body: JSON.stringify({code, app: now.app})});
+    } catch { triedCode = ''; }
+  };
   for (;;) {
     await wait(3000);
+    await pairCustomer();
     now = await status();
     if (!now) continue;
     await window.webContents.executeJavaScript('window.__uneOffline=' + (now.online ? 'false' : 'true')).catch(() => {});

@@ -1233,6 +1233,14 @@ export default function SmartRuntime(rawProperties){
  const buttonIcon=name==="smart_button"?icons.find(icon=>icon.id===p.shapeId):null;
  // Preserve selections when a data-driven category filter temporarily hides records.
  const [gridSelectedIds,setGridSelectedIds]=React.useState([]);
+ // `@ThisPage.Cards.Value = <record Id>` picks that card as a tap would (without the card's own
+ // action). `= "last"` picks the card last tapped on this device, or the first card
+ // when none is remembered or that one is gone, so staff only type their PIN.
+ const givenCard=isGridKind(name)&&p.givenValue&&typeof p.givenValue==="object"?String(p.givenValue.value??""):null;
+ const lastCardKey="une-last-card:"+String(p.componentId??p.objectApiName??name);
+ const pendingCard=React.useRef("");
+ const remembersCard=React.useRef(false);
+ const firstCardWill=React.useRef(false); // the first card will do when the wanted one is not here
  // Card Grid / ID Card cards have a fixed size (see gridCardFootprint), so the
  // grid's own viewport is never measured: resizing the component must not
  // resize a card, its image, header or fields.
@@ -1258,6 +1266,31 @@ export default function SmartRuntime(rawProperties){
   }
   void Promise.resolve(p.onAction({event,value})).catch(()=>{});
  };
+ const gridRows=isGridKind(name)?recordsOf(p):null;
+ React.useEffect(()=>{
+  if(givenCard===null||p.builderPreview||p.previewOnly)return;
+  let wanted=givenCard;
+  if(wanted==="last"){
+   remembersCard.current=true;
+   try{wanted=window.localStorage.getItem(lastCardKey)??"";}catch{wanted="";}
+  }
+  pendingCard.current=wanted;
+  firstCardWill.current=givenCard==="last";
+  setGridSelectedIds([]);
+  // The word itself is never a selection; the card follows below, once its row is here.
+  if(givenCard==="last")fire("change",null);
+ },[givenCard,p.givenValue]);
+ React.useEffect(()=>{
+  if(!gridRows||!pendingCard.current&&!firstCardWill.current)return;
+  const idOf=item=>String(item?.Id??item?.id??"");
+  const row=(pendingCard.current?gridRows.find(item=>idOf(item)===pendingCard.current):undefined)
+   ??(firstCardWill.current&&!p.loading?gridRows[0]:undefined);
+  if(!row)return;
+  const id=idOf(row);
+  pendingCard.current="";firstCardWill.current=false;
+  setGridSelectedIds([id]);
+  fire("change",{record:row,recordId:id,selectedRecordIds:[id]});
+ },[gridRows,p.givenValue,p.loading]);
  let content;
  // Icon side follows an explicit text alignment: left text puts the icon at the
  // far right (e.g. "Start Order  →"), right text puts it at the far left, and
@@ -1532,6 +1565,8 @@ export default function SmartRuntime(rawProperties){
        ?gridSelectedIds.includes(recordKey)?gridSelectedIds.filter(id=>id!==recordKey):[...gridSelectedIds,recordKey]
        :[recordKey];
       setGridSelectedIds(next);
+      pendingCard.current="";firstCardWill.current=false;
+      if(remembersCard.current)try{window.localStorage.setItem(lastCardKey,recordKey);}catch{/* private window */}
       fire("change",{...payload,selectedRecordIds:next});
      }
      if(actionable)fire("click",payload);

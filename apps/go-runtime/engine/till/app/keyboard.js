@@ -12,7 +12,8 @@
     numbers: [['1','2','3'], ['4','5','6'], ['7','8','9'], ['.','0','back'], ['done']],
   };
   const typable = (el) => el && ((el.tagName === 'TEXTAREA') || (el.tagName === 'INPUT' &&
-    /^(text|email|password|search|tel|number|url|)$/i.test(el.type || ''))) && !el.readOnly && !el.disabled;
+    /^(text|email|password|search|tel|number|url|)$/i.test(el.type || ''))) && !el.readOnly && !el.disabled &&
+    !el.closest('[data-numpad-id]'); // a number pad has its own keys: this keyboard would lie over them
   let target = null, shift = false, layout = 'letters';
   const panel = document.createElement('div');
   panel.setAttribute('data-till-keyboard', '');

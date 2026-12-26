@@ -70,11 +70,11 @@ step_packages(){
   say "1/7 Programs"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq --no-install-recommends xserver-xorg xserver-xorg-legacy xinit xauth x11-xserver-utils openbox \
+  apt-get install -y -qq --no-install-recommends xserver-xorg xserver-xorg-legacy xinit xauth x11-xserver-utils xinput openbox \
     unclutter-xfixes plymouth plymouth-themes libpam-systemd dbus-user-session curl ca-certificates unzip jq \
     postgresql unattended-upgrades x11vnc tmux sudo \
     libnss3 libgbm1 libgtk-3-0 libxss1 libasound2t64 libdrm2 libxkbcommon0 libxshmfence1 libcups2 libsecret-1-0 >/dev/null 2>&1 ||
-  apt-get install -y -qq --no-install-recommends xserver-xorg xserver-xorg-legacy xinit xauth x11-xserver-utils openbox \
+  apt-get install -y -qq --no-install-recommends xserver-xorg xserver-xorg-legacy xinit xauth x11-xserver-utils xinput openbox \
     unclutter-xfixes plymouth plymouth-themes libpam-systemd dbus-user-session curl ca-certificates unzip jq \
     postgresql unattended-upgrades x11vnc tmux sudo \
     libnss3 libgbm1 libgtk-3-0 libxss1 libasound2 libdrm2 libxkbcommon0 libxshmfence1 libcups2 libsecret-1-0 >/dev/null
@@ -214,6 +214,7 @@ xsetroot -solid white
 unclutter --timeout 2 --fork 2>/dev/null
 openbox --config-file $LIB/openbox.xml &
 $LIB/brightness 2>/dev/null
+$LIB/touch &
 while true; do
   $OPT/electron/quidtill --class=Quidtill 2>>"\$HOME/window.log" || true
   sleep 1
@@ -230,6 +231,34 @@ screens=$(xrandr | awk '/ connected/{print $1}'); [ -n "$screens" ] || exit 1
 for screen in $screens; do xrandr --output "$screen" --brightness "$level" || exit 1; done
 BRIGHT
   chmod 755 "$LIB/brightness"
+  # With two screens Linux spreads one touch panel over both: a tap on the right of the cashier's
+  # screen (the PIN keys) landed on the customer's. Touch belongs to the cashier's screen only.
+  # Looked at again when a screen or a panel is plugged in.
+  cat >"$LIB/touch" <<'TOUCH'
+#!/bin/bash
+map(){
+  local main id
+  main=$(xrandr --current | awk '/ connected primary/{print $1; exit}')
+  if [ -z "$main" ]; then
+    main=$(xrandr --current | awk '/ connected/{print $1; exit}')
+    [ -n "$main" ] && xrandr --output "$main" --primary
+  fi
+  [ -n "$main" ] || return 0
+  for id in $(xinput list | sed -n '/slave *pointer/s/.*id=\([0-9]*\).*/\1/p'); do
+    if xinput list "$id" 2>/dev/null | grep -q XITouchClass; then
+      xinput map-to-output "$id" "$main" && echo "touch: $(xinput list --name-only "$id") is on $main"
+    fi
+  done
+}
+seen=""
+while true; do
+  now=$(xinput list 2>/dev/null; xrandr --current 2>/dev/null | grep ' connected')
+  if [ "$now" != "$seen" ]; then map; seen=$now; fi
+  [ "${1:-}" = once ] && exit 0
+  sleep 5
+done
+TOUCH
+  chmod 755 "$LIB/touch"
   # No menus, no window keys: Alt+F4, Alt+Tab and right-click on the background do nothing.
   cat >"$LIB/openbox.xml" <<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -600,7 +629,7 @@ step_unfreeze(){
 }
 # What earlier tries left behind.
 step_tidy(){
-  if [ -f /usr/local/bin/quidtill ] && grep -q '^# Quidtill till app' /usr/local/bin/quidtill; then
+  if [ "${MODE:-}" = deb ] && [ -f /usr/local/bin/quidtill ]; then
     rm -f /usr/local/bin/quidtill; ok "removed the old command in /usr/local/bin"
   fi
   if [ -d "$STATE/apps/tenants/unknown" ]; then rm -rf "$STATE/apps/tenants/unknown"; ok "removed a stray folder"; fi

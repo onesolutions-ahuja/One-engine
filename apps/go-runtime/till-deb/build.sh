@@ -56,7 +56,7 @@ Maintainer: Une Solutions <support@unesolutions.co.uk>
 Installed-Size: $size
 Section: misc
 Priority: optional
-Depends: postgresql, xserver-xorg, xserver-xorg-legacy, xinit, xauth, x11-xserver-utils, openbox, unclutter-xfixes | unclutter, plymouth, plymouth-themes, curl, ca-certificates, jq, sudo, unattended-upgrades, x11vnc, tmux, openssh-server, imagemagick, libnotify-bin, libnss3, libgbm1, libgtk-3-0t64 | libgtk-3-0, libxss1, libasound2t64 | libasound2, libdrm2, libxkbcommon0, libxshmfence1, libcups2t64 | libcups2, libsecret-1-0
+Depends: postgresql, xserver-xorg, xserver-xorg-legacy, xinit, xauth, x11-xserver-utils, xinput, openbox, unclutter-xfixes | unclutter, plymouth, plymouth-themes, curl, ca-certificates, jq, sudo, unattended-upgrades, x11vnc, tmux, openssh-server, imagemagick, libnotify-bin, libnss3, libgbm1, libgtk-3-0t64 | libgtk-3-0, libxss1, libasound2t64 | libasound2, libdrm2, libxkbcommon0, libxshmfence1, libcups2t64 | libcups2, libsecret-1-0
 Recommends: network-manager, bluez, cups-client
 Description: Quidtill till app
  The Quidtill till: its own database and server (it sells with no internet),

@@ -534,6 +534,8 @@ UNIT
       systemctl disable --now "$u" >/dev/null 2>&1 || true
       systemctl mask "$u" >/dev/null 2>&1 || true
     done
+    # Linux's own takes the folder both need (/run/sshd) away as it stops: a new start makes it again.
+    systemctl restart quidtill-ssh.service || true
   fi
   ok "help from afar is on: only with a support key, and with nothing to do in the shop"
 }

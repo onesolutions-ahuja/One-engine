@@ -164,7 +164,7 @@ func readLines(text string) map[string]string {
 }
 
 func (server *Server) tillAbout(ctx context.Context) map[string]any {
-	about := map[string]any{"program": tillProgram(), "remote": readTillRemote().ID, "address": ownAddresses(), "paired": false}
+	about := map[string]any{"program": tillProgram(), "remote": readTillRemote().ID, "help": tillHelpReady(ctx), "address": ownAddresses(), "paired": false}
 	if server.till == nil {
 		return about
 	}

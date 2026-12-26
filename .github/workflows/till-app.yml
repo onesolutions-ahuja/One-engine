@@ -28,7 +28,23 @@ jobs:
           cache-dependency-path: apps/go-runtime/go.sum
       - name: Check the installer
         run: bash -n apps/go-runtime/engine/till/install.sh && node --check apps/go-runtime/engine/till/app/main.js
+      - name: Help from afar
+        working-directory: apps/go-runtime
+        run: |
+          go test ./tillline ./cmd/tillhelp
+          mkdir -p ../../tillhelp
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../../tillhelp/tillhelp.exe ./cmd/tillhelp
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o ../../tillhelp/tillhelp-mac ./cmd/tillhelp
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../../tillhelp/tillhelp-linux ./cmd/tillhelp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tillhelp
+          path: tillhelp/
+          retention-days: 30
       - name: Build quidtill.deb
+        env:
+          # A change may be tested before there is a support key; main never makes a till file without one.
+          NO_SUPPORT_KEY: ${{ github.event_name == 'pull_request' && 'test' || '' }}
         run: |
           mkdir -p out
           apps/go-runtime/till-deb/build.sh "1.0.${{ github.run_number }}" out

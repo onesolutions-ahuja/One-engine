@@ -136,7 +136,11 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   await db.query("INSERT INTO md_named_credentials(tenant_id,name,label,protocol,base_url,auth_type,secret_ciphertext) VALUES($1,'Pay','Pay','HTTPS','https://pay.example/','Bearer','\\x01')",[tenant]);
 
   const runtimeDir=new URL('../../go-runtime/',import.meta.url).pathname,program=join(work,'go-runtime');
-  execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-ldflags','-X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.testCallouts=on','-o',program,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
+  // The helper's key pair, as ssh-keygen makes it.
+  execFileSync('ssh-keygen',['-q','-t','ed25519','-N','','-C','helper','-f',join(work,'helper')]);
+  const helperKey=readFileSync(join(work,'helper.pub'),'utf8').trim();
+  execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-ldflags',"-X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.testCallouts=on -X 'github.com/onesolutions-ahuja/One-engine/apps/go-runtime/tillline.testKeys="+helperKey+"'",'-o',program,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
+  for(const name of ['till-line','tillhelp'])execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-o',join(work,name),'./cmd/'+name],{cwd:runtimeDir,stdio:'pipe'});
   const start=async(database:string,env:Any={})=>{
    const port=await freePort(),run=spawn(program,[],{env:{...process.env,GO_PUBLISH_ROOT:work,DATABASE_URL:address(database),PORT:String(port),...env},stdio:['ignore','pipe','pipe']});
    processes.push(run);
@@ -580,7 +584,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   await t.test('remote help: the number and password reach Named Devices, for a manager only',async()=>{
    const file=join(work,'remote.json');writeFileSync(file,JSON.stringify({id:'123456789',password:'abcdefgh23'}));
    const sixth=await make('NamedDevice',{Name:'Till 6',DeviceType:'POS Terminal',Active:true});
-   const own=await open(names[6]!,await enroll(sixth),{TILL_REMOTE_FILE:file,TILL_VERSION:'1.0.9',GO_PUBLISH_ROOT:mkdtempSync(join(tmpdir(),'till-own-')),TILL_HELPER:'/bin/false'});
+   const sixthKey=await enroll(sixth),own=await open(names[6]!,sixthKey,{TILL_REMOTE_FILE:file,TILL_VERSION:'1.0.9',GO_PUBLISH_ROOT:mkdtempSync(join(tmpdir(),'till-own-')),TILL_HELPER:'/bin/false'});
    const row=await until('it is told',async()=>((await ask(cloud.base,boss,'GET','/api/go/till-sync/tills')).body.tills as Any[]).find(item=>item.tillId===sixth&&item.remoteId));
    assert.equal(row.remoteId,'123456789');assert.equal(row.program,'1.0.9');
    assert.doesNotMatch(JSON.stringify(row),/abcdefgh23/);
@@ -598,6 +602,42 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal((await order('zone',{zone:'Europe/London; reboot'})).status,400);
    assert.equal((await order('restart',{})).status,503);
    assert.match(await (await fetch(own.base+'/till-device')).text(),/Device settings/);
+   // The new till file takes RustDesk away: the platform forgets the number and password.
+   rmSync(file);
+   const second=await start(names[6]!,{TILL_PLATFORM:platform,TILL_TOKEN:sixthKey,TILL_REMOTE_FILE:file,GO_PUBLISH_ROOT:mkdtempSync(join(tmpdir(),'till-own-')),TILL_HELPER:'/bin/false'});
+   await until('it is forgotten',async()=>((await ask(cloud.base,boss,'GET','/api/go/till-sync/tills')).body.tills as Any[]).some(item=>item.tillId===sixth&&!item.remoteId&&!item.remotePassword));
+   assert.ok(second.base);
+  });
+  await t.test('help from afar: a support key opens a line to the till, and nothing else does',async()=>{
+   const seventh=await make('NamedDevice',{Name:'Till 7',DeviceType:'POS Terminal',Active:true}),token=await enroll(seventh);
+   const tenant=String((await db.query<{t:string}>('SELECT tenant_id::text AS t FROM go_till_links WHERE till_id=$1',[seventh])).rows[0]!.t);
+   // In place of the till's SSH: it greets and answers.
+   const ssh=createServer(socket=>{socket.write('SSH-2.0-till\r\n');socket.on('data',data=>socket.write('till:'+data));socket.on('error',()=>{});}).listen(0,'127.0.0.1');await once(ssh,'listening');
+   const keyFile=join(work,'till.key');
+   const own=spawn(join(work,'till-line'),[],{env:{...process.env,TILL_PLATFORM:platform,TILL_TOKEN_FILE:keyFile,TILL_SSH:'127.0.0.1:'+(ssh.address() as {port:number}).port},stdio:'ignore'});
+   processes.push(own);
+   const help=(key:string,...words:string[])=>spawn(join(work,'tillhelp'),words,{env:{...process.env,TILLHELP_KEY:key,TILLHELP_PLATFORM:platform,XDG_CONFIG_HOME:join(work,'config'),HOME:work},stdio:['pipe','pipe','pipe']});
+   const said=async(run:ReturnType<typeof help>)=>{let text='';run.stdout.on('data',data=>{text+=data;});run.stderr.on('data',data=>{text+=data;});await once(run,'close');return text;};
+   try{
+    assert.match(await said(help(join(work,'helper'),'line',tenant+'/'+seventh)),/not reachable/);
+    writeFileSync(keyFile,JSON.stringify({token,app:'quidtill'})); // linked now
+    const listed=await until('the till is there',async()=>{const text=await said(help(join(work,'helper'),'list'));return /ready.*Till 7/.test(text)&&{text};},40_000);
+    assert.match(listed.text,/till-[0-9a-f]{12}/);
+    const run=help(join(work,'helper'),'line',tenant+'/'+seventh);let got='';
+    run.stdout.on('data',data=>{got+=data;});run.stderr.on('data',data=>{got+=data;});
+    await until('SSH greets',async()=>got.includes('SSH-2.0-till'));
+    run.stdin.write('hello');await until('and answers',async()=>got.includes('till:hello'));
+    assert.equal((await db.query("SELECT 1 FROM md_security_events WHERE action='till.help_opened'")).rows.length,1);
+    // Blocked: the line ends at once and none can be opened.
+    assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-sync/block',{tillId:seventh,blocked:true})).status,200);
+    await once(run,'close');
+    assert.match(await said(help(join(work,'helper'),'line',tenant+'/'+seventh)),/blocked/);
+    // Another key, a manager's sign-in, a till's own key: none is a support key.
+    execFileSync('ssh-keygen',['-q','-t','ed25519','-N','','-f',join(work,'stranger')]);
+    assert.match(await said(help(join(work,'stranger'),'line',tenant+'/'+seventh)),/does not open tills/);
+    for(const who of [boss,'Till '+token])for(const path of ['list','open'])assert.equal((await ask(cloud.base,who,'POST','/api/go/till-line/'+path,{till:tenant+'/'+seventh})).status,403);
+    assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-line/wait',{})).status,401);
+   }finally{ssh.close();own.kill();}
   });
  }catch(error){console.log(log.slice(-4000));throw error;}
  finally{

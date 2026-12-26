@@ -3,18 +3,18 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
 
-// Remote control of a till (RustDesk, in the till file). It runs by itself,
-// beside the till's server: it goes on with the platform down. The installer
-// gives each till its own password (tills keep both in tillRemoteFile); the
-// till's pairing screen shows them, and the till tells the platform, where
-// Named Devices shows them to someone who manages security.
+// Remote control as it was (RustDesk). New till files do not have it: help
+// comes over SSH (tillhelp.go). A till with an older file keeps it, and Named
+// Devices goes on showing its number and password, until the new file is on it.
 
 type tillRemote struct {
 	ID       string `json:"id"`
@@ -44,8 +44,15 @@ func readTillRemote() tillRemote {
 	return remote
 }
 
-// remoteConnected (till): someone sees this screen now. RustDesk runs its
-// connection window (--cm) only then.
+// noRustDesk (till): the till file on this till came without it.
+func noRustDesk() bool {
+	_, err := os.Stat("/usr/share/rustdesk/rustdesk")
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// remoteConnected (till): someone sees this screen now: the screen program
+// runs (`quidtill view`, only while someone looks), or an older till's
+// RustDesk shows its connection window (--cm).
 func remoteConnected() bool {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -60,6 +67,9 @@ func remoteConnected() bool {
 			continue
 		}
 		words := strings.Split(string(line), "\x00")
+		if strings.HasSuffix(words[0], "x11vnc") && slices.Contains(words, "-once") {
+			return true
+		}
 		if len(words) > 1 && strings.HasSuffix(words[0], "rustdesk") && strings.HasPrefix(words[1], "--cm") {
 			return true
 		}

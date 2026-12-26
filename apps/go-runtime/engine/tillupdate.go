@@ -180,6 +180,8 @@ func (core *engineCore) tillApps(ctx context.Context, link tillLink, request *ht
 		Arch    string      `json:"arch"`
 		Program string      `json:"program"`
 		Remote  *tillRemote `json:"remote"`
+		// NoRemote: this till has no RustDesk any more; its number and password are forgotten.
+		NoRemote bool `json:"noRemote"`
 	}
 	if err := readTillJSON(request, &body); err != nil {
 		return nil, err
@@ -217,6 +219,12 @@ func (core *engineCore) tillApps(ctx context.Context, link tillLink, request *ht
 	if body.Program != "" && len(body.Program) <= 40 {
 		if _, err := core.database.exec(ctx, `UPDATE go_till_links SET program = $3 WHERE tenant_id = $1 AND till_id = $2 AND program IS DISTINCT FROM $3`,
 			link.tenantID, link.tillID, body.Program); err != nil {
+			return nil, err
+		}
+	}
+	if body.NoRemote && body.Remote == nil {
+		if _, err := core.database.exec(ctx, `UPDATE go_till_links SET remote_id = NULL, remote_secret = NULL, remote_key_id = NULL
+WHERE tenant_id = $1 AND till_id = $2 AND remote_id IS NOT NULL`, link.tenantID, link.tillID); err != nil {
 			return nil, err
 		}
 	}
@@ -315,6 +323,9 @@ func (till *tillSync) update(ctx context.Context) error {
 	remote := readTillRemote()
 	if remote.ID != "" && remote != till.remoteTold {
 		question["remote"] = remote
+	}
+	if remote.ID == "" && noRustDesk() {
+		question["noRemote"] = true
 	}
 	if err := till.ask(ctx, "apps", question, &answer); err != nil {
 		return err

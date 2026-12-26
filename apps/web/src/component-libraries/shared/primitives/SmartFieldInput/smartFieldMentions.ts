@@ -93,10 +93,23 @@ export function mentionGroups(
   })).filter(group => group.fields.length > 0);
 }
 
+/** Paths looked up before, per metadata: a grid of 50 rows asks for the same few hundreds of times. */
+const knownPaths = new WeakMap<readonly ObjectMetadata[], Map<string, MentionPath | null>>();
+const KNOWN_PATHS_LIMIT = 5000;
 /** Resolve each path step against validated Object Manager relationship metadata. */
 export function validateMentionPath(
   rawPath: string, objects: readonly ObjectMetadata[], rootObjectApiName: string,
   kind: MentionKind = 'text'
+): MentionPath | null {
+  let known = knownPaths.get(objects);
+  if (!known || known.size > KNOWN_PATHS_LIMIT) knownPaths.set(objects, known = new Map());
+  const key = kind + '|' + rootObjectApiName + '|' + rawPath;
+  let path = known.get(key);
+  if (path === undefined) known.set(key, path = findMentionPath(rawPath, objects, rootObjectApiName, kind));
+  return path;
+}
+function findMentionPath(
+  rawPath: string, objects: readonly ObjectMetadata[], rootObjectApiName: string, kind: MentionKind
 ): MentionPath | null {
   const parts = rawPath.replace(/^@/, '').split('.');
   if (parts.length < 2 || parts.length > MAX_HOPS + 2 || parts[0] !== rootObjectApiName
@@ -219,13 +232,14 @@ export function loadedMentionContext(
 export async function loadMentionContext(
   objects: readonly ObjectMetadata[], root: string, record: DataRecord | undefined,
   properties: Readonly<Record<string, unknown>>,
-  getRecord: (objectApiName: string, id: string) => Promise<DataRecord | undefined>
+  getRecord: (objectApiName: string, id: string) => Promise<DataRecord | undefined>,
+  known?: readonly MentionPath[]
 ): Promise<MentionContext> {
   const context = emptyContext(), source = objects.find(item => item.apiName === root);
   if (!source || !record) return context;
   allowFields(context, root, record, source);
   const cache = new Map<string, DataRecord | undefined>();
-  const paths = referencedMentionPaths(properties, objects, root).sort((a, b) => a.steps.length - b.steps.length);
+  const paths = [...known ?? referencedMentionPaths(properties, objects, root)].sort((a, b) => a.steps.length - b.steps.length);
   for (const path of paths) {
     let node: DataRecord | undefined = record, prefix = root;
     for (const step of path.steps) {
@@ -352,7 +366,7 @@ export async function resolveCollectionMentionRows(
     while(cursor<work.length){
       const index=cursor++;
       const record=work[index];
-      const context=await loadMentionContext(objects,root,record,properties,cached);
+      const context=await loadMentionContext(objects,root,record,properties,cached,paths);
       const values:Record<string,unknown>={};
       for(const path of paths){
         const ref='@'+path.path+'.'+path.field.apiName;

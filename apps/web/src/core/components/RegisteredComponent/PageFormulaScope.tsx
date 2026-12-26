@@ -1,5 +1,6 @@
 import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
 import {sameFormulaSnapshot} from './pageFormulaSnapshot';
+import {gatedSubscribe,useTabGate} from '../../pages/PageRuntime/keptTabs';
 import {componentInstanceNames,type NamedComponent} from '../../../../../server/src/system-support/page-component-names';
 import type {LibraryComponentMetadata} from '../../metadata/Definitions/metadata';
 import {resolveFieldText,getAuthenticatedFormulaBindingContext} from './fieldExpressionRuntime';
@@ -47,37 +48,61 @@ function nameToken(name:string){
 const nonBindingKeys=new Set(['objects','records','items','record','currentRecord','recordData',
  'pageState','apps','pages','reports','pageComponents','recordPagination']);
 const dependencyCache=new WeakMap<object,string[]>();
+/** What one formula text, and one part of a component's settings, reads. Every redraw makes a new
+ * props object with the same parts in it: reading them all again took a quarter of each tap. */
+const textReads=new Map<string,readonly string[]>();
+const partReads=new WeakMap<object,readonly string[]>();
+const NOTHING_READ:readonly string[]=[];
+const TEXT_READS_LIMIT=5000;
+function readsOfText(text:string):readonly string[]{
+ if(!/@ThisPage\./i.test(text))return NOTHING_READ;
+ let reads=textReads.get(text);
+ if(!reads){
+  reads=pageReferencesIn(text).flatMap(reference=>reference.kind==='component'?[reference.name+'.'+reference.key]:[]);
+  if(textReads.size>=TEXT_READS_LIMIT)textReads.clear();
+  textReads.set(text,reads);
+ }
+ return reads;
+}
 export function componentFormulaDependencies(source:unknown):string[]{
  if(source&&typeof source==='object'){
   const cached=dependencyCache.get(source);
   if(cached)return cached;
  }
- const found=new Set<string>();
- const seen=new WeakSet<object>();
- const visit=(value:unknown,depth:number,key?:string):void=>{
-  if(depth>8||value===null||value===undefined)return;
-  if(typeof value==='string'){
-   if(!/@ThisPage\./i.test(value))return;
-   for(const reference of pageReferencesIn(value))
-    if(reference.kind==='component')found.add(reference.name+'.'+reference.key);
-  }else if(typeof value==='object'){
-   if(depth===1&&key&&nonBindingKeys.has(key))return;
-   if(seen.has(value))return;
-   seen.add(value);
-   if(Array.isArray(value))for(const child of value)visit(child,depth+1);
-   else for(const [childKey,child] of Object.entries(value as Record<string,unknown>))visit(child,depth+1,childKey);
+ const path=new Set<object>();
+ // `whole`: nothing under this part was left out (too deep, or a loop), so it can be remembered.
+ const visit=(value:unknown,depth:number,key?:string):{reads:readonly string[];whole:boolean}=>{
+  if(value===null||value===undefined)return {reads:NOTHING_READ,whole:true};
+  if(typeof value==='string')return depth>8?{reads:NOTHING_READ,whole:false}:{reads:readsOfText(value),whole:true};
+  if(typeof value!=='object'||depth===1&&key&&nonBindingKeys.has(key))return {reads:NOTHING_READ,whole:true};
+  // What a container holds (React elements) reads for itself; walking them went through the whole page.
+  if('$$typeof' in value)return {reads:NOTHING_READ,whole:true};
+  if(depth>8||path.has(value))return {reads:NOTHING_READ,whole:false};
+  const known=partReads.get(value);
+  if(known)return {reads:known,whole:true};
+  path.add(value);
+  let found:Set<string>|undefined,whole=true;
+  for(const [childKey,child] of Array.isArray(value)?value.entries():Object.entries(value as Record<string,unknown>)){
+   const part=visit(child,depth+1,String(childKey));
+   whole&&=part.whole;
+   for(const name of part.reads)(found??=new Set()).add(name);
   }
+  path.delete(value);
+  const reads=found?[...found]:NOTHING_READ;
+  // Settings do not change in place; the props object itself is new on every redraw (kept below).
+  if(whole&&depth)partReads.set(value,reads);
+  return {reads,whole};
  };
- visit(source,0);
- const result=[...found].sort();
+ const result=[...new Set(visit(source,0).reads)].sort();
  if(source&&typeof source==='object')dependencyCache.set(source,result);
  return result;
 }
 export function useFormulaDependencyVersion(scope:Scope|null,source:unknown):string{
+ const gate=useTabGate();
  const key=componentFormulaDependencies(source).join('|');
  const dependencies=useMemo(()=>key?key.split('|'):[],[key]);
  const subscribe=useCallback((listener:()=>void)=>
-  scope?.subscribe(dependencies,listener)??(()=>{}),[scope,dependencies]);
+  scope?gatedSubscribe(gate,heard=>scope.subscribe(dependencies,heard),listener):()=>{},[scope,dependencies,gate]);
  const snapshot=useCallback(()=>scope?.version(dependencies)??'',[scope,dependencies]);
  return useSyncExternalStore(subscribe,snapshot,()=> '');
 }

@@ -90,6 +90,7 @@ type tillSync struct {
 	tellMu          sync.Mutex
 	tellSaid        string       // the last trouble with it, logged once
 	setupAt         time.Time    // the shop's set-up last changed: answers kept before it are asked again
+	stamp           string       // TillStatus.Stamp
 	freshening      sync.Map     // kept answers being asked again now
 	updateNow       bool         // someone at the till asked for the new version now
 	forward         http.Handler // calls that go on to the platform (tillproxy.go)
@@ -98,20 +99,23 @@ type tillSync struct {
 
 // TillStatus is what the till's own screen may show.
 type TillStatus struct {
-	Till        bool       `json:"till"`
-	Ready       bool       `json:"ready"`         // it has everything it needs to work
-	Paired      bool       `json:"paired"`        // it has its key
-	App         string     `json:"app,omitempty"` // the app it runs
-	Online      bool       `json:"online"`        // the last round reached the platform
-	Blocked     bool       `json:"blocked"`       // the platform refuses this till
-	Waiting     int        `json:"waiting"`       // saves not sent yet
-	Attention   int        `json:"attention"`     // saves the platform refused
-	NewVersions int        `json:"newVersions"`   // downloaded, waiting for the update time (or updates are off)
-	Switched    int        `json:"switched"`      // versions taken since the server started: the window reloads
-	LastSync    *time.Time `json:"lastSync,omitempty"`
-	Error       string     `json:"error,omitempty"`
-	Remote      bool       `json:"remote"`           // someone sees this screen from elsewhere now
-	Window      string     `json:"window,omitempty"` // the till window that belongs to this program
+	Till        bool   `json:"till"`
+	Ready       bool   `json:"ready"`         // it has everything it needs to work
+	Paired      bool   `json:"paired"`        // it has its key
+	App         string `json:"app,omitempty"` // the app it runs
+	Online      bool   `json:"online"`        // the last round reached the platform
+	Blocked     bool   `json:"blocked"`       // the platform refuses this till
+	Waiting     int    `json:"waiting"`       // saves not sent yet
+	Attention   int    `json:"attention"`     // saves the platform refused
+	NewVersions int    `json:"newVersions"`   // downloaded, waiting for the update time (or updates are off)
+	Switched    int    `json:"switched"`      // versions taken since the server started
+	// Stamp: which program and versions run now; the window opens again when it changes.
+	Stamp      string     `json:"stamp,omitempty"`
+	Restarting bool       `json:"restarting,omitempty"` // a new program starts in a moment: the window waits
+	LastSync   *time.Time `json:"lastSync,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	Remote     bool       `json:"remote"`           // someone sees this screen from elsewhere now
+	Window     string     `json:"window,omitempty"` // the till window that belongs to this program
 }
 
 // StartTill keeps this server's database the same as the platform's, for as
@@ -132,6 +136,7 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 	if err := till.prepare(ctx); err != nil {
 		return err
 	}
+	till.stampVersions()
 	server.till = till
 	server.core.ownTill = till.thisTill
 	server.core.till = till
@@ -235,6 +240,7 @@ func (till *tillSync) status() TillStatus {
 	defer till.stateMu.Unlock()
 	state := till.state
 	state.Window = tillWindowStamp()
+	state.Stamp = till.stamp
 	return state
 }
 
@@ -531,8 +537,12 @@ WHERE c.relkind = 'r' AND c.relnamespace = current_schema()::regnamespace AND c.
 // the rules made of them.
 func (till *tillSync) copying(ctx context.Context, run func(tx querier) error) error {
 	return till.database.transaction(ctx, func(tx querier) error {
-		if _, err := tx.exec(ctx, "SET LOCAL session_replication_role = replica"); err != nil {
-			return err
+		// A sale always goes first: when the two want the same records, this gives way at
+		// once and is done again a second later.
+		for _, setting := range []string{"session_replication_role = replica", "deadlock_timeout = '50ms'", "lock_timeout = '2s'"} {
+			if _, err := tx.exec(ctx, "SET LOCAL "+setting); err != nil {
+				return err
+			}
 		}
 		return run(tx)
 	})

@@ -1465,7 +1465,8 @@ function LightningAppRuntime({
         ? childrenOf(page.components, component.id).filter(isAppComponentVisible) : [];
       const nestedChildren = isLayoutContainer(component)
         ? multiPageChildren(component, nestedKids, nestedKids.map((child) => page.layoutMode === 'free-canvas'
-            ? renderCanvasComponent(child, true) : renderComponent(child)), page.components, undefined, undefined, screenTabs)
+            ? renderCanvasComponent(child, true) : renderComponent(child)), page.components, undefined, undefined, screenTabs,
+            item => compiledPage?.apiName===page.apiName && (!needsMetadataComponentRuntime(item.properties)||compiledById.get(item.id)?.mode==='compiled'))
         : undefined;
       if (!definition) return <div className="records-message" role="status" key={component.id}>
         Component is no longer registered: {component.label}

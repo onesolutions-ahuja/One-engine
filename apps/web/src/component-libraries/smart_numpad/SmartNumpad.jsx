@@ -78,6 +78,8 @@ export default function SmartNumpad({p,fire,sourceValue,buttonLabels,given}){
    const root=rootRef.current;
    // Disabled (property or Disabled formula, which makes the frame inert) ignores keys.
    if(!root||!root.isConnected||root.closest("[inert]")||p.disabled===true||p.readonly===true)return;
+   // On a tab that is not open.
+   if(!root.getClientRects().length)return;
    // Its own box types natively; another text box keeps its keys.
    if(event.target===inputRef.current&&event.key!=="Enter")return;
    if(typingElsewhere(event.target,inputRef.current))return;

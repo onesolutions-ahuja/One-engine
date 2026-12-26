@@ -935,7 +935,13 @@ func (core *engineCore) lookupListField(ctx context.Context, session Session, ru
 	}
 	field.value, field.text = strings.ReplaceAll(field.value, "nr.", "rv."), strings.ReplaceAll(field.text, "nr.", "rv.")
 	field.lookup, field.table = link, related.tableName
-	field.access = "md_record_access(" + tenant + ", " + user + ", rel.id, 'read')"
+	// An object's name is letters, digits and _ only (nativeMetadata checked it).
+	access, err := core.rowAccess(ctx, session, rule.relatedObject, "rel", tenant, user, func(name any) string { return "'" + fmt.Sprint(name) + "'" })
+	if err != nil {
+		return nil, err
+	}
+	// The row must also be of that object: a lookup can hold any record's Id.
+	field.access = "rel.object_api = '" + rule.relatedObject + "' AND " + access
 	return &field, nil
 }
 

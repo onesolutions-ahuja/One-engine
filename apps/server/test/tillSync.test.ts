@@ -518,7 +518,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal((await shop.call('GET','/records/Product?limit=5',undefined,mine.access_token)).status,200);
    const renew=(jar:string)=>fetch(shop.base+'/api/auth/refresh?app=quidtill',{method:'POST',headers:{cookie:jar,'content-type':'application/json'}});
    const alone=await renew(cookie);
-   assert.equal(alone.status,200);assert.equal((await alone.json() as Any).offline,true);
+   assert.equal(alone.status,200);assert.ok((await alone.json() as Any).access_token);
    assert.equal((await db.query('SELECT 1 FROM md_sessions WHERE token_hash=$1',[sha(mine.access_token)])).rows.length,0);
    online=true;
    assert.equal((await me(mine.access_token)).status,200);
@@ -528,12 +528,26 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const renewed=await renew(cookie);
    assert.equal(renewed.status,200);
    const now=await renewed.json() as Any,next=renewed.headers.getSetCookie()[0]!.split(';')[0]!;
-   assert.equal(now.offline,undefined);
-   // The line stops right after: the platform's own renewal goes on here, with the app's settings.
+   // The till renews by itself, online too: nothing waits for the platform, which hears of it behind.
+   assert.equal(next,cookie);
+   assert.equal(mainCalls.filter(call=>call.startsWith('POST /api/auth/refresh')).length,0);
+   const known=(token:string)=>db.query('SELECT 1 FROM md_sessions WHERE token_hash=$1 AND revoked_at IS NULL',[sha(token)]).then(found=>found.rows.length===1);
+   await until('the platform knows the renewal',()=>known(now.access_token));
+   // The line stops right after: it goes on the same.
    online=false;
    const kept=await (await renew(next)).json() as Any;
-   assert.equal(kept.offline,true);assert.deepEqual(kept.appRuntime,{app:'quidtill',kept:true});
    assert.equal((await me(kept.access_token)).status,200);
+   online=true;
+   await until('and hears of what was renewed meanwhile',()=>known(kept.access_token));
+   // Not used for longer than a browser may be idle: a till goes on.
+   for(const pool of [db,shop.pool] as Array<{query(sql:string,values:unknown[]):Promise<unknown>}>)await pool.query("UPDATE md_refresh_sessions SET last_seen_at=now()-interval '3 days' WHERE token_hash=$1",[sha(next.split('=')[1]!)]);
+   const rested=await (await renew(next)).json() as Any;
+   await until('after three quiet days too',()=>known(rested.access_token));
+   // Ended on the platform: the next renewal there is refused, and it ends on the till.
+   await db.query('UPDATE md_refresh_sessions SET revoked_at=now() WHERE family_id=$1',[family]);
+   const ended=await renew('md_refresh='+refresh);
+   assert.equal(ended.status,200);
+   await until('it ends on the till',async()=>(await renew('md_refresh='+refresh)).status===401);
    // A till ahead of its platform: what it cannot tell waits, and the sales still go.
    online=true;older=true;
    assert.equal((await shop.call('POST','/me/staff-signin',{userId:ann,secret:'7315'},access)).status,200);

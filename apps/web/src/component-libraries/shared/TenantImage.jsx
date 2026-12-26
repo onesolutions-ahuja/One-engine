@@ -38,7 +38,11 @@ export function useTenantImageWidth(){
 /*  `width` (optional): from useTenantImageWidth; null waits for it, undefined = original. */
 export function useTenantImageSource(src,loadAsset,width) {
   const imageSource=typeof src==="string"?src.trim():"";
-  const [loaded,setLoaded]=React.useState({src:"",url:""});
+  // A picture this page already holds (a tab opened again) is there in the first paint.
+  const [loaded,setLoaded]=React.useState(()=>{
+    const id=imageSource.match(idPattern)?.[1],url=id&&typeof loadAsset?.held==="function"?loadAsset.held(id):"";
+    return url?{src:imageSource,url}:{src:"",url:""};
+  });
   const loader=React.useRef(loadAsset);
   loader.current=loadAsset;
   React.useEffect(()=>{
@@ -48,7 +52,7 @@ export function useTenantImageSource(src,loadAsset,width) {
     Promise.resolve().then(()=>width?loader.current(match[1],width):loader.current(match[1])).then(asset=>{
       // Bytes from /media-assets/:id/raw, held as a blob: URL by the host.
       if(active&&asset&&types.has(asset.contentType)&&typeof asset.url==="string"&&asset.url.startsWith("blob:")){
-        setLoaded({src:imageSource,url:asset.url});return;
+        setLoaded(prev=>prev.src===imageSource&&prev.url===asset.url?prev:{src:imageSource,url:asset.url});return;
       }
       if(!active||!asset||!types.has(asset.contentType)
         ||typeof asset.contentBase64!=="string"

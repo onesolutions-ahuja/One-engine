@@ -15,10 +15,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -390,9 +392,6 @@ func (till *tillSync) update(ctx context.Context) error {
 	till.stateMu.Lock()
 	till.waitingVersions = waiting
 	till.state.NewVersions = waiting
-	if switched {
-		till.state.Switched++
-	}
 	till.stateMu.Unlock()
 	if switched && till.reload != nil {
 		keep(till.reload())
@@ -400,7 +399,35 @@ func (till *tillSync) update(ctx context.Context) error {
 	if answer.Runtime != nil {
 		keep(till.updateRuntime(ctx, *answer.Runtime, answer.Apps, now))
 	}
+	// Only now may the window open again: never while this program is about to stop.
+	till.stateMu.Lock()
+	restarting := till.state.Restarting
+	if switched && !restarting {
+		till.state.Switched++
+	}
+	till.stateMu.Unlock()
+	if switched && !restarting {
+		till.stampVersions()
+	}
 	return firstErr
+}
+
+// stampVersions: this program and the versions in use, as one short text.
+func (till *tillSync) stampVersions() {
+	have, _ := ownRuntime()
+	hash := sha256.New()
+	fmt.Fprintf(hash, "%s", have.SHA256)
+	if tenant := till.tenantID(); till.root != "" && tenant != "" {
+		pointers, _ := filepath.Glob(filepath.Join(till.root, "tenants", tenant, "apps", "*", "current.json"))
+		slices.Sort(pointers)
+		for _, pointer := range pointers {
+			content, _ := os.ReadFile(pointer)
+			fmt.Fprintf(hash, "|%s", content)
+		}
+	}
+	till.stateMu.Lock()
+	till.stamp = hex.EncodeToString(hash.Sum(nil))[:16]
+	till.stateMu.Unlock()
 }
 
 // tenantID: the company's folder, from the till's copy of md_tenants (it
@@ -611,9 +638,15 @@ func (till *tillSync) updateRuntime(ctx context.Context, want tillRuntime, apps 
 	if err := os.Rename(next, path); err != nil {
 		return err
 	}
+	till.stateMu.Lock()
+	till.state.Restarting = true
+	till.stateMu.Unlock()
 	log.Printf("till: a new program is in place; starting it")
 	go func() {
-		time.Sleep(time.Second)
+		time.Sleep(4 * time.Second) // the window has seen it by now
+		if self, err := os.FindProcess(os.Getpid()); err == nil && self.Signal(syscall.SIGTERM) == nil {
+			time.Sleep(3 * time.Second) // what is being answered is finished first
+		}
 		os.Exit(0)
 	}()
 	return nil

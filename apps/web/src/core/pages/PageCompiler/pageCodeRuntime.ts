@@ -37,7 +37,9 @@ export type PageCodeAction={data:boolean;reads:string[];writes:string[];ui:strin
  fields?:string[];
  /** It writes a value the server keeps (pageValueRules.ts): always sent to the server. */
  server?:boolean;run:(scope:unknown)=>Promise<void>};
-export type PageCodeSet={key:string;object:string;parent?:{key:string;field:string};criteria:(scope:unknown)=>Criteria|Record<string,unknown>};
+export type PageCodeSet={key:string;object:string;
+ /** Every name this page's code uses: the fields its rows came with. */
+ fields?:readonly string[];parent?:{key:string;field:string};criteria:(scope:unknown)=>Criteria|Record<string,unknown>};
 export type PageCode={formulas:Record<string,(row:Row,scope:unknown,rows?:readonly Row[])=>unknown>;sources:Record<string,string>;
  actions:Record<string,PageCodeAction>;recordSets:PageCodeSet[]};
 export type PageCodeModule={codeVersion?:number;createCode?:(f:typeof F,o:typeof O)=>PageCode};
@@ -113,6 +115,8 @@ export type PageCodeHost={
  shownRows?(object:string):string[];
  /** The record this screen was opened for (SCREEN(page, popup, recordId)), if any. */
  recordId?():string;
+ /** The fields of an Object (what a borrowed row must have). */
+ fieldsOf?(object:string):readonly string[]|undefined;
  /** This page hears saves made elsewhere (the live stream is open). When it does not, a tap's
   * answer brings every held set again, not only those over what the tap changed. */
  live?():boolean;
@@ -134,7 +138,8 @@ const isRecordId=(id:string)=>uuid.test(id)&&!/^0{8}-0{4}-[1-8]0{3}-[89ab]0{3}-0
  * rows do not depend on the screen itself (signed-in session, device, till, user) are shared;
  * each screen still reads its own sets from the server right after it opens.
  */
-const sharedSets=new Map<string,{rows:Row[];complete:boolean}>();
+type SharedSet={rows:Row[];complete:boolean;scope:string;set:PageCodeSet;pairs:Criteria};
+const sharedSets=new Map<string,SharedSet>();
 const SCREEN_OWN=/\$\.(?:componentState|state|pageValue|component|property|event|row)\b|@shown:/;
 const shareable=(set:PageCodeSet|undefined,byKey:ReadonlyMap<string,PageCodeSet>):boolean=>{
  for(let at=set,hops=0;at&&hops<5;at=at.parent?byKey.get(at.parent.key):undefined,hops++){
@@ -153,7 +158,7 @@ class HeldSets extends Map<string,{rows:Row[];complete:boolean}>{
   this.scope=()=>host.endpoint+'\u0000'+host.sessionId()+'\u0000';
   for(const set of code.recordSets){
    const held=shareable(set,this.byKey)?sharedSets.get(this.scope()+set.key):undefined;
-   if(held?.complete)super.set(set.key,held);
+   if(held?.complete)super.set(set.key,{rows:held.rows,complete:true});
   }
  }
  set(key:string,value:{rows:Row[];complete:boolean}){
@@ -161,9 +166,45 @@ class HeldSets extends Map<string,{rows:Row[];complete:boolean}>{
   // (Map's constructor calls set before the fields exist: nothing is shared then.)
   if(this.byKey&&value?.complete&&shareable(this.byKey.get(key),this.byKey)){
    if(sharedSets.size>200)sharedSets.clear();
-   sharedSets.set(this.scope()+key,value);
+   const set=this.byKey.get(key)!;
+   let pairs:Criteria|null=null;
+   try{pairs=this.criteriaOf?.(set)??null;}catch{/* not known yet: shared under its own name only */}
+   sharedSets.set(this.scope()+key,{...value,scope:this.scope(),set,pairs:pairs??[['',null]]});
   }
   return this;
+ }
+ private criteriaOf?:(set:PageCodeSet)=>Criteria;
+ /**
+  * Sets of this screen that another open screen's rows answer in full, though it asks for them in
+  * other words: the till holds every cart of this sale, Pay asks for the open one.
+  * `fieldsOf`: the Object's fields.
+  */
+ borrow(criteriaOf:(set:PageCodeSet)=>Criteria,fieldsOf:(object:string)=>readonly string[]|undefined){
+  this.criteriaOf=criteriaOf;this.fieldsOf=fieldsOf;
+  for(const set of this.byKey.values()){
+   if(set.parent||this.has(set.key))continue;
+   let pairs:Criteria;
+   try{pairs=criteriaOf(set);}catch{continue;}
+   const rows=this.heldRows(set.object,pairs);
+   // By Map's own set: a borrowed copy is not shared again.
+   if(rows)super.set(set.key,{rows,complete:true});
+  }
+ }
+ private fieldsOf?:(object:string)=>readonly string[]|undefined;
+ /** All rows matching `pairs`, when a screen of this session holds them with every field that is
+  * used of them here (`uses`; without it: any name in this screen's code); else null. */
+ heldRows(object:string,pairs:Criteria,uses?:(field:string)=>boolean):Row[]|null{
+  const fields=this.fieldsOf?.(object),names=this.byKey.values().next().value?.fields;
+  if(!pairs.length||!fields||!uses&&!names)return null;
+  const reads=fields.filter(uses??(name=>names!.includes(name)));
+  const id=pairs.find(([field])=>field==='Id')?.[1];
+  for(const other of sharedSets.values()){
+   if(other.scope!==this.scope()||other.set.object!==object||!other.complete||other.set.parent)continue;
+   if(!reads.every(name=>other.set.fields?.includes(name)))continue;
+   const whole=other.pairs.every(([field,value])=>pairs.some(([f,v])=>f===field&&same(v,value)));
+   if(whole||id&&other.rows.some(row=>row.Id===id))return other.rows.filter(row=>rowMatches(row,pairs));
+  }
+  return null;
  }
 }
 /** Tests: forget the rows shared between screens. */
@@ -676,7 +717,16 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  }
 
  const display=new Scope('display');
+ sets.borrow(set=>toPairs(set.criteria(display)),object=>host.fieldsOf?.(object));
  const formulaCache=new Map<string,(row:Row,rows?:readonly Row[])=>unknown>();
+ /** A component's formulas, worked out once: the page file never changes while the page is open. */
+ const formulaKeys=new Map<string,string[]>();
+ for(const key of Object.keys(code.formulas)){
+  const id=key.slice(0,key.indexOf(':'));
+  const known=formulaKeys.get(id);
+  if(known)known.push(key);else formulaKeys.set(id,[key]);
+ }
+ const formulasOf=new Map<string,Map<string,(row:Row)=>unknown>>(),propertiesOf=new Map<string,Map<string,(row:Row)=>unknown>>();
  /** Held rows after a tap's simulated writes. */
  const applyOverlay=(scope:Scope,overlay:Scope['overlay']=scope.overlay,seq=Infinity)=>{
   for(const set of code.recordSets){
@@ -776,22 +826,35 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   },
   /** Component property -> formula function, keyed by the formula text (what the component holds). */
   formulasFor(componentId:string):Map<string,(row:Row)=>unknown>{
-   const map=new Map<string,(row:Row)=>unknown>();
-   for(const key of Object.keys(code.formulas))
-    if(key.startsWith(componentId+':')){
-     const run=tracked(componentId,this.formula(key)!);
-     map.set(code.sources[key],run);
-     const shape=formulaShape(code.sources[key]);
-     if(shape)map.set('shape:'+shape,run);
-    }
+   let map=formulasOf.get(componentId);
+   if(map)return map;
+   map=new Map<string,(row:Row)=>unknown>();
+   for(const key of formulaKeys.get(componentId)??[]){
+    const run=tracked(componentId,this.formula(key)!);
+    map.set(code.sources[key],run);
+    const shape=formulaShape(code.sources[key]);
+    if(shape)map.set('shape:'+shape,run);
+   }
+   formulasOf.set(componentId,map);
    return map;
   },
   /** Component property -> formula function (to match the text after page state was filled in). */
   formulasByProperty(componentId:string):Map<string,(row:Row)=>unknown>{
-   const map=new Map<string,(row:Row)=>unknown>();
-   for(const key of Object.keys(code.formulas))
-    if(key.startsWith(componentId+':'))map.set(key.slice(componentId.length+1),this.formula(key)!);
+   let map=propertiesOf.get(componentId);
+   if(map)return map;
+   map=new Map<string,(row:Row)=>unknown>();
+   for(const key of formulaKeys.get(componentId)??[])
+    map.set(key.slice(componentId.length+1),tracked(componentId,this.formula(key)!));
+   propertiesOf.set(componentId,map);
    return map;
+  },
+  /** Rows of a list that an open screen of this session already holds in full (else null). */
+  heldRows:(object:string,pairs:Criteria,uses:(field:string)=>boolean)=>sets.heldRows(object,pairs,uses),
+  /** Time went on: what these components say of it (a clock, NOW()) is drawn again. */
+  tick(componentIds:readonly string[]){
+   version++;
+   for(const id of componentIds)componentChanges.set(id,(componentChanges.get(id)??0)+1);
+   listeners.forEach(listener=>listener());
   },
   hasAction:(key:string)=>Object.prototype.hasOwnProperty.call(code.actions,key),
   /** Load every record set for the current state (one request). */
@@ -1029,7 +1092,9 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     savesBehind.add(behind);void behind.then(()=>savesBehind.delete(behind));
    }
    if(predicted){
-    applyOverlay(tap);changed();
+    // Only what reads the rows this tap changes draws again (a tap used to redraw the whole page).
+    applyOverlay(tap);
+    if(tap.overlay.size)changed(tap.overlay.keys());
     io.show({changes:tap.changes,state:{...tap.stateChanges},optimistic:batch});
     timing.shown(true);
     if(early.length)void io.effects(early).catch(reportedAs('Popup did not open'));
@@ -1078,9 +1143,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    savedTaps++;
    if(predicted)noteSavedIds(tap.changes,result.changes);
    // An older answer arriving after a newer one never replaces the newer saved rows.
+   const redraw=new Set(result.changes.map(change=>change.objectApiName));
    for(const [setKey,value] of Object.entries(result.sets))if(seq>(answeredSeq.get(setKey)??0)){
     answeredSeq.set(setKey,seq);
     readSeqOf.set(setKey,Math.max(sentAfter,readSeqOf.get(setKey)??0));
+    const held=sets.get(setKey),object=byKey.get(setKey)?.object;
+    if(object&&!(held&&held.complete===value.complete&&JSON.stringify(held.rows)===JSON.stringify(value.rows)))redraw.add(object);
     sets.set(setKey,value);
    }
    reapplyWaiting(seq);
@@ -1093,7 +1161,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    for(const change of result.changes)if(lookupObjects.has(change.objectApiName))
     api.applyLiveRows(change.objectApiName,change.operation==='delete'?[]:[change.record],change.operation==='delete'?[String(change.record.Id??'')]:[]);
    forgetAggregates(result.changes.map(change=>change.objectApiName));
-   changed();
+   for(const object of predicted?tap.overlay.keys():[])redraw.add(object);
+   if(redraw.size)changed(redraw);
    io.show({changes:result.changes,state:result.state,replaces:predicted?batch:undefined});
    timing.shown(false);timing.saved();
    // Skip the popups already opened from the prediction (same screen, same arguments).

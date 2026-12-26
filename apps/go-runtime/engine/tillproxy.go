@@ -214,12 +214,26 @@ func (till *tillSync) proxy() http.Handler {
 				ctx = limited
 			}
 			request = request.WithContext(ctx)
+			// The till's own sign-in is renewed by the till, with or without internet: it
+			// never waits for the platform, and a lost answer never signs a shop out.
+			if request.URL.Path == "/api/auth/refresh" && request.Header.Get("X-Une-Guest") != "1" && till.renewHere(writer, request) {
+				return
+			}
 			if signsOut {
 				request = request.WithContext(context.WithValue(ctx, signedOutKey{}, till.signOutHere(request)))
 			}
 		}
 		if request.Method == http.MethodGet && till.servedKept(writer, request) {
 			return
+		}
+		if request.Method == http.MethodPost && request.URL.Path == "/api/page-errors" {
+			till.passOn(request) // nobody waits for this answer
+			writer.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if request.Method == http.MethodGet && (keptAnswer(request.URL.Path) || keptForAll(request.URL.Path)) {
+			request.Header.Del("If-None-Match") // the till wants the answer itself, to keep it
+			request.Header.Del("If-Modified-Since")
 		}
 		// A sign-in made here with a PIN: the platform hears of it before it is asked anything with it.
 		if till.hasNews(request.Context()) {
@@ -240,16 +254,59 @@ func keptFirst(path string) bool {
 	return strings.HasPrefix(path, "/api/media-assets/") || strings.HasPrefix(path, "/smart-icons/") || strings.HasPrefix(path, "/fonts/")
 }
 
-// keptAnswer: who this is and how the app is set. They change only with the
-// shop's set-up, which the till is told of: its own copy is as good until then.
+// keptAnswer: who this is and how the app is set, everything a page needs to
+// open. They change only with the shop's set-up, which the till is told of:
+// its own copy is as good until then. A page that opened from the platform
+// stood empty for as long as the line was slow, and its waiting calls held up
+// the till's own (a browser keeps six lines to one address).
 func keptAnswer(path string) bool {
-	return path == "/api/auth/me" || path == "/api/metadata/landing-bootstrap" ||
-		strings.HasPrefix(path, "/api/apps/") && strings.HasSuffix(path, "/runtime-metadata")
+	switch path {
+	case "/api/auth/me", "/api/metadata/landing-bootstrap", "/api/component-library", "/api/tenant/brand",
+		"/api/go-publish/apps", "/api/actions/global":
+		return true
+	}
+	return strings.HasPrefix(path, "/api/apps/") && strings.HasSuffix(path, "/runtime-metadata") ||
+		strings.HasPrefix(path, "/api/metadata/field-access/")
+}
+
+// keptForAll: the same for everyone, asked every half minute by each open page.
+func keptForAll(path string) bool {
+	return path == "/api/health" || path == "/frontend-release.json"
+}
+
+// passOn sends a call to the platform behind the scenes.
+func (till *tillSync) passOn(request *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(request.Body, 1<<20))
+	if err != nil {
+		return
+	}
+	path, headers := request.URL.RequestURI(), request.Header.Clone()
+	go func() {
+		ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		again, err := http.NewRequestWithContext(ctx, request.Method, till.config.Platform+path, bytes.NewReader(body))
+		if err != nil {
+			return
+		}
+		for _, name := range []string{"Authorization", "Content-Type", "User-Agent"} {
+			if value := headers.Get(name); value != "" {
+				again.Header.Set(name, value)
+			}
+		}
+		if platform, err := url.Parse(till.config.Platform); err == nil {
+			again.Header.Set("Origin", platform.Scheme+"://"+platform.Host)
+		}
+		if response, err := till.config.Client.Do(again); err == nil {
+			response.Body.Close()
+		}
+	}()
 }
 
 const (
 	tillFileFresh   = 24 * time.Hour // a kept picture is asked for again after this long
 	tillAnswerFresh = time.Minute    // and an answer; the kept one is shown meanwhile
+	// After a change of the set-up the new answer is waited for this long, then the kept one is shown.
+	tillAnswerWait = 1500 * time.Millisecond
 )
 
 // setupChanged: answers kept until now may be out of date.
@@ -265,27 +322,50 @@ func (till *tillSync) setupChanged(ctx context.Context) {
 // a newer one behind the scenes when it is not fresh.
 func (till *tillSync) servedKept(writer http.ResponseWriter, request *http.Request) bool {
 	file, answer := keptFirst(request.URL.Path), keptAnswer(request.URL.Path)
-	if !file && !answer {
+	everyone := keptForAll(request.URL.Path)
+	if !file && !answer && !everyone {
 		return false
 	}
 	who, key, signedIn := till.keptAs(request)
 	if answer && !signedIn {
 		return false // the app must renew its sign-in: the platform says so
 	}
-	rows, err := till.database.query(request.Context(), `SELECT content_type, body, at FROM till_answers WHERE who = $1 AND key = $2`, who, key)
+	kept := func() ([]map[string]any, error) {
+		return till.database.query(request.Context(), `SELECT content_type, body, at FROM till_answers WHERE who = $1 AND key = $2`, who, key)
+	}
+	rows, err := kept()
 	if err != nil || len(rows) == 0 {
 		return false
 	}
 	at, _ := rows[0]["at"].(time.Time)
+	if everyone {
+		if time.Since(at) > tillAnswerFresh {
+			till.freshen(request, who, key)
+		}
+		body, _ := rows[0]["body"].([]byte)
+		writer.Header().Set("Content-Type", rowString(rows[0], "content_type"))
+		writer.Header().Set("Cache-Control", "no-store")
+		_, _ = writer.Write(body)
+		return true
+	}
 	fresh, cache := tillFileFresh, "private, max-age=3600"
 	if answer {
 		till.stateMu.Lock()
 		old := !at.After(till.setupAt)
 		till.stateMu.Unlock()
-		if old {
-			return false
-		}
 		fresh, cache = tillAnswerFresh, "private, no-store"
+		if old {
+			select {
+			case <-till.freshen(request, who, key):
+				if now, err := kept(); err == nil && len(now) > 0 {
+					rows = now
+					at, _ = rows[0]["at"].(time.Time)
+				}
+			case <-time.After(tillAnswerWait): // it comes behind the scenes
+			case <-request.Context().Done():
+				return true
+			}
+		}
 	}
 	if time.Since(at) > fresh {
 		till.freshen(request, who, key)
@@ -298,13 +378,16 @@ func (till *tillSync) servedKept(writer http.ResponseWriter, request *http.Reque
 	return true
 }
 
-// freshen asks the platform again for a kept answer, one at a time each.
-func (till *tillSync) freshen(request *http.Request, who, key string) {
-	if _, busy := till.freshening.LoadOrStore(who+"\x00"+key, true); busy {
-		return
+// freshen asks the platform again for a kept answer, one at a time each. The
+// channel closes when that is done.
+func (till *tillSync) freshen(request *http.Request, who, key string) <-chan struct{} {
+	done := make(chan struct{})
+	if running, busy := till.freshening.LoadOrStore(who+"\x00"+key, done); busy {
+		return running.(chan struct{})
 	}
 	path, bearer := request.URL.RequestURI(), request.Header.Get("Authorization")
 	go func() {
+		defer close(done)
 		defer till.freshening.Delete(who + "\x00" + key)
 		ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
@@ -325,6 +408,7 @@ func (till *tillSync) freshen(request *http.Request, who, key string) {
 			till.keepAnswer(ctx, who, key, response.Header.Get("Content-Type"), body)
 		}
 	}()
+	return done
 }
 
 type renewalBodyKey struct{}
@@ -365,9 +449,12 @@ func (till *tillSync) keepSignIn(ctx context.Context, address *url.URL, body []b
 		return
 	}
 	if isRenewal(address.Path) {
-		for _, secret := range []string{"access_token", "refresh_token", "till_device"} {
-			delete(answer, secret)
+		// Without the keys, and without the app's settings: those have their own answer
+		// (runtime-metadata), kept fresh.
+		for _, name := range []string{"access_token", "refresh_token", "till_device"} {
+			delete(answer, name)
 		}
+		till.keepAppSettings(ctx, who, address, answer)
 		if kept, err := json.Marshal(answer); err == nil {
 			till.keepAnswer(ctx, who, "renewal:"+address.RequestURI(), "application/json", kept)
 		}
@@ -472,9 +559,14 @@ func (till *tillSync) offline(writer http.ResponseWriter, request *http.Request)
 
 var tillAccessLife = 15 * time.Minute
 
-// renewHere: with no internet a sign-in the till has is renewed by the till.
-// The renewal key stays the same, so the platform's renewal goes on working
-// once the internet is back; the sign-in still ends at its expiry.
+// tillSignInLife: how long a till stays signed in after it was last used. The
+// till itself is let in (and shut out) by the platform; who works on it signs
+// in with a PIN. The platform's own times are for browsers.
+const tillSignInLife = 30 * 24 * time.Hour
+
+// renewHere: a sign-in the till has is renewed by the till. The renewal key
+// stays the same, and the platform is told behind the scenes: it goes on with
+// it unless that sign-in was ended there (signed out, blocked, person gone).
 func (till *tillSync) renewHere(writer http.ResponseWriter, request *http.Request) bool {
 	ctx := request.Context()
 	var body struct {
@@ -519,6 +611,17 @@ WHERE r.token_hash = $1 AND r.revoked_at IS NULL AND r.expires_at > now() AND r.
 	if value := rowString(row, "app_api"); value != "" {
 		appAPI = value
 	}
+	platformSignIn := request.URL.Path == "/api/auth/refresh"
+	if platformSignIn {
+		life = tillAccessLife
+		if _, err := till.database.exec(ctx, `
+UPDATE md_refresh_sessions SET last_seen_at = now(), expires_at = GREATEST(expires_at, now() + $3 * interval '1 second'),
+  absolute_expires_at = GREATEST(absolute_expires_at, now() + $3 * interval '1 second')
+WHERE tenant_id = $1 AND family_id = $2 AND revoked_at IS NULL`, rowString(row, "tenant"), rowString(row, "family"), int64(tillSignInLife.Seconds())); err != nil {
+			log.Printf("till: a sign-in could not be renewed: %v", err)
+			return false
+		}
+	}
 	if _, err := till.database.exec(ctx, `
 INSERT INTO md_sessions (tenant_id, user_id, token_hash, expires_at, mfa_verified, family_id, app_api)
 VALUES ($1, $2, $3, now() + $4 * interval '1 second', $5, $6, $7)`,
@@ -527,22 +630,53 @@ VALUES ($1, $2, $3, now() + $4 * interval '1 second', $5, $6, $7)`,
 		log.Printf("till: a sign-in could not be renewed: %v", err)
 		return false
 	}
-	// What came with the last renewal of this person (the app's settings), if any.
+	if platformSignIn {
+		if err := till.tellRenewal(ctx, tillNews{Kind: "renew", User: rowString(row, "person"), Family: rowString(row, "family"),
+			Access: tokenFingerprint(access), AccessExpires: time.Now().Add(life), Refresh: hash}); err != nil {
+			log.Printf("till: a renewal is not told: %v", err)
+		}
+		writer.Header().Set("Set-Cookie", refreshCookie(request, "md_refresh", refresh))
+	}
+	// What came with the last renewal of this person, if any.
 	answer := map[string]any{"token_type": "Bearer", "userId": rowString(row, "person")}
 	kept, err := till.database.query(ctx, `SELECT body FROM till_answers WHERE who = $1 AND key LIKE 'renewal:%'
 ORDER BY key = $2 DESC, at DESC LIMIT 1`, rowString(row, "person"), "renewal:"+request.URL.RequestURI())
 	if err == nil && len(kept) > 0 {
 		content, _ := kept[0]["body"].([]byte)
 		_ = json.Unmarshal(content, &answer)
+		till.keepAppSettings(ctx, rowString(row, "person"), request.URL, answer) // kept by an older till
 	}
 	if body.RefreshToken != "" {
 		answer["refresh_token"] = refresh
 	}
 	answer["access_token"] = access
 	answer["expires_in"] = int64(life.Seconds())
-	answer["offline"] = true
+	if !platformSignIn {
+		answer["offline"] = true
+	}
 	writeJSON(writer, http.StatusOK, answer)
 	return true
+}
+
+// keepAppSettings takes the app's settings out of a renewal's answer: they
+// have an answer of their own, which the till keeps fresh.
+func (till *tillSync) keepAppSettings(ctx context.Context, who string, address *url.URL, answer map[string]any) {
+	settings, app := answer["appRuntime"], address.Query().Get("app")
+	for _, name := range []string{"appRuntime", "page", "landing"} {
+		delete(answer, name)
+	}
+	if settings == nil || app == "" {
+		return
+	}
+	content, err := json.Marshal(settings)
+	if err != nil {
+		return
+	}
+	if _, err := till.database.exec(ctx, `
+INSERT INTO till_answers (who, key, status, content_type, body, at) VALUES ($1, $2, 200, 'application/json', $3, now() - interval '1 day')
+ON CONFLICT (who, key) DO NOTHING`, who, "/api/apps/"+url.PathEscape(app)+"/runtime-metadata", content); err != nil {
+		log.Printf("till: the app's settings could not be kept: %v", err)
+	}
 }
 
 // platformCall (till): one call to the platform with the person's own

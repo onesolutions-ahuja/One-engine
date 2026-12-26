@@ -33,6 +33,7 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
  const [last,setLast]=React.useState("");
  const [problem,setProblem]=React.useState("");
  const video=React.useRef(null);
+ const root=React.useRef(null);
  const guard=React.useRef(repeatGuard());
  const fireRef=React.useRef(null);
  fireRef.current=code=>{
@@ -47,6 +48,8 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
   if(!live||p.disabled===true)return;
   const feed=keyWedge(code=>fireRef.current(code));
   const onKey=event=>{
+   // On a page or tab that is not open.
+   if(root.current&&!root.current.getClientRects().length)return;
    const t=event.target;
    if(t instanceof Element&&t.closest("input,textarea,select,[contenteditable='true'],[contenteditable='']"))return;
    if(event.ctrlKey||event.metaKey||event.altKey)return;
@@ -104,7 +107,7 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
  if(hiddenByShowWhen(p))return <span data-smart-hidden="true" hidden/>;
  const style={borderRadius:p.radius,border:p.borderColor?"1px solid "+p.borderColor:undefined};
  const startText=typeof p.label==="string"&&p.label?p.label:"Scan with camera";
- if(!on)return <div className="smart-scanner" style={style}>
+ if(!on)return <div className="smart-scanner" style={style} ref={root}>
   <div className="smart-scanner-idle" style={{background:p.backgroundColor||undefined,color:p.labelColor||undefined}}>
    {cameraSupported()||!live
     ?<button type="button" disabled={!live||p.disabled===true} onClick={()=>{setProblem("");setOn(true);}}>{startText}</button>
@@ -114,7 +117,7 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
    {last&&<span className="smart-scanner-last">Last: {last}</span>}
   </div>
  </div>;
- return <div className="smart-scanner" style={style}>
+ return <div className="smart-scanner" style={style} ref={root}>
   <video ref={video} muted playsInline/>
   <div className={"smart-scanner-frame"+(hit?" hit":"")}/>
   <div className="smart-scanner-bar">

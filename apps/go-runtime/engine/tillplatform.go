@@ -165,6 +165,8 @@ func (core *engineCore) tillTold(ctx context.Context, link tillLink, request *ht
 	switch news.Kind {
 	case "signin":
 		err = core.tillSignedIn(ctx, link, news)
+	case "renew":
+		err = core.tillRenewed(ctx, link, news)
 	case "staff":
 		err = core.tillStaffIn(ctx, link, news)
 	case "signout":
@@ -251,6 +253,45 @@ ON CONFLICT (tenant_id, family_id) DO NOTHING`, link.tenantID, news.Family, news
 		}
 		_, err = tx.exec(ctx, `INSERT INTO md_security_events (tenant_id, actor_user_id, subject_user_id, action, details)
 VALUES ($1, $2, $2, 'till.signin', jsonb_build_object('tillId', $3::text))`, link.tenantID, news.User, link.tillID)
+		return err
+	})
+}
+
+// tillRenewed: the till goes on with a sign-in it has. Here it must not have
+// been ended (then none of its renewal keys is left), and the person must still
+// be allowed in. The till's time counts, not the browser's idle minutes.
+func (core *engineCore) tillRenewed(ctx context.Context, link tillLink, news tillNews) error {
+	if !deviceIDPattern.MatchString(news.Family) || !deviceIDPattern.MatchString(news.User) ||
+		!tillHashPattern.MatchString(news.Access) || !tillHashPattern.MatchString(news.Refresh) {
+		return &Error{Code: CodeValidation, Message: "Unknown sign-in"}
+	}
+	policy := core.readSessionPolicy(ctx, link.tenantID)
+	return core.database.transaction(ctx, func(tx querier) error {
+		rows, err := tx.query(ctx, `
+SELECT bool_or(r.mfa_verified) AS mfa FROM md_refresh_sessions r
+JOIN md_users u ON u.tenant_id = r.tenant_id AND u.id = r.user_id JOIN md_tenants t ON t.id = u.tenant_id AND t.status = 'ACTIVE'
+WHERE r.tenant_id = $1 AND r.family_id = $2 AND r.user_id = $3 AND r.app_api IS NULL AND r.revoked_at IS NULL
+  AND u.enabled = true AND md_user_licensed(u.tenant_id, u.id) AND (u.locked_until IS NULL OR u.locked_until <= now())
+HAVING count(*) > 0`, link.tenantID, news.Family, news.User)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 || policy.requireMFA && !rowBool(rows[0], "mfa") {
+			return &Error{Code: CodePermissionDenied, Message: "This sign-in has ended"}
+		}
+		if _, err := tx.exec(ctx, `
+INSERT INTO md_sessions (tenant_id, user_id, token_hash, expires_at, mfa_verified, family_id)
+SELECT $1, $2, $3, LEAST($4::timestamptz, now() + $5 * interval '1 minute'), $6, $7
+WHERE $4::timestamptz > now() AND NOT EXISTS (SELECT 1 FROM md_sessions WHERE token_hash = $3)`,
+			link.tenantID, news.User, news.Access, news.AccessExpires, policy.accessMinutes, rowBool(rows[0], "mfa"), news.Family); err != nil {
+			return err
+		}
+		// The key the till holds goes on, also when the answer that replaced it was lost.
+		_, err = tx.exec(ctx, `
+UPDATE md_refresh_sessions SET last_seen_at = now(), revoked_at = NULL, expires_at = GREATEST(expires_at, now() + $5 * interval '1 second'),
+  absolute_expires_at = GREATEST(absolute_expires_at, now() + $5 * interval '1 second')
+WHERE tenant_id = $1 AND family_id = $2 AND user_id = $3 AND (revoked_at IS NULL OR token_hash = $4)`,
+			link.tenantID, news.Family, news.User, news.Refresh, int64(tillSignInLife.Seconds()))
 		return err
 	})
 }
@@ -384,7 +425,7 @@ func (till *tillSync) tell(ctx context.Context) error {
 		}
 		if answer.Refused != "" {
 			log.Printf("till: the platform refused a %s: %s", news.Kind, answer.Refused)
-			if news.Kind == "signin" { // not allowed there, so not here either
+			if news.Kind == "signin" || news.Kind == "renew" { // not allowed there, so not here either
 				if err := till.endSignIn(ctx, news.Family); err != nil {
 					return err
 				}
@@ -438,6 +479,25 @@ UNION SELECT family_id::text FROM md_refresh_sessions WHERE token_hash = ANY($1)
 		log.Printf("till: sign-out: %v", err)
 	}
 	return families
+}
+
+// tellRenewal: only the newest renewal of a sign-in matters (a till without
+// internet for a week made hundreds), and it goes at once when it can.
+func (till *tillSync) tellRenewal(ctx context.Context, news tillNews) error {
+	err := till.database.transaction(ctx, func(tx querier) error {
+		if _, err := tx.exec(ctx, `DELETE FROM till_tell WHERE kind = 'renew' AND body->>'family' = $1 AND at < now() - interval '1 hour'`, news.Family); err != nil {
+			return err
+		}
+		return till.keepNews(ctx, tx, news)
+	})
+	if err == nil {
+		go func() {
+			telling, stop := context.WithTimeout(context.Background(), 20*time.Second)
+			defer stop()
+			_ = till.tell(telling)
+		}()
+	}
+	return err
 }
 
 // hasNews: something is waiting to be told.

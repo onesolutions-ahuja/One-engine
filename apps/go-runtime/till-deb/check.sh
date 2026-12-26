@@ -74,6 +74,7 @@ picture pairing 8
 # A touch on "Device settings", as a person would.
 sudo -u quidtill DISPLAY=:0 xdotool mousemove 683 668 click 1 || true
 windows(){ sudo -u quidtill DISPLAY=:0 xwininfo -root -tree 2>&1 | grep -v 'no name' | head -30; }
+check "touch is kept on the cashier's screen" within 10 pgrep -u quidtill -f /usr/local/lib/quidtill/touch
 echo "--- on the screen"; windows; identify /tmp/pairing.png /tmp/settings.png 2>&1 || true
 ps -u quidtill -o pid,etimes,args | cut -c1-160 || true
 on_screen(){ sudo -u quidtill DISPLAY=:0 xdotool search --onlyvisible --name "^$1\$"; }

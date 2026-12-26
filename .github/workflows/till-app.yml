@@ -31,7 +31,7 @@ jobs:
       - name: Help from afar
         working-directory: apps/go-runtime
         run: |
-          go test ./tillline ./cmd/tillhelp
+          go test ./tillline ./cmd/...
           mkdir -p ../../tillhelp
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../../tillhelp/tillhelp.exe ./cmd/tillhelp
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o ../../tillhelp/tillhelp-mac ./cmd/tillhelp

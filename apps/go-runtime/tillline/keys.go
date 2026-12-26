@@ -9,6 +9,7 @@ package tillline
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	_ "embed"
 	"encoding/base64"
 	"encoding/binary"
@@ -105,6 +106,53 @@ func ParsePrivateKey(content []byte) (ed25519.PrivateKey, error) {
 		return nil, wrong
 	}
 	return ed25519.PrivateKey(key), nil
+}
+
+// A help code: "UNE-" and the seed of a key pair. The platform keeps only the
+// public half; the code is shown once, to the person who asked for it.
+const codeStart = "UNE-"
+
+// NewCode makes a help code.
+func NewCode() (string, ed25519.PublicKey, error) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", nil, err
+	}
+	return codeStart + base64.RawURLEncoding.EncodeToString(private.Seed()), public, nil
+}
+
+// ParseCode: the key in a help code.
+func ParseCode(code string) (ed25519.PrivateKey, error) {
+	text, isCode := strings.CutPrefix(strings.TrimSpace(code), codeStart)
+	seed, err := base64.RawURLEncoding.DecodeString(text)
+	if !isCode || err != nil || len(seed) != ed25519.SeedSize {
+		return nil, errors.New("this is not a help code from Named Devices")
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
+}
+
+func putString(out []byte, value []byte) []byte {
+	return append(binary.BigEndian.AppendUint32(out, uint32(len(value))), value...)
+}
+
+// KeyLine: a public key as SSH writes it in a list of keys.
+func KeyLine(key ed25519.PublicKey) string {
+	return keyKind + " " + base64.StdEncoding.EncodeToString(putString(putString(nil, []byte(keyKind)), key))
+}
+
+// PrivateKeyFile: a private key as the ssh program reads it.
+func PrivateKeyFile(key ed25519.PrivateKey) []byte {
+	public := key.Public().(ed25519.PublicKey)
+	blob := putString(putString(nil, []byte(keyKind)), public)
+	private := []byte{1, 2, 3, 4, 1, 2, 3, 4} // the same number twice: not encrypted
+	private = putString(putString(putString(putString(private, []byte(keyKind)), public), key), nil)
+	for pad := byte(1); len(private)%8 != 0; pad++ {
+		private = append(private, pad)
+	}
+	out := putString(putString(putString([]byte("openssh-key-v1\x00"), []byte("none")), []byte("none")), nil)
+	out = binary.BigEndian.AppendUint32(out, 1)
+	out = putString(putString(out, blob), private)
+	return pem.EncodeToMemory(&pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: out})
 }
 
 // Signed is a question to the platform from someone who has a support key.

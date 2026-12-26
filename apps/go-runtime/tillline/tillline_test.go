@@ -172,3 +172,32 @@ func TestALineNeedsItsKeyAndATillThatIsThere(t *testing.T) {
 		t.Fatalf("no limit: %v", err)
 	}
 }
+
+func TestAHelpCodeIsAKeySSHTakes(t *testing.T) {
+	code, public, err := NewCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ParseCode(" " + code + "\n")
+	if err != nil || !bytes.Equal(key.Public().(ed25519.PublicKey), public) {
+		t.Fatal(err)
+	}
+	for _, wrong := range []string{"", "UNE-", code[4:], code + "x"} {
+		if _, err := ParseCode(wrong); err == nil {
+			t.Errorf("%q was taken", wrong)
+		}
+	}
+	again, err := ParsePrivateKey(PrivateKeyFile(key))
+	if err != nil || !bytes.Equal(again, key) {
+		t.Fatal("not the same key", err)
+	}
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		return
+	}
+	file := filepath.Join(t.TempDir(), "key")
+	_ = os.WriteFile(file, PrivateKeyFile(key), 0o600)
+	out, err := exec.Command("ssh-keygen", "-y", "-f", file).Output()
+	if err != nil || string(bytes.TrimSpace(out)) != KeyLine(public) {
+		t.Fatalf("%v %s", err, out)
+	}
+}

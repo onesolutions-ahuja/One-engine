@@ -23,7 +23,43 @@ import (
 	"github.com/onesolutions-ahuja/One-engine/apps/go-runtime/tillline"
 )
 
+// allow answers the till's SSH (AuthorizedKeysCommand): the key, when the
+// platform says it is a help code of this till that still counts. Asked each
+// time, so a code that ended opens nothing. SSH gives no settings: they come
+// from the till's own file.
+func allow(kind, blob string) {
+	settings := map[string]string{"TILL_PLATFORM": os.Getenv("TILL_PLATFORM"), "TILL_TOKEN_FILE": os.Getenv("TILL_TOKEN_FILE")}
+	if content, err := os.ReadFile("/etc/quidtill/till.env"); err == nil {
+		for _, line := range strings.Split(string(content), "\n") {
+			if name, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+				settings[name] = strings.Trim(value, "'")
+			}
+		}
+	}
+	keys := tillline.ParseKeys(kind + " " + blob)
+	if len(keys) != 1 {
+		return
+	}
+	line := tillline.KeyLine(keys[0])
+	body, _ := json.Marshal(map[string]string{"key": line})
+	var answer struct {
+		Allowed bool `json:"allowed"`
+	}
+	client := &http.Client{Transport: tillline.Transport()}
+	if err := ask(client, strings.TrimRight(settings["TILL_PLATFORM"], "/"), settings["TILL_TOKEN_FILE"], "/key", body, 15*time.Second, &answer); err != nil {
+		fmt.Fprintf(os.Stderr, "help line: %v\n", err)
+		return
+	}
+	if answer.Allowed {
+		fmt.Println(line)
+	}
+}
+
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "allow" {
+		allow(os.Args[2], os.Args[3])
+		return
+	}
 	platform := strings.TrimRight(os.Getenv("TILL_PLATFORM"), "/")
 	ssh := os.Getenv("TILL_SSH")
 	if ssh == "" {
@@ -63,28 +99,33 @@ func main() {
 
 func wait(client *http.Client, platform, keyFile string) (tillline.Call, error) {
 	var call tillline.Call
+	err := ask(client, platform, keyFile, "/wait", []byte("{}"), 45*time.Second, &call)
+	return call, err
+}
+
+func ask(client *http.Client, platform, keyFile, path string, body []byte, within time.Duration, answer any) error {
 	var key struct {
 		Token string `json:"token"`
 	}
 	content, err := os.ReadFile(keyFile) // each time: pairing again gives a new one
 	if err != nil || json.Unmarshal(content, &key) != nil || key.Token == "" {
-		return call, fmt.Errorf("waits until this till is linked")
+		return fmt.Errorf("waits until this till is linked")
 	}
-	ctx, stop := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, stop := context.WithTimeout(context.Background(), within)
 	defer stop()
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, platform+tillline.Path+"/wait", bytes.NewReader([]byte("{}")))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, platform+tillline.Path+path, bytes.NewReader(body))
 	if err != nil {
-		return call, err
+		return err
 	}
 	request.Header.Set("Authorization", "Till "+key.Token)
 	request.Header.Set("Content-Type", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
-		return call, err
+		return err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return call, fmt.Errorf("the platform answers HTTP %d", response.StatusCode)
+		return fmt.Errorf("the platform answers HTTP %d", response.StatusCode)
 	}
-	return call, json.NewDecoder(response.Body).Decode(&call)
+	return json.NewDecoder(response.Body).Decode(answer)
 }

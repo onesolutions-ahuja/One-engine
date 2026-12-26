@@ -430,7 +430,8 @@ step_start_at_boot(){
 }
 # ---------------------------------------------------------------- help from afar
 # The shop does nothing for it. The till has an SSH of its own (port 2222) that
-# only a key in support.keys opens; there is no password anywhere. Two ways lead
+# only a key in support.keys opens, or a help code: made in Named Devices by the shop's manager, for
+# this till only, for a day. The till asks the platform about it at each sign-in. No password anywhere. Two ways lead
 # to it, each a service of its own beside the till's server and window:
 #   quidtill-net   the private network (Tailscale); it joins by itself once the till is linked
 #   quidtill-line  the help line through the platform, for when the private network does not work
@@ -454,6 +455,8 @@ Port 2222
 HostKey $ETC/ssh_host_key
 PidFile none
 AuthorizedKeysFile $ETC/support.keys
+AuthorizedKeysCommand $PROGRAMS/till-line allow %t %k
+AuthorizedKeysCommandUser $KIOSK
 AuthenticationMethods publickey
 PubkeyAuthentication yes
 PasswordAuthentication no
@@ -604,6 +607,17 @@ cmd_view(){
   exec sudo -u "$KIOSK" x11vnc -display :0 -auth "/home/$KIOSK/.Xauthority" -localhost -no6 -rfbport 5900 -nopw -once -timeout 300 -noxdamage -quiet
 }
 cmd_photo(){ root photo; sudo -u "$KIOSK" DISPLAY=:0 XAUTHORITY="/home/$KIOSK/.Xauthority" import -window root png:-; }
+# A tap as a finger makes it, at a place in the photo. The touch panel is the cashier's screen.
+cmd_tap(){
+  root tap
+  [[ "${1:-}" =~ ^[0-9]{1,5}$ && "${2:-}" =~ ^[0-9]{1,5}$ ]] || die "quidtill tap <x> <y>, in dots"
+  local size
+  size=$(sudo -u "$KIOSK" DISPLAY=:0 XAUTHORITY="/home/$KIOSK/.Xauthority" xrandr --current | awk '/ connected primary/{p=$4} / connected/&&!f{f=($3=="primary"?$4:$3)} END{print p?p:f}')
+  [[ "$size" =~ ^([0-9]+)x([0-9]+)\+([0-9]+)\+([0-9]+)$ ]] || die "the till's screen was not found"
+  local wide=${BASH_REMATCH[1]} high=${BASH_REMATCH[2]} left=${BASH_REMATCH[3]} top=${BASH_REMATCH[4]}
+  [ "$1" -ge "$left" ] && [ "$1" -lt $((left + wide)) ] && [ "$2" -ge "$top" ] && [ "$2" -lt $((top + high)) ] || die "that place is not on the cashier's screen"
+  "$PROGRAMS/till-touch" "$(awk -v a="$1" -v b="$left" -v c="$wide" 'BEGIN{printf "%.5f",(a-b+.5)/c}')" "$(awk -v a="$2" -v b="$top" -v c="$high" 'BEGIN{printf "%.5f",(a-b+.5)/c}')"
+}
 # A new till file, sent by the helper. It goes in by itself: the line it came by may drop meanwhile.
 cmd_take_update(){
   root take-update
@@ -870,6 +884,7 @@ quidtill status       how the till is (internet, sales waiting, versions)
 sudo quidtill doctor  check everything
 sudo quidtill logs    last lines of the till's programs
 sudo quidtill restart reopen the till
+sudo quidtill tap x y a tap on the touch screen, at a place in that picture
 sudo quidtill photo   a picture of the screen, to standard output
 sudo quidtill view    the screen, live, on 127.0.0.1:5900 (for help from afar)
 sudo quidtill claude  let Claude check and fix this till
@@ -881,7 +896,7 @@ case "${1:-install}" in
   install) shift || true; cmd_install "$@";;
   install-deb) cmd_install_deb;;
   device) shift; cmd_device "$@";;
-  net-join) cmd_net_join;; view) cmd_view;; photo) cmd_photo;; take-update) cmd_take_update;; claude) cmd_claude;;
+  net-join) cmd_net_join;; view) cmd_view;; photo) cmd_photo;; tap) shift; cmd_tap "$@";; take-update) cmd_take_update;; claude) cmd_claude;;
   status) cmd_status;; doctor) cmd_doctor;; logs) cmd_logs;; restart) cmd_restart;; reboot) cmd_reboot;;
   screenshot) cmd_screenshot;; undo) cmd_undo;; help|-h|--help) cmd_help;;
   *) cmd_help; exit 1;;

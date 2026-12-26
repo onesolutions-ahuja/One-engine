@@ -16,7 +16,9 @@ type LocationOption={Id:string;Name:string;Code?:string};
 /** A till with the till app (the GO server's till sync). */
 type TillApp={tillId:string;lastSync:string|null;waiting:number;attention:number;blocked:boolean;
  /** Remote help (RustDesk) of this till: its number; the password is asked for one till at a time. */
- remoteId?:string;remotePassword?:boolean;program?:string};
+ remoteId?:string;remotePassword?:boolean;program?:string;
+ /** A help code for this till counts until then. */
+ helpUntil?:string|null};
 /** "123456789" as RustDesk shows it. */
 const remoteNumber=(id:string)=>/^\d+$/.test(id)?id.replace(/(\d{3})(?=\d)/g,'$1 '):id;
 const ago=(at:string|null)=>{
@@ -43,6 +45,7 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
  const [busy,setBusy]=useState(false);
  const [tillApps,setTillApps]=useState<Record<string,TillApp>>({});
  const [remote,setRemote]=useState<{device:string;id:string;password:string}|null>(null);
+ const [help,setHelp]=useState<{device:string;code:string;until:string}|null>(null);
  const [setup,setSetup]=useState<{device:string;command:string;expiresAt:string}|null>(null);
  const reload=useCallback(async()=>{
   try{setDevices(await loadDevices(request));setError('');}catch(e){setError(message(e));}
@@ -168,6 +171,16 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
    setRemote({device:device.Name,...seen});
   }catch(e){setError(message(e));}finally{setBusy(false);}
  }
+ /** A help code: whoever has it can see and control this one till until it ends. Shown once. */
+ async function getHelp(device:NamedDevice,stop=false){
+  setBusy(true);setError('');setStatus('');setHelp(null);
+  try{
+   const made=await request<{code?:string;until?:string}>('/go/till-sync/help',{method:'POST',body:JSON.stringify({tillId:device.Id,stop})});
+   if(made.code&&made.until)setHelp({device:device.Name,code:made.code,until:made.until});
+   else setStatus('Help is stopped on '+device.Name+'. The code no longer works.');
+   await reload();
+  }catch(e){setError(message(e));}finally{setBusy(false);}
+ }
  async function remove(device:NamedDevice){
   if(!device.Id||!window.confirm('Remove '+device.Name+'?'))return;
   try{await request('/records/NamedDevice/'+encodeURIComponent(device.Id),{method:'DELETE'});await reload();}
@@ -189,6 +202,14 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
    <div className="md-named-devices-actions">
     <button type="button" className="btn" onClick={()=>void navigator.clipboard?.writeText(setup.command)}>Copy</button>
     <button type="button" className="btn" onClick={()=>setSetup(null)}>Close</button>
+   </div>
+  </div>}
+  {help&&<div className="md-named-devices-form" role="group" aria-label="Help code">
+   <p>Help code for {help.device}. Whoever has it can see and control this till until {new Date(help.until).toLocaleString()}. Give it only to the person who helps you. It is shown once.</p>
+   <input readOnly value={help.code} onFocus={e=>e.target.select()} aria-label="Help code"/>
+   <div className="md-named-devices-actions">
+    <button type="button" className="btn" onClick={()=>void navigator.clipboard?.writeText(help.code)}>Copy</button>
+    <button type="button" className="btn" onClick={()=>setHelp(null)}>Close</button>
    </div>
   </div>}
   {remote&&<div className="md-named-devices-form" role="group" aria-label="Remote help">
@@ -250,6 +271,8 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
       return <>{app.blocked?<strong>Blocked</strong>:ago(app.lastSync)}{app.waiting>0&&<> · {app.waiting} waiting</>}{app.attention>0&&<> · <strong>{app.attention} need a look</strong></>}
        {app.program&&<> · {app.program}</>}
        {app.remoteId&&<> · Remote {remoteNumber(app.remoteId)}{canManage&&<> <button type="button" className="btn btn-small" disabled={busy} onClick={()=>void showRemote(device)}>Remote help</button></>}</>}
+       {canManage&&!app.blocked&&<> <button type="button" className="btn btn-small" disabled={busy} onClick={()=>void getHelp(device)}>{app.helpUntil?'New help code':'Get help'}</button></>}
+       {canManage&&app.helpUntil&&<> <button type="button" className="btn btn-small" disabled={busy} onClick={()=>void getHelp(device,true)}>Stop help</button></>}
        {canManage&&<> <button type="button" className="btn btn-small" disabled={busy} onClick={()=>void block(device,!app.blocked)}>{app.blocked?'Unblock':'Block'}</button></>} {setUp}</>;})()}</td>
      <td className="md-named-devices-row-actions">{canManage&&<>
       <button type="button" className="btn btn-small" onClick={()=>{setDraft({...blank,...device,Code:String(device.Code??''),Location:String(device.Location??'')});setPairing(null);}}>Edit</button>

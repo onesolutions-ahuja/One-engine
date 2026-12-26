@@ -88,11 +88,12 @@ func random() string {
 }
 
 // Check: signed by a support key, for this platform, just now, and never seen before.
-func (relay *Relay) Check(question Signed, action, host string) error {
+// more: other keys that count for this question (the help code of one till).
+func (relay *Relay) Check(question Signed, action, host string, more ...ed25519.PublicKey) error {
 	now := time.Now()
 	age := now.Sub(time.Unix(question.At, 0))
 	if question.Action != action || question.Host != host || age > signedFor || age < -signedFor ||
-		len(question.Nonce) < 20 || len(question.Nonce) > 100 || !question.SignedBy(relay.Keys) {
+		len(question.Nonce) < 20 || len(question.Nonce) > 100 || !question.SignedBy(relay.Keys) && !question.SignedBy(more) {
 		return ErrNotAllowed
 	}
 	relay.mu.Lock()

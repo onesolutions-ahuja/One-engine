@@ -35,7 +35,7 @@ grep -q '^ssh-ed25519 ' "$keys" || [ "${NO_SUPPORT_KEY:-}" = test ] || { echo "n
 help=$root/usr/lib/quidtill
 mkdir -p "$help"
 install -m 644 "$keys" "$help/support.keys"
-(cd "$runtime" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "$help/till-line" ./cmd/till-line)
+(cd "$runtime" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "$help/" ./cmd/till-line ./cmd/till-touch)
 . "$here/tailscale.version"
 tailscale=${TAILSCALE_TGZ:-$work/tailscale.tgz}
 [ -s "$tailscale" ] || curl -fsSL -o "$tailscale" "https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_amd64.tgz"

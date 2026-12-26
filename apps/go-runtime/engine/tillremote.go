@@ -67,6 +67,10 @@ func remoteConnected() bool {
 			continue
 		}
 		words := strings.Split(string(line), "\x00")
+		// Help is signed in: SSH names its process after who is.
+		if strings.HasPrefix(words[0], "sshd") && strings.Contains(words[0], ": tillhelp") {
+			return true
+		}
 		if strings.HasSuffix(words[0], "x11vnc") && slices.Contains(words, "-once") {
 			return true
 		}

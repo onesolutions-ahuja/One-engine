@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -48,12 +49,23 @@ type tillAppVersion struct {
 type tillRuntime struct {
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
+	Built  int64  `json:"built,omitempty"` // when its code was saved (seconds): a till only goes forward
+}
+
+// builtAt is set when the program is built (-ldflags -X): the time of its commit.
+var builtAt string
+
+func ownBuilt() int64 {
+	built, _ := strconv.ParseInt(builtAt, 10, 64)
+	return built
 }
 
 type tillAppsAnswer struct {
 	TillID  string           `json:"tillId"` // the till (Named Device) this is
 	Apps    []tillAppVersion `json:"apps"`
 	Runtime *tillRuntime     `json:"runtime,omitempty"`
+	// RemoteKept: the platform has this till's remote control number.
+	RemoteKept bool `json:"remoteKept,omitempty"`
 }
 
 // tillFile: an answer that is a file, not JSON (requireTill sends it as it is).
@@ -112,18 +124,62 @@ func ownRuntime() (tillRuntime, string) {
 			return
 		}
 		if sum, size, err := fileSHA256(path); err == nil {
-			runtimeSum.sum, runtimeSum.path = tillRuntime{SHA256: sum, Size: size}, path
+			runtimeSum.sum, runtimeSum.path = tillRuntime{SHA256: sum, Size: size, Built: ownBuilt()}, path
 		}
 	})
 	return runtimeSum.sum, runtimeSum.path
+}
+
+var (
+	tillKind     = regexp.MustCompile(`^(linux)-(amd64|arm64)$`)
+	runtimesMu   sync.Mutex
+	runtimesSeen = map[string]struct {
+		at  time.Time
+		sum tillRuntime
+	}{}
+)
+
+// runtimeFor: this program for a till's kind of computer, and its file. The
+// platform may run on another kind (ARM) than the tills (Intel): the deploy
+// builds the tills' one beside its own, go-runtime-<os>-<arch>.
+func runtimeFor(system, arch string) (tillRuntime, string) {
+	own, path := ownRuntime()
+	if system == runtime.GOOS && arch == runtime.GOARCH {
+		return own, path
+	}
+	kind := system + "-" + arch
+	if path == "" || !tillKind.MatchString(kind) {
+		return tillRuntime{}, ""
+	}
+	path += "-" + kind
+	info, err := os.Stat(path)
+	if err != nil {
+		return tillRuntime{}, ""
+	}
+	runtimesMu.Lock()
+	defer runtimesMu.Unlock()
+	if seen := runtimesSeen[path]; seen.at.Equal(info.ModTime()) && seen.sum.SHA256 != "" {
+		return seen.sum, path
+	}
+	sum, size, err := fileSHA256(path)
+	if err != nil {
+		return tillRuntime{}, ""
+	}
+	seen := runtimesSeen[path]
+	// Built with this one, from the same code.
+	seen.at, seen.sum = info.ModTime(), tillRuntime{SHA256: sum, Size: size, Built: own.Built}
+	runtimesSeen[path] = seen
+	return seen.sum, path
 }
 
 // tillApps (platform): the live version of each of the company's apps, with
 // its files and update setting, and this program when the till can run it.
 func (core *engineCore) tillApps(ctx context.Context, link tillLink, request *http.Request) (any, error) {
 	var body struct {
-		OS   string `json:"os"`
-		Arch string `json:"arch"`
+		OS      string      `json:"os"`
+		Arch    string      `json:"arch"`
+		Program string      `json:"program"`
+		Remote  *tillRemote `json:"remote"`
 	}
 	if err := readTillJSON(request, &body); err != nil {
 		return nil, err
@@ -155,9 +211,20 @@ func (core *engineCore) tillApps(ctx context.Context, link tillLink, request *ht
 		}
 		answer.Apps = append(answer.Apps, version)
 	}
-	if body.OS == runtime.GOOS && body.Arch == runtime.GOARCH {
-		if sum, _ := ownRuntime(); sum.SHA256 != "" {
-			answer.Runtime = &sum
+	if sum, _ := runtimeFor(body.OS, body.Arch); sum.SHA256 != "" {
+		answer.Runtime = &sum
+	}
+	if body.Program != "" && len(body.Program) <= 40 {
+		if _, err := core.database.exec(ctx, `UPDATE go_till_links SET program = $3 WHERE tenant_id = $1 AND till_id = $2 AND program IS DISTINCT FROM $3`,
+			link.tenantID, link.tillID, body.Program); err != nil {
+			return nil, err
+		}
+	}
+	if body.Remote != nil {
+		if err := core.keepTillRemote(ctx, link, *body.Remote); err != nil {
+			log.Printf("till: remote control of till %s was not kept: %v", link.tillID, err)
+		} else {
+			answer.RemoteKept = true
 		}
 	}
 	return answer, nil
@@ -170,12 +237,17 @@ func (core *engineCore) tillAppFileAnswer(ctx context.Context, link tillLink, re
 		Version int64  `json:"version"`
 		Path    string `json:"path"`
 		Runtime bool   `json:"runtime"`
+		OS      string `json:"os"`
+		Arch    string `json:"arch"`
 	}
 	if err := readTillJSON(request, &body); err != nil {
 		return nil, err
 	}
 	if body.Runtime {
-		if _, path := ownRuntime(); path != "" {
+		if body.OS == "" { // an older till asks only when the platform is of its own kind
+			body.OS, body.Arch = runtime.GOOS, runtime.GOARCH
+		}
+		if _, path := runtimeFor(body.OS, body.Arch); path != "" {
 			return tillFile{path}, nil
 		}
 		return nil, &Error{Code: CodeNotFound, Message: "No program to send"}
@@ -239,9 +311,21 @@ func (till *tillSync) update(ctx context.Context) error {
 		return nil
 	}
 	var answer tillAppsAnswer
-	if err := till.ask(ctx, "apps", map[string]string{"os": runtime.GOOS, "arch": runtime.GOARCH}, &answer); err != nil {
+	question := map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "program": tillProgram()}
+	remote := readTillRemote()
+	if remote.ID != "" && remote != till.remoteTold {
+		question["remote"] = remote
+	}
+	if err := till.ask(ctx, "apps", question, &answer); err != nil {
 		return err
 	}
+	if answer.RemoteKept {
+		till.remoteTold = remote
+	}
+	till.stateMu.Lock()
+	now := till.updateNow
+	till.updateNow = false
+	till.stateMu.Unlock()
 	if answer.TillID != "" {
 		till.stateMu.Lock()
 		till.tillRecord = answer.TillID
@@ -280,7 +364,7 @@ func (till *tillSync) update(ctx context.Context) error {
 			keep(keepTillState(ctx, till.database, key, since))
 		}
 		// The first version goes in at once: with none there is nothing to sell with.
-		if current != 0 && !(app.AutoUpdate && dueSince(since, app.At, time.Now())) {
+		if current != 0 && !now && !(app.AutoUpdate && dueSince(since, app.At, time.Now())) {
 			waiting++
 			continue
 		}
@@ -303,7 +387,7 @@ func (till *tillSync) update(ctx context.Context) error {
 		keep(till.reload())
 	}
 	if answer.Runtime != nil {
-		keep(till.updateRuntime(ctx, *answer.Runtime, answer.Apps))
+		keep(till.updateRuntime(ctx, *answer.Runtime, answer.Apps, now))
 	}
 	return firstErr
 }
@@ -477,14 +561,17 @@ func pruneVersions(versionsDir string, inUse int64) {
 // place at the update time of the apps (the earliest that is on); then this
 // program stops and the system starts the new one. Only under systemd, which
 // starts it again.
-func (till *tillSync) updateRuntime(ctx context.Context, want tillRuntime, apps []tillAppVersion) error {
+func (till *tillSync) updateRuntime(ctx context.Context, want tillRuntime, apps []tillAppVersion, now bool) error {
 	have, path := ownRuntime()
 	if path == "" || have.SHA256 == want.SHA256 || os.Getenv("INVOCATION_ID") == "" {
 		return nil
 	}
+	if have.Built > 0 && want.Built <= have.Built {
+		return nil // this till has a newer one (a till file ahead of the platform)
+	}
 	next := path + ".new"
 	if sum, _, err := fileSHA256(next); err != nil || sum != want.SHA256 {
-		if err := till.fetchFile(ctx, map[string]any{"runtime": true}, next, want.SHA256); err != nil {
+		if err := till.fetchFile(ctx, map[string]any{"runtime": true, "os": runtime.GOOS, "arch": runtime.GOARCH}, next, want.SHA256); err != nil {
 			return err
 		}
 	}
@@ -501,7 +588,7 @@ func (till *tillSync) updateRuntime(ctx context.Context, want tillRuntime, apps 
 			return err
 		}
 	}
-	due := false
+	due := now
 	for _, app := range apps {
 		if app.AutoUpdate && dueSince(since, app.At, time.Now()) {
 			due = true

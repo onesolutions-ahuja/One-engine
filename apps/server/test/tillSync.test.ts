@@ -37,15 +37,16 @@ test('a till works from its own database and syncs with the platform',{skip:!url
  const {RecordEngine}=await import('../src/system-files/record-engine.js');
  const {RbacEngine}=await import('../src/system-files/rbac-engine.js');
  const {AuthenticationService}=await import('../src/system-files/authentication.js');
- const {TillPinService}=await import('../src/system-support/till-pin-service.js');
+ const {TillPinService,StaffPinService}=await import('../src/system-support/till-pin-service.js');
+ process.env.METADRIVE_CREDENTIAL_ENCRYPTION_KEY??=randomBytes(32).toString('base64');
 
- const work=mkdtempSync(join(tmpdir(),'till-sync-')),stamp=Date.now(),names=['till_cloud_'+stamp,'till_shop_'+stamp,'till_second_'+stamp,'till_third_'+stamp,'till_fourth_'+stamp];
+ const work=mkdtempSync(join(tmpdir(),'till-sync-')),stamp=Date.now(),names=['till_cloud_'+stamp,'till_shop_'+stamp,'till_second_'+stamp,'till_third_'+stamp,'till_fourth_'+stamp,'till_fifth_'+stamp,'till_sixth_'+stamp];
  const admin=new Pool({connectionString:url}),processes:ChildProcess[]=[],pools:InstanceType<typeof Pool>[]=[];
  const address=(name:string)=>{const own=new URL(url!);own.pathname='/'+name;return own.toString();};
  for(const name of names)await admin.query('CREATE DATABASE '+name);
  const db=new SqlPersistence(address(names[0]!));
  // The shop's internet: switched off, every call to the platform breaks.
- let online=true,cloudPort=0,lose=false;
+ let online=true,cloudPort=0,lose=false,older=false;
  // The main server's part of the platform (/api, not /api/go): the few calls the test needs.
  let mainDb:{query(sql:string,values?:unknown[]):Promise<{rows:Any[]}>}|undefined;
  const mainCalls:string[]=[],mainOrigins:string[]=[];
@@ -55,6 +56,25 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):{};
   const send=(status:number,value:unknown,headers:Record<string,string>={})=>{answer.writeHead(status,{'content-type':'application/json',...headers});answer.end(JSON.stringify(value));};
   if(request.url==='/api/apps/quidtill/runtime-metadata')return send(200,{app:'quidtill',settings:{theme:'dark'}});
+  // The main server knows a sign-in only when it is in the platform's own database.
+  if((request.url==='/api/auth/me'||request.url==='/api/auth/logout')&&mainDb){
+   const found=(await mainDb.query(`SELECT s.user_id,s.family_id,w.staff_name FROM md_sessions s LEFT JOIN md_session_staff w ON w.tenant_id=s.tenant_id AND w.family_id=s.family_id
+     WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()`,[createHash('sha256').update(String(request.headers.authorization).slice(7)).digest('hex')])).rows[0];
+   if(!found)return send(401,{error:'Invalid session'});
+   if(request.url==='/api/auth/me')return send(200,{user:{id:found.user_id,staffName:found.staff_name??''}});
+   await mainDb.query('UPDATE md_sessions SET revoked_at=now() WHERE family_id=$1',[found.family_id]);
+   answer.writeHead(204);answer.end();return;
+  }
+  if(request.url?.startsWith('/api/auth/refresh')&&mainDb){
+   const token=/md_refresh=([^;]+)/.exec(String(request.headers.cookie))?.[1]??'',hash=(text:string)=>createHash('sha256').update(text).digest('hex');
+   const found=(await mainDb.query('UPDATE md_refresh_sessions SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now() RETURNING tenant_id,user_id,family_id',[hash(token)])).rows[0];
+   if(!found)return send(401,{error:'Invalid refresh session'});
+   const access=randomBytes(32).toString('base64url'),next=randomBytes(32).toString('base64url');
+   await mainDb.query("INSERT INTO md_sessions(tenant_id,user_id,token_hash,expires_at,mfa_verified,family_id) VALUES($1,$2,$3,now()+interval '15 minutes',false,$4)",[found.tenant_id,found.user_id,hash(access),found.family_id]);
+   await mainDb.query("INSERT INTO md_refresh_sessions(tenant_id,user_id,token_hash,expires_at,absolute_expires_at,mfa_verified,family_id) VALUES($1,$2,$3,now()+interval '7 days',now()+interval '7 days',false,$4)",[found.tenant_id,found.user_id,hash(next),found.family_id]);
+   return send(200,{access_token:access,expires_in:900,userId:found.user_id,appRuntime:{app:'quidtill',kept:true}},{'set-cookie':'md_refresh='+next+'; HttpOnly; Path=/api/auth; Secure; SameSite=Lax'});
+  }
+  if(request.url==='/smart-icons/lock.svg'){answer.writeHead(200,{'content-type':'image/svg+xml'});answer.end('<svg id="lock"/>');return;}
   if(request.url==='/api/auth/app/refresh'&&mainDb){
    const found=(await mainDb.query("SELECT tenant_id,user_id,family_id FROM md_refresh_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()",
     [createHash('sha256').update(String(body.refresh_token)).digest('hex')])).rows[0];
@@ -70,6 +90,8 @@ test('a till works from its own database and syncs with the platform',{skip:!url
  await once(main,'listening');
  const line=createHttp((request,answer)=>{
   if(!online){request.socket.destroy();return;}
+  // A platform from before this till file: it does not know these.
+  if(older&&/\/till-sync\/(?:tell|do)$/.test(request.url!)){request.resume();answer.writeHead(404);answer.end();return;}
   const port=request.url!.startsWith('/api/go/')?cloudPort:(main.address() as {port:number}).port;
   const forward=httpRequest({host:'127.0.0.1',port,path:request.url,method:request.method,headers:request.headers},reply=>{
    // The platform did it, but its answer never arrives.
@@ -103,7 +125,8 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    Product:[field('Name','Text(80)'),field('Price','Currency(12,2)'),field('Stock','Number(8,0)'),field('Tags','Multi-Select Picklist',{picklistValues:['x','y','z']}),field('Made','Date')],
    Sale:[field('Name','Text(80)'),field('Total','Currency(12,2)'),field('At','Date/Time'),field('Code','Text(20)',{unique:true})],
    SaleLine:[field('Sale','Lookup(Sale)',{relatedObject:'Sale'}),field('Product','Lookup(Product)',{relatedObject:'Product'}),field('Qty','Number(8,0)')],
-   NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('Active','Checkbox'),field('DeviceId','Text(128)')]};
+   NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('Active','Checkbox'),field('DeviceId','Text(128)')],
+   StaffMember:[field('Name','Text(80)'),field('User','Text(80)'),field('Active','Checkbox')]};
   for(const [name,fields] of Object.entries(objects)){await definitions.create(tenant,name,name,fields as never);await activateNativeObject(db,tenant,name);}
   await definitions.create(other,'Product','Product',objects.Product as never);await activateNativeObject(db,other,'Product');
   const make=(object:string,values:Any)=>records.create(tenant,owner.id,object,values as never);
@@ -113,7 +136,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   await db.query("INSERT INTO md_named_credentials(tenant_id,name,label,protocol,base_url,auth_type,secret_ciphertext) VALUES($1,'Pay','Pay','HTTPS','https://pay.example/','Bearer','\\x01')",[tenant]);
 
   const runtimeDir=new URL('../../go-runtime/',import.meta.url).pathname,program=join(work,'go-runtime');
-  execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-o',program,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
+  execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-ldflags','-X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.testCallouts=on','-o',program,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
   const start=async(database:string,env:Any={})=>{
    const port=await freePort(),run=spawn(program,[],{env:{...process.env,GO_PUBLISH_ROOT:work,DATABASE_URL:address(database),PORT:String(port),...env},stdio:['ignore','pipe','pipe']});
    processes.push(run);
@@ -169,7 +192,9 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const count=async(sql:string)=>Number((await shop.pool.query(sql)).rows[0].n);
    assert.equal(await count("SELECT count(*) AS n FROM md_users WHERE password_hash<>''"),0);
    assert.equal(await count('SELECT count(*) AS n FROM md_users WHERE till_pin_hash IS NOT NULL'),1);
-   assert.equal(await count('SELECT count(*) AS n FROM md_named_credentials WHERE secret_ciphertext IS NOT NULL'),0);
+   assert.equal(await count('SELECT count(*) AS n FROM md_named_credentials WHERE length(secret_ciphertext)>0 OR configuration_ciphertext IS NOT NULL'),0);
+   // Only that there is a key (CONNECTED() in a formula), never the key.
+   assert.equal(await count("SELECT count(*) AS n FROM md_named_credentials WHERE secret_ciphertext='\\x'"),1);
    assert.equal(await count('SELECT count(*) AS n FROM md_named_credentials'),1);
    assert.equal(await count('SELECT count(*) AS n FROM md_refresh_sessions'),0);
    assert.equal(await count('SELECT count(*) AS n FROM md_tenants'),1);
@@ -306,6 +331,9 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     const dir=join(root,'tenants',tenant,'apps',appId,'versions',String(version));mkdirSync(join(dir,'web'),{recursive:true});
     for(const name of ['ui.json','functions.json','data.json','permissions.json'])
      writeFileSync(join(dir,name),JSON.stringify({...JSON.parse(readFileSync(join(sample,name),'utf8')),tenantId:tenant,appId,version}));
+    // The app's customer display (PAIRDISPLAY): the till pairs its own second screen with it.
+    const functions=JSON.parse(readFileSync(join(dir,'functions.json'),'utf8'));
+    writeFileSync(join(dir,'functions.json'),JSON.stringify({...functions,note:'$.ui("PAIRDISPLAY", "home")'}));
     writeFileSync(join(dir,'web','index.html'),'<p>same in every version</p>');
     const manifest=JSON.parse(readFileSync(join(sample,'manifest.json'),'utf8'));
     writeFileSync(join(dir,'manifest.json'),JSON.stringify({...manifest,tenantId:tenant,appId,appApiName:'TILL',version}));
@@ -370,7 +398,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    online=false;
    try{
     const kept=await fetch(shop.base+'/api/apps/quidtill/runtime-metadata',{headers:{authorization:'Bearer '+access}});
-    assert.equal(kept.headers.get('x-till-offline'),'1');
+    assert.equal(kept.status,200);
     assert.deepEqual(await kept.json(),{app:'quidtill',settings:{theme:'dark'}});
     const offline=await ask(shop.base,'Bearer x','POST','/api/auth/app/refresh',{app:'quidtill',refresh_token:refresh});
     assert.equal(offline.status,200);
@@ -411,6 +439,165 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     const answer=await ask(linked.base,cashier4,'POST','/api/go/apps/TILL/till',{values:{}});
     return answer.status===200&&answer.body?.till?.Id===fourth;
    },120_000);
+   // The till window asks the main server's address which till it is: the till answers itself,
+   // for any sign-in, even while an earlier sign-in still holds the till.
+   for(const who of [cashier4,await signIn(linkedPool,owner.id)]){
+    const own=await ask(linked.base,who,'POST','/api/till-device/current',{deviceKey:'browser-key-0123456789'});
+    assert.equal(own.status,200);
+    assert.equal(own.body?.till?.Id,fourth);
+    assert.equal(own.body?.till?.Name,'Till 4');
+   }
+   // The till's own second screen got its code from the platform: the till pairs it there, by itself.
+   const shown2=(await ask(cloud.base,'Bearer x','POST','/api/go/auth/screen/start',{screenKey:'scr_'+'a'.repeat(48)})).body as Any;
+   assert.match(String(shown2.code),/^\d{4}$/);
+   const cashierP=await signIn(db,owner.id); // signed in on the platform, as at the till's sign-in page
+   assert.equal((await ask(linked.base,cashierP,'POST','/api/till-device/current',{})).status,200);
+   const paired=await ask(linked.base,cashierP,'POST','/api/go/till-sync/pair-display',{code:shown2.code,app:'TILL'});
+   assert.equal(paired.status,200,JSON.stringify(paired.body));
+   // By the app's name, as the app itself pairs one: the screen then opens this app's own address.
+   assert.equal(paired.body?.appId,'TILL',JSON.stringify(paired.body));
+   assert.equal((await ask(linked.base,cashierP,'POST','/api/go/till-sync/pair-display',{code:'0000',app:'TILL'})).status>=400,true);
+   // The UI's icons come from the platform (the dock and buttons show them).
+   const icon=await fetch(linked.base+'/smart-icons/lock.svg');
+   assert.equal(icon.status,200);assert.equal(await icon.text(),'<svg id="lock"/>');
+   // Once here, the till shows its own copy: a page opens without waiting for the platform.
+   const asked=mainCalls.filter(call=>call==='GET /smart-icons/lock.svg').length;
+   assert.equal(await (await fetch(linked.base+'/smart-icons/lock.svg')).text(),'<svg id="lock"/>');
+   assert.equal(mainCalls.filter(call=>call==='GET /smart-icons/lock.svg').length,asked);
+   // Live changes come from the till itself: a sale saved here is told at once (the customer screen follows it).
+   const stop=new AbortController(),live=await fetch(linked.base+'/api/live-changes',{headers:{authorization:'Bearer '+cashierP},signal:stop.signal});
+   assert.equal(live.status,200);
+   const reader=live.body!.getReader(),decoder=new TextDecoder();let heard='';
+   const hear=async(what:string)=>{const from=Date.now();while(!heard.includes(what)){if(Date.now()-from>20_000)throw Error('not heard: '+what+' in '+heard);const {value,done}=await reader.read();if(done)throw Error('stream ended');heard+=decoder.decode(value);}};
+   await hear('event: ready');
+   const sold=await ask(linked.base,cashierP,'POST','/api/go/ui/records/Sale',{Name:'Heard at once'});
+   assert.equal(sold.status<300,true,JSON.stringify(sold.body));
+   await hear('"object":"Sale"');
+   stop.abort();
+  });
+  const sha=(text:string)=>createHash('sha256').update(text).digest('hex');
+  await t.test('a PIN sign-in made on the till is known on the platform, also when it was made with no internet',async()=>{
+   const ann=await make('StaffMember',{Name:'Ann',User:owner.id,Active:true});
+   await new StaffPinService(db).set(tenant,ann,'7315');
+   await until('the staff member and the PIN are on the till',async()=>Number((await shop.pool.query('SELECT count(*) AS n FROM md_staff_pins WHERE staff_member_id=$1',[ann])).rows[0].n)===1);
+   const access=randomBytes(32).toString('base64url'),refresh=randomBytes(32).toString('base64url'),family=randomUUID();
+   await db.query("INSERT INTO md_sessions(tenant_id,user_id,token_hash,expires_at,mfa_verified,family_id) VALUES($1,$2,$3,now()+interval '15 minutes',true,$4)",[tenant,owner.id,sha(access),family]);
+   await db.query("INSERT INTO md_refresh_sessions(tenant_id,user_id,token_hash,expires_at,absolute_expires_at,mfa_verified,family_id) VALUES($1,$2,$3,now()+interval '7 days',now()+interval '7 days',true,$4)",[tenant,owner.id,sha(refresh),family]);
+   const me=async(token:string)=>ask(shop.base,token,'GET','/api/auth/me');
+   assert.deepEqual((await me(access)).body.user,{id:owner.id,staffName:''});
+   // The second time the till answers itself.
+   const asked=()=>mainCalls.filter(call=>call==='GET /api/auth/me').length,before=asked();
+   assert.equal((await me(access)).status,200);assert.equal(asked(),before);
+   // A staff member's PIN: the platform hears who works before it is asked.
+   assert.equal((await shop.call('POST','/me/staff-signin',{userId:ann,secret:'0000'},access)).status,401);
+   assert.equal((await shop.call('POST','/me/staff-signin',{userId:ann,secret:'7315'},access)).body.staff?.name,'Ann');
+   assert.equal((await me(access)).body.user.staffName,'Ann');
+   // A person's own PIN, with no internet: their sign-in works here now, and there when the line is back.
+   online=false;
+   const response=await fetch(shop.base+'/api/go/ui/me/staff-signin',{method:'POST',headers:{authorization:'Bearer '+access,'content-type':'application/json'},body:JSON.stringify({userId:owner.id,secret:'4821'})});
+   assert.equal(response.status,200);
+   const mine=await response.json() as Any,cookie=response.headers.getSetCookie()[0]!.split(';')[0]!;
+   assert.equal((await shop.call('GET','/records/Product?limit=5',undefined,mine.access_token)).status,200);
+   const renew=(jar:string)=>fetch(shop.base+'/api/auth/refresh?app=quidtill',{method:'POST',headers:{cookie:jar,'content-type':'application/json'}});
+   const alone=await renew(cookie);
+   assert.equal(alone.status,200);assert.equal((await alone.json() as Any).offline,true);
+   assert.equal((await db.query('SELECT 1 FROM md_sessions WHERE token_hash=$1',[sha(mine.access_token)])).rows.length,0);
+   online=true;
+   assert.equal((await me(mine.access_token)).status,200);
+   const there=await until('the platform knows the sign-in',async()=>{const {rows}=await db.query('SELECT user_id,mfa_verified FROM md_sessions WHERE token_hash=$1',[sha(mine.access_token)]);return rows.length&&rows;});
+   assert.deepEqual(there,[{user_id:owner.id,mfa_verified:false}]);
+   assert.equal((await db.query("SELECT 1 FROM md_security_events WHERE action='till.signin'")).rows.length,1);
+   const renewed=await renew(cookie);
+   assert.equal(renewed.status,200);
+   const now=await renewed.json() as Any,next=renewed.headers.getSetCookie()[0]!.split(';')[0]!;
+   assert.equal(now.offline,undefined);
+   // The line stops right after: the platform's own renewal goes on here, with the app's settings.
+   online=false;
+   const kept=await (await renew(next)).json() as Any;
+   assert.equal(kept.offline,true);assert.deepEqual(kept.appRuntime,{app:'quidtill',kept:true});
+   assert.equal((await me(kept.access_token)).status,200);
+   // A till ahead of its platform: what it cannot tell waits, and the sales still go.
+   online=true;older=true;
+   assert.equal((await shop.call('POST','/me/staff-signin',{userId:ann,secret:'7315'},access)).status,200);
+   const ahead=await shop.call('POST','/records/Sale',{Name:'Ahead'});
+   await until('the sale goes',async()=>(await values(db.pool as never,'Sale',String(ahead.body.record?.Id??ahead.body.id)))?.Name==='Ahead');
+   assert.equal(Number((await shop.pool.query('SELECT count(*) AS n FROM till_tell')).rows[0].n)>0,true);
+   older=false;
+   await until('and the news follows',async()=>Number((await shop.pool.query('SELECT count(*) AS n FROM till_tell')).rows[0].n)===0,90_000);
+   online=false;
+   // Signing out ends it here at once, and there when the line is back.
+   const out=await fetch(shop.base+'/api/auth/logout',{method:'POST',headers:{authorization:'Bearer '+now.access_token,cookie:next}});
+   assert.equal(out.status,204);
+   assert.equal((await shop.call('GET','/records/Product?limit=5',undefined,now.access_token)).status,401);
+   assert.equal((await renew(next)).status,401);
+   assert.equal((await db.query('SELECT 1 FROM md_sessions WHERE token_hash=$1 AND revoked_at IS NULL',[sha(now.access_token)])).rows.length,1);
+   online=true;
+   await until('the platform ended it too',async()=>(await db.query('SELECT 1 FROM md_sessions WHERE token_hash=$1 AND revoked_at IS NULL',[sha(now.access_token)])).rows.length===0);
+   // A till cannot make a sign-in for someone who has no PIN, nor take over another's.
+   const forged=(user:string,extra:Any={})=>ask(cloud.base,'Till '+tillKey,'POST','/api/go/till-sync/tell',{kind:'signin',user,family:randomUUID(),access:sha(randomUUID()),refresh:sha(randomUUID()),
+    accessExpires:new Date(Date.now()+9e9).toISOString(),refreshExpires:new Date(Date.now()+9e11).toISOString(),...extra});
+   const tillKey=await enroll(till);
+   assert.match((await forged(cashier.id)).body.refused,/PIN/);
+   const long={family:randomUUID()};
+   assert.equal((await forged(owner.id,long)).body.ok,true);
+   const life=(await db.query("SELECT expires_at<=now()+interval '61 minutes' AS short FROM md_sessions WHERE family_id=$1",[long.family])).rows[0] as Any;
+   assert.equal(life.short,true,'never longer than a sign-in made on the platform');
+  });
+  await t.test('card machines and network printers work through the platform; the keys stay there',async()=>{
+   const hear:Any[]=[];
+   const provider=createHttp(async(request,answer)=>{
+    const chunks:Buffer[]=[];for await(const chunk of request)chunks.push(chunk as Buffer);
+    hear.push([request.url,request.headers.authorization,JSON.parse(Buffer.concat(chunks).toString()||'null')]);
+    answer.writeHead(200,{'content-type':'application/json'});answer.end(JSON.stringify({id:'pay-1',state:'STARTED'}));
+   }).listen(0,'127.0.0.1');
+   await once(provider,'listening');
+   try{
+    const {NamedCredentialService}=await import('../src/system-support/named-credential-service.js');
+    await new NamedCredentialService(db,rbac).create(tenant,owner.id,{name:'CardKey',label:'CardKey',protocol:'HTTPS',baseUrl:'http://127.0.0.1:'+(provider.address() as {port:number}).port+'/',authType:'Bearer',headerName:'',secret:'card-secret',configuration:{}} as never);
+    await db.query("INSERT INTO md_system_definitions(tenant_id,kind,api_name,label,properties) VALUES($1,'connector-providers','CardConnector','Card',$2)",[tenant,JSON.stringify({credentialName:'CardKey',providerType:'Card Terminal',
+     operations:{StartPayment:{method:'POST',path:'machines/{!DeviceId}/pay',body:'{"amount":"{!AmountMinor}"}',outputs:{PaymentId:'id',Status:'state'}}}})]);
+    const linkKey=await enroll(till2);
+    const paid=await ask(cloud.base,'Till '+linkKey,'POST','/api/go/till-sync/do',{kind:'callout',user:owner.id,operation:'Card.StartPayment',fields:{DeviceId:'M7',AmountMinor:1250},key:'sale-1'});
+    assert.equal(paid.status,200,JSON.stringify(paid.body));
+    assert.equal(paid.body.body?.PaymentId,'pay-1',JSON.stringify(paid.body));
+    assert.deepEqual(hear,[['/machines/M7/pay','Bearer card-secret',{amount:1250}]]);
+    // The person's own rights count: the cashier may not use the card machine.
+    const refused=await ask(cloud.base,'Till '+linkKey,'POST','/api/go/till-sync/do',{kind:'callout',user:cashier.id,operation:'Card.StartPayment',fields:{DeviceId:'M7',AmountMinor:1},key:'sale-2'});
+    assert.equal(refused.body.code,'permission_denied');assert.equal(hear.length,1);
+    assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-sync/do',{kind:'callout'})).status,401);
+   }finally{provider.close();}
+   // A receipt for a printer that fetches its jobs from the platform is left there, not on the till.
+   const printer='p'.repeat(32);
+   await make('NamedDevice',{Name:'Kitchen',DeviceType:'Printer',Active:true,DeviceId:printer});
+   const last=await open(names[5]!,await enroll(await make('NamedDevice',{Name:'Till 5',DeviceType:'POS Terminal',Active:true})));
+   const print=()=>last.call('POST','/action-formulas/device-job',{key:printer,command:'Print',text:'Tea x1'});
+   assert.equal((await print()).status,200);
+   const jobs=async(pool:{query(sql:string):Promise<{rows:Any[]}>})=>Number((await pool.query('SELECT count(*) AS n FROM md_device_print_jobs')).rows[0].n);
+   assert.equal(await jobs(db as never),1);assert.equal(await jobs(last.pool),0);
+   online=false;
+   try{const none=await print();assert.equal(none.status,503);assert.match(none.body.error,/internet/i);}finally{online=true;}
+  });
+  await t.test('remote help: the number and password reach Named Devices, for a manager only',async()=>{
+   const file=join(work,'remote.json');writeFileSync(file,JSON.stringify({id:'123456789',password:'abcdefgh23'}));
+   const sixth=await make('NamedDevice',{Name:'Till 6',DeviceType:'POS Terminal',Active:true});
+   const own=await open(names[6]!,await enroll(sixth),{TILL_REMOTE_FILE:file,TILL_VERSION:'1.0.9',GO_PUBLISH_ROOT:mkdtempSync(join(tmpdir(),'till-own-')),TILL_HELPER:'/bin/false'});
+   const row=await until('it is told',async()=>((await ask(cloud.base,boss,'GET','/api/go/till-sync/tills')).body.tills as Any[]).find(item=>item.tillId===sixth&&item.remoteId));
+   assert.equal(row.remoteId,'123456789');assert.equal(row.program,'1.0.9');
+   assert.doesNotMatch(JSON.stringify(row),/abcdefgh23/);
+   assert.equal((await db.query('SELECT 1 FROM go_till_links WHERE position($1::bytea in remote_secret)>0',[Buffer.from('abcdefgh23')])).rows.length,0,'sealed');
+   assert.equal((await ask(cloud.base,worker,'POST','/api/go/till-sync/remote',{tillId:sixth})).status,403);
+   assert.deepEqual((await ask(cloud.base,boss,'POST','/api/go/till-sync/remote',{tillId:sixth})).body,{id:'123456789',password:'abcdefgh23'});
+   assert.equal((await db.query("SELECT 1 FROM md_security_events WHERE action='till.remote_shown'")).rows.length,1);
+   // Device settings: only a page of the till itself may ask, and Linux saying no is said in words.
+   assert.equal((await fetch(own.base+'/till-local/about')).status,404);
+   assert.equal((await fetch(own.base+'/till-local/about',{headers:{'x-till':'1',origin:'https://elsewhere.example'}})).status,404);
+   const about=await (await fetch(own.base+'/till-local/about',{headers:{'x-till':'1'}})).json() as Any;
+   assert.equal(about.remote,'123456789');assert.equal(JSON.stringify(about).includes('abcdefgh23'),false);
+   const order=(part:string,body:Any)=>fetch(own.base+'/till-local/'+part,{method:'POST',headers:{'x-till':'1','content-type':'application/json'},body:JSON.stringify(body)});
+   assert.equal((await order('wifi-join',{name:'Shop\nx',password:'12345678'})).status,400);
+   assert.equal((await order('zone',{zone:'Europe/London; reboot'})).status,400);
+   assert.equal((await order('restart',{})).status,503);
+   assert.match(await (await fetch(own.base+'/till-device')).text(),/Device settings/);
   });
  }catch(error){console.log(log.slice(-4000));throw error;}
  finally{

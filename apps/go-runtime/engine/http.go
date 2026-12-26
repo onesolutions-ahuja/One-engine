@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -1051,7 +1052,11 @@ func (server *Server) serveWebBuild(writer http.ResponseWriter, request *http.Re
 			return
 		}
 		writer.Header().Set("Cache-Control", "no-cache")
-		_, _ = writer.Write(baseHref.ReplaceAll(content, []byte(`<base href="`+base+`">`)))
+		content = baseHref.ReplaceAll(content, []byte(`<base href="`+base+`">`))
+		if server.till != nil {
+			content = bytes.Replace(content, []byte("<head>"), []byte("<head>"+server.tillKeyScript(request.Context())), 1)
+		}
+		_, _ = writer.Write(content)
 		return
 	}
 	if hashedAssetName(filepath.Base(relative)) {

@@ -52,6 +52,7 @@ func main() {
 	tillCtx, stopTill := context.WithCancel(context.Background())
 	defer stopTill()
 	if platform := os.Getenv("TILL_PLATFORM"); platform != "" {
+		engine.PutTillWindow()
 		token, app := os.Getenv("TILL_TOKEN"), os.Getenv("TILL_APP")
 		keyFile := os.Getenv("TILL_TOKEN_FILE")
 		if key, ok := engine.ReadTillKey(keyFile); token == "" && keyFile != "" && ok {

@@ -4,6 +4,7 @@
 // for the app without asking. The settings come from /etc/quidtill/till.env.
 'use strict';
 const {app, BrowserWindow, session, powerSaveBlocker, screen} = require('electron');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 // The touch screen's keyboard, put into every page of the till window.
@@ -20,6 +21,34 @@ const port = env.PORT || '8090';
 const own = 'http://127.0.0.1:' + port;
 const appPage = (name) => own + '/' + String(name || env.TILL_APP || 'quidtill').toLowerCase() + '_go/';
 const pairPage = own + '/till-pair';
+const settingsPage = own + '/till-device';
+// Which till window this is. The till's program brings its own window files:
+// after an update the files here change, and the window opens again when it is quiet.
+const stamp = () => {
+  const hash = crypto.createHash('sha256');
+  try { for (const name of ['main.js', 'keyboard.js', 'package.json']) hash.update(fs.readFileSync(path.join(__dirname, name))); }
+  catch { return ''; }
+  return hash.digest('hex');
+};
+const started = stamp();
+// A small handle in the middle of the top edge opens Device settings (Wi-Fi, printer,
+// brightness...): Linux itself is closed to the shop. It says so when someone sees the screen.
+const handle = `(() => {
+  if (window.__tillRemote) return;
+  const tab = document.createElement('button');
+  tab.type = 'button'; tab.setAttribute('data-till-handle', '');
+  const draw = (seen) => {
+    tab.textContent = seen ? 'Remote help is connected' : '';
+    tab.setAttribute('aria-label', seen ? 'Remote help is connected. Device settings' : 'Device settings');
+    tab.style.cssText = 'position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:2147483646;margin:0;border:0;border-radius:0 0 10px 10px;' +
+      'touch-action:manipulation;cursor:pointer;' + (seen ? 'padding:4px 18px;background:#b45309;color:#fff;font:600 14px system-ui,sans-serif' :
+      'padding:0;width:120px;height:14px;background:linear-gradient(#6b7280,#6b7280) center 4px/64px 5px no-repeat;opacity:.55');
+  };
+  tab.addEventListener('click', () => window.open('/till-device'));
+  let last = false; draw(false);
+  window.__tillRemote = (seen) => { if (seen !== last) { last = seen; draw(seen); } if (!tab.isConnected && document.body) document.body.appendChild(tab); };
+  window.__tillRemote(false);
+})()`;
 
 app.commandLine.appendSwitch('kiosk-printing'); // print straight to the printer, no dialog
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -76,11 +105,33 @@ async function open() {
   window.once('ready-to-show', () => { window.show(); fill(window, primary); });
   // Only the app: a link elsewhere does nothing, and no other windows open.
   window.webContents.on('will-navigate', (event, url) => { if (!mine(url)) event.preventDefault(); });
-  window.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
+  window.webContents.setWindowOpenHandler(({url}) => { if (url === settingsPage) openSettings(); return {action: 'deny'}; });
   window.webContents.on('render-process-gone', () => window.reload());
-  window.webContents.setVisualZoomLevelLimits(1, 1);
+  // Device settings: over the till, which stays as it is (an open sale too).
+  let settings = null;
+  const openSettings = () => {
+    if (settings && !settings.isDestroyed()) { settings.focus(); return; }
+    const display = screen.getPrimaryDisplay();
+    settings = new BrowserWindow({
+      ...display.bounds, frame: false, autoHideMenuBar: true, backgroundColor: '#f3f4f6', show: false,
+      webPreferences: {contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false},
+    });
+    settings.webContents.on('will-navigate', (event, url) => { if (url !== settingsPage) event.preventDefault(); });
+    settings.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
+    settings.webContents.on('render-process-gone', () => settings.destroy());
+    settings.webContents.on('did-fail-load', () => settings.destroy()); // never a blank screen over the till
+    settings.webContents.on('dom-ready', () => { settings.webContents.executeJavaScript(keyboard).catch(() => {}); });
+    settings.once('ready-to-show', () => { settings.show(); fill(settings, display); settings.focus(); });
+    settings.once('closed', () => { settings = null; if (!window.isDestroyed()) window.focus(); });
+    settings.loadURL(settingsPage).catch(() => {});
+  };
+  // Started while the last window was still closing: this must not stop the till from opening.
+  window.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
   window.webContents.on('dom-ready', () => {
-    try { window.webContents.executeJavaScript(keyboard).catch(() => {}); } catch { /* the page went away */ }
+    try {
+      window.webContents.executeJavaScript(keyboard).catch(() => {});
+      if (window.webContents.getURL() !== pairPage) window.webContents.executeJavaScript(handle).catch(() => {});
+    } catch { /* the page went away */ }
   });
   // The cashier's sign-in, as the till window sends it: used to pair the till's own second screen.
   let bearer = '';
@@ -148,16 +199,29 @@ async function open() {
     if (!/^\d{4}$/.test(code) || code === triedCode) return;
     triedCode = code;
     try {
-      await fetch(own + '/api/go/till-sync/pair-display', {method: 'POST', signal: AbortSignal.timeout(10000),
+      const answer = await fetch(own + '/api/go/till-sync/pair-display', {method: 'POST', signal: AbortSignal.timeout(15000),
         headers: {'Content-Type': 'application/json', Authorization: bearer}, body: JSON.stringify({code, app: now.app})});
-    } catch { triedCode = ''; }
+      if (!answer.ok) {
+        console.error('quidtill: the customer screen was not paired:', answer.status, (await answer.text()).slice(0, 300));
+        setTimeout(() => { if (triedCode === code) triedCode = ''; }, 30000); // tried again later
+      }
+    } catch (error) {
+      console.error('quidtill: the customer screen was not paired:', error?.message || error);
+      triedCode = '';
+    }
   };
   for (;;) {
     await wait(3000);
     await pairCustomer();
     now = await status();
     if (!now) continue;
-    await window.webContents.executeJavaScript('window.__uneOffline=' + (now.online ? 'false' : 'true')).catch(() => {});
+    await window.webContents.executeJavaScript('window.__uneOffline=' + (now.online ? 'false' : 'true') +
+      ';window.__tillRemote?.(' + (now.remote === true) + ')').catch(() => {});
+    // The till's program was updated and brought another window: open again as that one.
+    if (now.window && started && now.window !== started && now.window === stamp() && !settings && Date.now() - lastTouch > 60_000) {
+      app.quit(); // the session opens it again
+      return;
+    }
     if (seen !== null && now.switched !== seen && Date.now() - lastTouch > 60_000) {
       seen = now.switched;
       window.reload();

@@ -1,0 +1,3 @@
+# RustDesk in the till file. New version: change both lines; the build stops on another checksum.
+RUSTDESK_VERSION=1.5.5
+RUSTDESK_SHA256=351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f

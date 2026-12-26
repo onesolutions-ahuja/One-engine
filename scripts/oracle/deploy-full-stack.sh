@@ -96,13 +96,32 @@ echo "Full stack deployed and local health checks passed at $SHA"
 # release and restart it, where it is installed. A new one that does not answer
 # is put back; this never undoes the deploy.
 update_go_server() {
-  local program=/opt/metadrive/go-runtime port attempt
+  local program=/opt/metadrive/go-runtime port attempt built stamp kind own
   systemctl cat metadrive-go.service >/dev/null 2>&1 || return 0
   report_oci_progress 'Updating the GO app server'
   export PATH="/usr/local/go/bin:$PATH" HOME="${HOME:-/root}"
+  # The time of the commit: a till takes this program only when it is newer than its own.
+  built="$(git -c safe.directory='*' -C "$SOURCE" show -s --format=%ct "$SHA" 2>/dev/null || date +%s)"
+  stamp="-X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.builtAt=$built"
+  # Tills are Intel computers and this server is ARM: the program for the other
+  # kind is built beside it (go-runtime-<os>-<arch>), and each till takes its own.
+  # Without it the tills only keep what they have, so it never stops the update.
+  own="$(go env GOARCH)"
+  for kind in amd64 arm64; do
+    [[ "$kind" == "$own" ]] && continue
+    if (cd "$api_release/apps/go-runtime" &&
+      GOCACHE=/var/cache/metadrive-go GOPATH=/var/cache/metadrive-go/path CGO_ENABLED=0 GOOS=linux GOARCH="$kind" \
+        nice -n 10 go build -trimpath -ldflags "-s -w $stamp" -o "$program-linux-$kind.new" ./cmd/go-runtime); then
+      chown metadrive:metadrive "$program-linux-$kind.new"
+      mv -f "$program-linux-$kind.new" "$program-linux-$kind"
+    else
+      rm -f "$program-linux-$kind.new"
+      echo "Till program for $kind not built; those tills keep the one they have" >&2
+    fi
+  done
   if ! (cd "$api_release/apps/go-runtime" &&
     GOCACHE=/var/cache/metadrive-go GOPATH=/var/cache/metadrive-go/path \
-      nice -n 10 go build -o "$program.new" ./cmd/go-runtime); then
+      nice -n 10 go build -ldflags "$stamp" -o "$program.new" ./cmd/go-runtime); then
     rm -f "$program.new"
     echo "GO app server not updated: it did not build (deploy itself succeeded)" >&2
     return 0

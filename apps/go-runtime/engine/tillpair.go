@@ -7,12 +7,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"html"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -351,35 +351,40 @@ func (pairing *tillPairing) ask(ctx context.Context, path string, body, answer a
 func (pairing *tillPairing) status() map[string]any {
 	pairing.mu.Lock()
 	defer pairing.mu.Unlock()
-	return map[string]any{"till": true, "paired": false, "ready": false, "online": pairing.online, "code": pairing.code}
+	remote := readTillRemote()
+	return map[string]any{"till": true, "paired": false, "ready": false, "online": pairing.online, "code": pairing.code,
+		"remoteId": remote.ID, "remotePassword": remote.Password, "remote": remoteConnected(), "window": tillWindowStamp()}
 }
 
 // handleTillPairPage (till): the screen a new till shows.
 func (server *Server) handleTillPairPage(writer http.ResponseWriter, _ *http.Request) {
-	logo := ""
-	if content, err := tillInstallFiles.ReadFile("till/logo.png"); err == nil {
-		logo = "data:image/png;base64," + base64.StdEncoding.EncodeToString(content)
-	}
 	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 	writer.Header().Set("Cache-Control", "no-store")
 	fmt.Fprintf(writer, `<!doctype html><html lang="en"><meta charset="utf-8"><title>Quidtill</title>
 <style>html,body{height:100%%;margin:0;background:#fff;color:#111827;font:500 24px system-ui,sans-serif}
 body{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:28px}
 img{width:min(520px,50vw)}#c{font:700 120px ui-monospace,monospace;letter-spacing:.25em;margin-left:.25em}
-p{margin:0 24px;max-width:780px;line-height:1.45}small{color:#6b7280}</style>
+p{margin:0 24px;max-width:780px;line-height:1.45}small{color:#6b7280}
+#r{font-size:20px;color:#374151}#r b{font-family:ui-monospace,monospace;letter-spacing:.06em}
+button{font:inherit;padding:14px 28px;border:1px solid #d1d5db;border-radius:12px;background:#fff;color:#111827}</style>
 <img src="%s" alt="Quidtill"><p>Link this till: on your computer open <b>Named Devices</b>,<br>press <b>Link till app</b> on this till and type this code.</p>
 <div id="c">····</div><small id="m">Getting a code…</small>
+<div id="r" hidden>Remote help (RustDesk): ID <b id="ri"></b> &nbsp; password <b id="rp"></b></div>
+<button type="button" onclick="window.open('/till-device')">Device settings (Wi-Fi, screen, time)</button>
 <script>
 async function look(){
  try{const s=await (await fetch('/api/go/till-sync/status',{cache:'no-store'})).json();
+  document.getElementById('r').hidden=!s.remoteId;
+  document.getElementById('ri').textContent=(s.remoteId||'').replace(/(\d{3})(?=\d)/g,'$1 ');
+  document.getElementById('rp').textContent=s.remotePassword||'';
   if(s.paired!==false){document.getElementById('m').textContent='Linked. Opening the till…';return;}
   document.getElementById('c').textContent=s.code||'····';
-  document.getElementById('m').textContent=s.code?'The code changes by itself every 10 minutes.':'No internet. Check the cable or Wi-Fi; the code shows when it is back.';
+  document.getElementById('m').textContent=s.code?'The code changes by itself every 10 minutes.':'No internet. Check the cable, or choose the Wi-Fi in Device settings; the code shows when it is back.';
  }catch{}
  setTimeout(look,1500);
 }
 look();
-</script></html>`, html.EscapeString(logo))
+</script></html>`, tillLogo())
 }
 
 // giveTillDeviceKey: a till app is its own device. Its Named Device gets a
@@ -420,7 +425,102 @@ func (server *Server) tillDeviceKey(ctx context.Context, session Session) string
 	return ""
 }
 
-var pairDisplayPage = regexp.MustCompile(`PAIRDISPLAY\(\s*\\?"?([A-Za-z][A-Za-z0-9_]{0,79})`)
+// handleOwnTillCurrent (till): @ThisPage.Till for the till window. The till
+// is the one linked in Named Devices; until the link is known it answers as
+// a browser would (the page may ask which till this is).
+func (server *Server) handleOwnTillCurrent(writer http.ResponseWriter, request *http.Request, session Session) {
+	var body struct {
+		DeviceKey string `json:"deviceKey"`
+	}
+	_ = readJSON(request, &body)
+	ctx := request.Context()
+	deviceKey := body.DeviceKey
+	if own := server.tillDeviceKey(ctx, session); own != "" {
+		deviceKey = own
+	}
+	if !deviceKeyPattern.MatchString(deviceKey) {
+		writeJSON(writer, http.StatusOK, map[string]any{"till": nil, "tills": []any{}, "mirrorKey": ""})
+		return
+	}
+	till, mirrorKey := server.core.tillOfDevice(ctx, session, deviceKey)
+	if toText(till["Id"]) == "" {
+		writeJSON(writer, http.StatusOK, map[string]any{"till": nil, "tills": []any{}, "mirrorKey": mirrorKey})
+		return
+	}
+	writer.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(writer, http.StatusOK, map[string]any{"till": till, "tills": []any{}, "mirrorKey": mirrorKey})
+}
+
+// pairDisplayApp: the app as a screen names it, by its API name (as the app
+// itself pairs one): the screen then opens this app's own address.
+func pairDisplayApp(pkg *tenantPackage) string {
+	if pkg.manifest.AppAPIName != "" {
+		return pkg.manifest.AppAPIName
+	}
+	return pkg.app.AppID
+}
+
+var pairDisplayNear = regexp.MustCompile(`PAIRDISPLAY.{0,160}`)
+var pageWord = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_]{0,79}`)
+
+// pairDisplayPage: the page this app's PAIRDISPLAY shows (its customer
+// display). The app's files say it in several forms (formula text, page code,
+// steps), so the first page of this app named soon after the word counts.
+func (pkg *tenantPackage) pairDisplayPage() string {
+	pages := map[string]string{}
+	for _, page := range pkg.ui.Pages {
+		pages[strings.ToLower(page.APIName)] = page.APIName
+	}
+	for _, name := range pkg.manifest.Pages {
+		if _, known := pages[strings.ToLower(name)]; !known {
+			pages[strings.ToLower(name)] = name
+		}
+	}
+	found := ""
+	_ = filepath.WalkDir(pkg.dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || found != "" {
+			return nil
+		}
+		if entry.IsDir() {
+			if entry.Name() == "web" { // the shared UI, not this app
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if ext := filepath.Ext(path); ext != ".json" && ext != ".js" {
+			return nil
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		for _, near := range pairDisplayNear.FindAll(content, -1) {
+			for _, word := range pageWord.FindAll(near[len("PAIRDISPLAY"):], -1) {
+				if name, known := pages[strings.ToLower(string(word))]; known {
+					found = name
+					return nil
+				}
+			}
+		}
+		return nil
+	})
+	if found != "" {
+		return found
+	}
+	// No PAIRDISPLAY in the app: its customer display page, by name.
+	names := make([]string, 0, len(pages))
+	for _, name := range pages {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		plain := strings.ReplaceAll(strings.ToLower(name), "_", "")
+		if strings.Contains(plain, "customerdisplay") {
+			return name
+		}
+	}
+	return ""
+}
 
 // handleTillPairDisplay (till): the till's own second screen is paired with
 // the till by itself, showing the page the app's PAIRDISPLAY shows. The
@@ -441,29 +541,17 @@ func (server *Server) handleTillPairDisplay(writer http.ResponseWriter, request 
 		writeError(writer, &Error{Code: CodeNotFound, Message: "App package is not published"})
 		return
 	}
-	page := ""
-	for _, name := range []string{"live.json", "ui.json", "functions.json"} {
-		if content, err := os.ReadFile(filepath.Join(pkg.dir, name)); err == nil {
-			if match := pairDisplayPage.FindSubmatch(content); match != nil {
-				page = string(match[1])
-				break
-			}
-		}
-	}
+	page := pkg.pairDisplayPage()
 	if page == "" {
 		writeError(writer, &Error{Code: CodeValidation, Message: "The app has no customer display page (PAIRDISPLAY)"})
 		return
 	}
-	device, err := server.core.pairingDeviceFor(ctx, session, server.tillDeviceKey(ctx, session))
-	if err != nil {
-		writePairingError(writer, err)
+	own := server.tillDeviceKey(ctx, session)
+	if own == "" {
+		writeError(writer, &Error{Code: CodeValidation, Message: "This till is not linked in Named Devices yet"})
 		return
 	}
-	bearer := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
-	screen, err := server.core.screenApprove(ctx, session, server.core.sessionMFA(ctx, bearer), body.Code, device, pkg.app.AppID, page, "Customer display")
-	if err != nil {
-		writePairingError(writer, err)
-		return
-	}
-	writeJSON(writer, http.StatusOK, screen)
+	// The second screen got its code from the platform: the platform pairs it.
+	server.screenApproveOnPlatform(writer, request, screenApproveRequest{
+		Code: body.Code, DeviceKey: own, AppID: pairDisplayApp(pkg), Page: page, Name: "Customer display"})
 }

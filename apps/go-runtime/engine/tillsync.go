@@ -63,7 +63,11 @@ CREATE TABLE IF NOT EXISTS go_till_install_codes (
   created_by uuid NOT NULL,
   expires_at timestamptz NOT NULL,
   used_at timestamptz
-)`
+);
+ALTER TABLE go_till_links ADD COLUMN IF NOT EXISTS remote_id text;
+ALTER TABLE go_till_links ADD COLUMN IF NOT EXISTS remote_secret bytea;
+ALTER TABLE go_till_links ADD COLUMN IF NOT EXISTS remote_key_id text;
+ALTER TABLE go_till_links ADD COLUMN IF NOT EXISTS program text`
 
 type tillLink struct {
 	tenantID, tillID string
@@ -86,8 +90,11 @@ var tillSetupTables = func() []setupTable {
 		{name: "md_apps", where: "t.id IN (SELECT app_id FROM md_app_installations WHERE tenant_id = $1)"},
 		{name: "md_users", row: `(to_jsonb(t) - '{failed_login_attempts,locked_until,till_pin_failures,till_pin_locked_until}'::text[]) || '{"password_hash":""}'`},
 		{name: "md_staff_pins", row: `to_jsonb(t) - '{failures,locked_until}'::text[]`},
-		{name: "md_named_credentials", row: `to_jsonb(t) || '{"secret_ciphertext":null,"configuration_ciphertext":null}'`},
-		{name: "md_tenant_media_assets", hash: "t.id::text || t.xmin::text"},
+		// Never the keys: only whether there is one, so CONNECTED() is right. The platform makes the calls (tillplatform.go).
+		{name: "md_named_credentials", row: `to_jsonb(t) || jsonb_build_object('configuration_ciphertext', NULL, 'secret_ciphertext',
+  CASE WHEN t.secret_ciphertext IS NOT NULL OR t.configuration_ciphertext IS NOT NULL THEN '\x' END)`},
+		// Pictures. A PDF (a receipt sent by email) is not needed on every till.
+		{name: "md_tenant_media_assets", where: "t.tenant_id = $1 AND t.content_type <> 'application/pdf'", hash: "t.id::text || t.xmin::text"},
 		{name: "md_auto_number_counters", counter: "tenant_id, object_api, field_api"},
 		{name: "md_auto_number_scoped_counters", counter: "tenant_id, object_api, field_api, scope_value"},
 	}
@@ -138,6 +145,7 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/go/till-sync/enroll", server.requireSession(server.handleTillEnroll))
 	mux.HandleFunc("GET /api/go/till-sync/tills", server.requireSession(server.handleTillList))
 	mux.HandleFunc("POST /api/go/till-sync/block", server.requireSession(server.handleTillBlock))
+	mux.HandleFunc("POST /api/go/till-sync/remote", server.requireSession(server.handleTillRemote))
 	mux.HandleFunc("POST /api/go/till-sync/install-link", server.requireSession(server.handleTillInstallLink))
 	mux.HandleFunc("GET /api/go/till/{code}", server.handleTillInstaller)
 	mux.HandleFunc("POST /api/go/till-pair/start", server.handleTillPairStart)
@@ -146,12 +154,16 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 	if server.pairing != nil {
 		mux.HandleFunc("GET /till-pair", server.handleTillPairPage)
 	}
+	if server.pairing != nil || server.till != nil {
+		server.tillDeviceRoutes(mux)
+	}
 	if server.till != nil {
 		mux.HandleFunc("POST /api/go/till-sync/pair-display", server.requireSession(server.handleTillPairDisplay))
 	}
 	for path, run := range map[string]func(context.Context, tillLink, *http.Request) (any, error){
 		"schema": server.core.tillSchema, "setup": server.core.tillSetup,
 		"records": server.core.tillRecords, "push": server.core.tillPush, "wait": server.core.tillWait,
+		"do": server.core.tillDo, "tell": server.core.tillTold,
 		"apps": server.core.tillApps, "file": server.core.tillAppFileAnswer, "session": server.core.tillSessionCopy,
 	} {
 		mux.HandleFunc("POST /api/go/till-sync/"+path, server.requireTill(run))
@@ -159,6 +171,27 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/go/till-sync/status", server.handleTillStatus)
 	if server.till != nil { // a till: the main server's calls go on to the platform
 		proxy := server.till.proxy()
+		server.till.forward = proxy
+		// Which till this is: answered here from the Named Devices link, not by
+		// the platform (which may hold the till for an older sign-in).
+		tillCurrent := server.requireSession(server.handleOwnTillCurrent)
+		mux.HandleFunc("POST /api/till-device/current", func(writer http.ResponseWriter, request *http.Request) {
+			server.till.whoAsks(request) // copies a sign-in made on the platform
+			tillCurrent(writer, request)
+		})
+		// Live changes come from the till itself: a sale saved here reaches the
+		// customer screen and every page at once, not after a trip to the platform.
+		// Platform changes copied in say so here too (tillNoteFunction).
+		liveHere := server.requireSession(server.uiLive)
+		mux.HandleFunc("GET /api/live-changes", func(writer http.ResponseWriter, request *http.Request) {
+			server.till.whoAsks(request) // copies a sign-in made on the platform
+			liveHere(writer, request)
+		})
+		// The shared UI's own files that the platform serves beside every app
+		// (icons, fonts): from the platform, and kept for when there is no internet.
+		for _, path := range []string{"/smart-icons/{path...}", "/fonts/{path...}", "/frontend-release.json"} {
+			mux.Handle("GET "+path, proxy)
+		}
 		for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
 			mux.HandleFunc(method+" /api/{path...}", func(writer http.ResponseWriter, request *http.Request) {
 				if !tillProxies(request.URL.Path) {
@@ -265,7 +298,8 @@ func (server *Server) handleTillList(writer http.ResponseWriter, request *http.R
 	var rows []map[string]any
 	if err == nil {
 		rows, err = server.core.database.query(ctx, `
-SELECT till_id::text AS "tillId", last_sync_at AS "lastSync", waiting, attention, blocked_at IS NOT NULL AS blocked
+SELECT till_id::text AS "tillId", last_sync_at AS "lastSync", waiting, attention, blocked_at IS NOT NULL AS blocked,
+  COALESCE(remote_id, '') AS "remoteId", remote_secret IS NOT NULL AS "remotePassword", COALESCE(program, '') AS program
 FROM go_till_links WHERE tenant_id = $1 ORDER BY created_at`, session.tenantID)
 	}
 	if err != nil {

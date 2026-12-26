@@ -31,6 +31,7 @@ import {UserActionError,type ScreenPairingService} from '../system-support/scree
  * Scripts are built only from SAVED page metadata, so nothing a browser sends
  * becomes code. Every request re-checks the user's permissions.
  */
+import {tillStillOpen} from '../system-support/till-login-service.js';
 import {DevicePresence,stampDeviceCarts,validDeviceKey,DEVICE_OFFLINE_AT} from '../system-support/device-presence-service.js';
 /** This site's address as the browser used it (links made by an action, e.g. GUESTLINK). */
 function requestOrigin(req:Request):string{
@@ -311,10 +312,10 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
   // A ping every 25 s keeps proxies from closing the line; the carts are stamped every minute.
   const timer=setInterval(()=>{
    res.write(': ping\n\n');
-   if(++ticks%2===0)void connection.beat().catch(()=>undefined);
+   if(++ticks%2===0){void connection.beat().catch(()=>undefined);void tillStillOpen(actor.tenant_id).catch(()=>undefined);}
   },25_000);
   req.on('close',()=>{clearInterval(timer);void connection.close().catch(()=>undefined);});
-  await connection.beat();
+  await Promise.all([connection.beat(),tillStillOpen(actor.tenant_id).catch(()=>undefined)]);
  }));
  app.post('/api/till-device/assign',wrap(async(req,res)=>{
   const actor=authenticated(req);

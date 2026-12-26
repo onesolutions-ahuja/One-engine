@@ -1,0 +1,155 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Device settings</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{display:flex;background:#f3f4f6;color:#111827;font:500 20px/1.4 system-ui,sans-serif;user-select:none;-webkit-tap-highlight-color:transparent}
+nav{width:290px;flex:none;background:#fff;border-right:1px solid #e5e7eb;padding:16px;display:flex;flex-direction:column;gap:6px;overflow:auto}
+nav h1{font-size:24px;margin:4px 8px 12px}
+nav button{text-align:left;border:0;background:none}nav button[aria-current=page]{background:#eff6ff;color:#1d4ed8}
+nav .close{margin-top:auto;background:#2563eb;color:#fff;text-align:center}
+main{flex:1;min-width:0;padding:28px 32px 48px;overflow:auto}
+h2{font-size:28px;margin:0 0 18px}h3{font-size:20px;margin:26px 0 10px;color:#374151}
+button{font:inherit;min-height:56px;padding:10px 20px;border-radius:12px;border:1px solid #d1d5db;background:#fff;color:inherit}
+button:disabled{opacity:.5}button.main{background:#2563eb;border-color:#2563eb;color:#fff}button.danger{background:#b91c1c;border-color:#b91c1c;color:#fff}
+.row{display:flex;align-items:center;gap:14px;background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:12px 16px;margin-bottom:10px;min-height:76px}
+.row>div{flex:1;min-width:0}.row b{display:block;overflow:hidden;text-overflow:ellipsis}.row small{color:#6b7280;font-size:17px}
+.bar{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.note{color:#4b5563;margin:0 0 16px;max-width:760px}.ok{color:#15803d}.bad{color:#b91c1c}
+input,select{font:inherit;height:56px;border:1px solid #9ca3af;border-radius:12px;padding:0 14px;background:#fff;color:inherit;max-width:100%}
+input[type=range]{width:min(560px,100%);height:56px;padding:0;accent-color:#2563eb}
+#say{position:fixed;left:50%;top:24px;transform:translateX(-50%);max-width:80vw;background:#111827;color:#fff;border-radius:12px;padding:14px 22px;z-index:5}#say:empty{display:none}
+dialog{margin-top:24px;border:0;border-radius:18px;padding:28px;width:min(560px,92vw);font:inherit;color:inherit}dialog::backdrop{background:rgba(17,24,39,.5)}
+dialog h2{font-size:24px;overflow-wrap:anywhere}dialog .bar{margin:20px 0 0;justify-content:flex-end}dialog input{width:100%}
+#scan{font:600 34px ui-monospace,monospace;background:#fff;border:2px dashed #9ca3af;border-radius:14px;padding:26px;min-height:110px;overflow-wrap:anywhere}
+</style>
+<nav aria-label="Device settings"><h1>Device settings</h1>
+<button data-page="wifi">Wi-Fi</button><button data-page="bluetooth">Bluetooth</button><button data-page="printer">Printer</button>
+<button data-page="scanner">Scanner</button><button data-page="screen">Screen</button><button data-page="time">Date and time</button>
+<button data-page="about">This till</button><button data-page="power">Restart, shut down</button>
+<button class="close" id="close">Back to the till</button></nav>
+<main id="main" tabindex="-1"></main><div id="say" role="status"></div><dialog id="ask"></dialog>
+<script>
+const main=document.getElementById('main'),sayBox=document.getElementById('say'),ask=document.getElementById('ask');
+let page='',turn=0,sayTimer;
+const el=(tag,props={},...children)=>{const node=Object.assign(document.createElement(tag),props);node.append(...children.filter(child=>child!=null&&child!==false));return node;};
+const say=(text,ms=5000)=>{sayBox.textContent=text;clearTimeout(sayTimer);if(ms)sayTimer=setTimeout(()=>{sayBox.textContent='';},ms);};
+async function call(part,body){
+ const answer=await fetch('/till-local/'+part,body===undefined?{headers:{'X-Till':'1'},cache:'no-store'}
+  :{method:'POST',headers:{'X-Till':'1','Content-Type':'application/json'},body:JSON.stringify(body)});
+ const value=await answer.json().catch(()=>({}));
+ if(!answer.ok)throw Error(value.error||'That did not work. Try again.');
+ return value;
+}
+/* One tap at a time: the button waits, the words say what happens. */
+async function act(button,words,run,then){
+ button.disabled=true;say(words,0);
+ try{const done=await run();say(typeof done==='string'?done:'Done.');if(then)await then();}
+ catch(error){say(error.message||'That did not work. Try again.',8000);}
+ finally{button.disabled=false;}
+}
+const tap=(text,run,kind='')=>el('button',{type:'button',textContent:text,className:kind,onclick:event=>run(event.currentTarget)});
+const row=(title,small,...buttons)=>el('div',{className:'row'},el('div',{},el('b',{textContent:title}),small?el('small',{textContent:small}):null),...buttons);
+const bar=(...items)=>el('div',{className:'bar'},...items);
+const note=(text,kind='')=>el('p',{className:'note '+kind,textContent:text});
+function question(title,words,yes,run,kind='main',field){
+ const input=field?el('input',{type:'text',autocomplete:'off',spellcheck:false,placeholder:field}):null;
+ ask.replaceChildren(el('h2',{textContent:title}),...(words?[note(words)]:[]),...(input?[input]:[]),
+  bar(tap('Cancel',()=>ask.close()),tap(yes,()=>{ask.close();run(input?.value??'');},kind)));
+ /* Done on the on-screen keyboard is the same as the button. */
+ if(input)input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();ask.querySelector('.bar button:last-child').click();}};
+ ask.showModal();input?.focus();
+}
+async function show(name,scan=false){
+ page=name;const mine=++turn;
+ for(const button of document.querySelectorAll('nav [data-page]'))button.toggleAttribute('aria-current',button.dataset.page===name),button.dataset.page===name&&button.setAttribute('aria-current','page');
+ const [title,draw]=pages[name];
+ if(!scan)main.replaceChildren(el('h2',{textContent:title}),note('Looking…'));
+ let parts;
+ try{parts=await draw(scan);}catch(error){parts=[note(error.message,'bad'),bar(tap('Try again',()=>show(name)))];}
+ if(mine===turn)main.replaceChildren(el('h2',{textContent:title}),...parts);
+}
+const again=()=>show(page,true);
+const pages={
+ wifi:['Wi-Fi',async scan=>{
+  const now=await call('wifi'+(scan?'?scan=1':''));
+  if(!now.present)return [note(now.cable?'This till uses a network cable. It has no Wi-Fi.':'This till has no Wi-Fi. Plug in a network cable.')];
+  const power=tap(now.on?'Turn Wi-Fi off':'Turn Wi-Fi on',button=>{
+   const change=()=>act(button,'One moment…',()=>call('wifi-power',{on:!now.on}).then(()=>now.on?'Wi-Fi is off.':'Wi-Fi is on. Networks show in a few seconds.'),()=>new Promise(done=>setTimeout(done,3000)).then(again));
+   now.on&&!now.cable?question('Turn Wi-Fi off?','The till still sells, but sends nothing until it has internet again.','Turn off',change,'danger'):change();});
+  const join=(name,locked,saved)=>{
+   const go=password=>act(power,'Connecting to '+name+'…',()=>call('wifi-join',{name,password}).then(()=>'Connected to '+name+'.'),again);
+   if(saved||!locked)return go('');
+   question(name,'Type the Wi-Fi password.','Connect',go,'main','Password');};
+  return [bar(power,now.on&&tap('Search again',button=>act(button,'Searching…',again)),now.on&&tap('Hidden network',()=>question('Hidden network','Type its name.','Next',name=>name&&join(name,true,false),'main','Network name'))),
+   now.cable&&note('A network cable is plugged in: the till uses that first.','ok'),
+   ...(!now.on?[]:now.networks.length?now.networks.map(net=>row(net.name,(net.used?'Connected · ':net.saved?'Saved · ':'')+(net.signal>66?'Strong':net.signal>33?'Fair':'Weak')+(net.locked?' · needs a password':' · open'),
+    net.saved&&tap('Forget',()=>question('Forget '+net.name+'?','The till will need its password again.','Forget',()=>act(power,'One moment…',()=>call('wifi-forget',{name:net.name}),again),'danger')),
+    !net.used&&tap('Connect',()=>join(net.name,net.locked,net.saved),'main'))):[note('No networks found. Press Search again.')])].filter(Boolean);
+ }],
+ bluetooth:['Bluetooth',async scan=>{
+  const now=await call('bluetooth'+(scan?'?scan=1':''));
+  if(!now.present)return [note('This till has no Bluetooth.')];
+  const power=tap(now.on?'Turn Bluetooth off':'Turn Bluetooth on',button=>act(button,'One moment…',()=>call('bluetooth-power',{on:!now.on}),()=>show('bluetooth')));
+  const order=(part,device,words)=>button=>act(button,words,()=>call(part,{address:device.address}),()=>show('bluetooth'));
+  return [bar(power,now.on&&tap('Search for devices',button=>act(button,'Searching for 10 seconds… Put the device in pairing mode.',()=>again().then(()=>'Search finished.')))),
+   ...(!now.on?[]:now.devices.length?now.devices.map(device=>row(device.name||device.address,device.connected?'Connected':device.paired?'Paired':'New',
+    device.paired&&tap('Forget',order('bluetooth-forget',device,'One moment…')),
+    device.paired?!device.connected&&tap('Connect',order('bluetooth-connect',device,'Connecting…'),'main'):tap('Pair',order('bluetooth-pair',device,'Pairing…'),'main')))
+    :[note('No devices yet. Put the printer or scanner in pairing mode, then press Search for devices.')])];
+ }],
+ printer:['Printer',async()=>{
+  const {printers}=await call('printers');
+  return [note('Which printer a receipt goes to is chosen in Named Devices and the app’s settings. Here you see what is plugged in.'),bar(tap('Look again',()=>show('printer'))),
+   ...(printers.length?printers.map(printer=>row(printer.name,printer.how,printer.id&&tap('Test print',button=>act(button,'Printing…',()=>call('printer-test',{id:printer.id}).then(()=>'Sent. Did it print?')),'main')))
+    :[note('No printer found. Check that it is switched on and its cable is in.')])];
+ }],
+ scanner:['Scanner',async()=>{
+  const box=el('div',{id:'scan',textContent:'Scan any barcode now'});
+  return [note('A USB or Bluetooth scanner works like a keyboard. Scan something: its number shows here. Nothing is added to a sale.'),box];
+ }],
+ screen:['Screen',async()=>{
+  const {brightness}=await call('screen');
+  const words=el('b',{textContent:brightness+'%'}),slide=el('input',{type:'range',min:30,max:100,step:5,value:brightness,ariaLabel:'Brightness'});
+  slide.oninput=()=>{words.textContent=slide.value+'%';};
+  slide.onchange=()=>call('screen',{percent:Number(slide.value)}).catch(error=>say(error.message,8000));
+  return [el('h3',{textContent:'Brightness'}),slide,words];
+ }],
+ time:['Date and time',async()=>{
+  const now=await call('time'),{zones}=await call('zones');
+  const zone=el('select',{ariaLabel:'Time zone'},...zones.map(name=>el('option',{value:name,textContent:name.replaceAll('_',' '),selected:name===now.zone})));
+  zone.onchange=()=>act(zone,'One moment…',()=>call('zone',{zone:zone.value}),()=>show('time'));
+  const at=el('input',{type:'datetime-local',value:now.now,ariaLabel:'Date and time'});
+  return [el('h3',{textContent:'Time zone'}),zone,el('h3',{textContent:'Clock'}),
+   note(now.auto?(now.right?'The clock is set from the internet and is right.':'The clock is set from the internet. It has not been checked yet: is there internet?'):'You set the clock yourself. A wrong clock stops people signing in.',now.auto&&now.right?'ok':''),
+   bar(tap(now.auto?'Set the clock myself':'Set the clock from the internet',button=>act(button,'One moment…',()=>call('clock-auto',{on:!now.auto}),()=>show('time')),now.auto?'':'main')),
+   ...(now.auto?[]:[at,bar(tap('Save',button=>act(button,'One moment…',()=>call('clock',{at:at.value}),()=>show('time')),'main'))])];
+ }],
+ about:['This till',async()=>{
+  const now=await call('about'),status=now.status||{};
+  const parts=[row('Internet',status.online||(!now.paired&&navigator.onLine)?'Yes':'No'),row('Address',(now.address||[]).join(', ')||'None')];
+  if(now.paired)parts.push(
+   row('Sales waiting to be sent',String(status.waiting??0)+(status.attention?' · '+status.attention+' need a look in Named Devices':'')),
+   row('App '+(now.app||''),'Version '+(now.version??'?')+(status.newVersions?' · a new version is here; it starts at '+(now.autoUpdate?now.updateAt:'the time you choose (updates are off)'):' · up to date'),
+    status.newVersions&&tap('Use it now',()=>question('Use the new version now?','The screen opens again. Finish the open sale first.','Use it now',()=>act(main.querySelector('button')??zoneless,'Switching…',()=>call('update',{}).then(()=>'The new version opens in about a minute.'))),'main')));
+  parts.push(row('Till program',now.program||'Unknown'),row('Remote help (RustDesk)',now.remote?'ID '+now.remote.replace(/(\d{3})(?=\d)/g,'$1 ')+' · its password is in Named Devices':'Not ready yet'));
+  return parts;
+ }],
+ power:['Restart, shut down',async()=>{
+  const order=(part,title,words,yes)=>()=>question(title,words,yes,()=>{say(words,0);call(part,{}).catch(error=>say(error.message,8000));},'danger');
+  return [row('Open the till again','Try this first when the till is slow or stuck.',tap('Open again',order('restart-till','Open the till again?','The till closes and opens again. Finish the open sale first.','Open again'))),
+   row('Restart','Takes about a minute.',tap('Restart',order('restart','Restart the till?','The till restarts. Finish the open sale first.','Restart'))),
+   row('Shut down','Press the till’s power button to start it again.',tap('Shut down',order('shutdown','Shut the till down?','The till switches off. Sales not sent yet are kept and go when it is on again.','Shut down')))];
+ }]};
+const zoneless=el('button');
+document.querySelector('nav').onclick=event=>{const name=event.target.dataset?.page;if(name)show(name);};
+document.getElementById('close').onclick=()=>window.close();
+/* The scanner page listens for keys itself, so the on-screen keyboard stays shut. */
+let typed='',typedAt=0;
+addEventListener('keydown',event=>{
+ const box=document.getElementById('scan');if(!box||ask.open)return;
+ if(event.timeStamp-typedAt>400)typed='';typedAt=event.timeStamp;
+ if(event.key==='Enter'){event.preventDefault();if(typed)box.textContent='✓ '+typed;typed='';}
+ else if(event.key.length===1)typed+=event.key;
+});
+show('wifi');
+</script></html>

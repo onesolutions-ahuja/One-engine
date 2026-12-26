@@ -187,6 +187,9 @@ func (service *credentialService) Callout(ctx context.Context, session Session, 
 	if err := service.requireUse(ctx, session); err != nil {
 		return CalloutResult{}, err
 	}
+	if till := service.core.till; till != nil { // its keys are only on the platform
+		return till.doOnPlatform(ctx, session, tillWork{Kind: "callout", Operation: operation, Fields: fields, Key: idempotencyKey})
+	}
 	return service.runConnectorCallout(ctx, session, operation, fields, idempotencyKey)
 }
 
@@ -214,6 +217,10 @@ func (service *credentialService) SendMessage(ctx context.Context, session Sessi
 }
 
 func (service *credentialService) sendMessageNow(ctx context.Context, session Session, channel Channel, credentialName string, arguments []string, idempotencyKey string) (int, error) {
+	if till := service.core.till; till != nil {
+		result, err := till.doOnPlatform(ctx, session, tillWork{Kind: "message", Channel: string(channel), Credential: credentialName, Arguments: arguments, Key: idempotencyKey})
+		return result.Status, err
+	}
 	if err := service.requireUse(ctx, session); err != nil {
 		return 0, err
 	}
@@ -325,6 +332,9 @@ ORDER BY name`, session.tenantID)
 }
 
 func (service *credentialService) callCredential(ctx context.Context, session Session, credentialName, method, path, body string, variables map[string]Value, idempotencyKey string, maxBody int) (CalloutResult, error) {
+	if till := service.core.till; till != nil {
+		return till.doOnPlatform(ctx, session, tillWork{Kind: "http", Credential: credentialName, Method: method, Path: path, Body: body, Fields: variables, Key: idempotencyKey, MaxBody: maxBody})
+	}
 	credential, err := service.loadByName(ctx, session, credentialName)
 	if err != nil {
 		return CalloutResult{}, err

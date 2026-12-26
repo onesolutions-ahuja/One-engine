@@ -14,7 +14,10 @@ import {recordSavedHooks} from './record-write-listeners.js';
  *    device that had it before only loses the till (its key no longer matches the Named Device):
  *    nobody is signed out, not of the platform and not of any app.
  *  - A login that only brings the till's device key gets the till when nobody holds it, and
- *    nothing when another live login does: it must pick the till again.
+ *    nothing when another login is using it: it must pick the till again. A login that is only
+ *    left behind (the window was closed days ago, never signed out) does not hold it: an open
+ *    page says so every minute (tillStillOpen, from device presence), also when nobody touches
+ *    it, so a login neither seen nor open for HOLDER_SEEN_MINUTES is gone.
  *  - Logins of one browser (the platform sign-in and the apps opened from it) are one group.
  *  - Any app and any type of Named Device (till, kiosk, display): the app sign-in that set the
  *    device up is remembered, so signing out of that app frees that Named Device only.
@@ -42,6 +45,7 @@ CREATE TABLE IF NOT EXISTS md_device_app_logins(
  PRIMARY KEY(tenant_id,device_id));
 CREATE INDEX IF NOT EXISTS md_device_app_logins_family ON md_device_app_logins(tenant_id,family_id);
 ALTER TABLE md_session_groups DROP COLUMN IF EXISTS pin_verified;
+ALTER TABLE md_till_logins ADD COLUMN IF NOT EXISTS seen_at timestamptz NOT NULL DEFAULT now();
 CREATE INDEX IF NOT EXISTS md_session_groups_group ON md_session_groups(tenant_id,login_group);
 -- The short-lived till limit is gone: whoever may create Named Devices adds as many tills as they want.
 DROP TABLE IF EXISTS md_tenant_till_limits;
@@ -62,10 +66,16 @@ export async function joinLoginGroup(db:SqlExecutor,tenantId:string,family:strin
   [tenantId,family,await loginGroup(db,tenantId,from)]);
 }
 const FAMILIES=`(SELECT $2::uuid AS family_id UNION SELECT family_id FROM md_session_groups WHERE tenant_id=$1 AND login_group=$2::uuid)`;
+/** Same as in the Go server (devicetill.go tillFree). */
+export const HOLDER_SEEN_MINUTES=5;
+const recent=(at:string)=>`(${at}>now()-interval '${HOLDER_SEEN_MINUTES} minutes'
+  OR EXISTS(SELECT 1 FROM md_till_logins l WHERE l.tenant_id=$1 AND l.login_group=$2::uuid AND l.seen_at>now()-interval '${HOLDER_SEEN_MINUTES} minutes'))`;
 async function groupIsLive(db:SqlExecutor,tenantId:string,group:string):Promise<boolean>{
  const {rows}=await db.query(`SELECT 1 FROM ${FAMILIES} f WHERE EXISTS(SELECT 1 FROM md_refresh_sessions r
-   WHERE r.tenant_id=$1 AND r.family_id=f.family_id AND r.revoked_at IS NULL AND r.expires_at>now() AND r.absolute_expires_at>now())
-  OR EXISTS(SELECT 1 FROM md_sessions s WHERE s.tenant_id=$1 AND s.family_id=f.family_id AND s.revoked_at IS NULL AND s.expires_at>now())
+   WHERE r.tenant_id=$1 AND r.family_id=f.family_id AND r.revoked_at IS NULL AND r.expires_at>now() AND r.absolute_expires_at>now()
+    AND ${recent('r.last_seen_at')})
+  OR EXISTS(SELECT 1 FROM md_sessions s WHERE s.tenant_id=$1 AND s.family_id=f.family_id AND s.revoked_at IS NULL AND s.expires_at>now()
+    AND ${recent('s.last_seen_at')})
   LIMIT 1`,[tenantId,group]);
  return rows.length>0;
 }
@@ -102,7 +112,14 @@ async function hold(db:SqlExecutor,tenantId:string,tillId:string,group:string):P
  // A login is one till.
  await db.query('DELETE FROM md_till_logins WHERE tenant_id=$1 AND login_group=$2 AND till_id<>$3',[tenantId,group,tillId]);
  await db.query(`INSERT INTO md_till_logins(tenant_id,till_id,login_group) VALUES($1,$2,$3)
-  ON CONFLICT(tenant_id,till_id) DO UPDATE SET login_group=EXCLUDED.login_group,claimed_at=now()`,[tenantId,tillId,group]);
+  ON CONFLICT(tenant_id,till_id) DO UPDATE SET login_group=EXCLUDED.login_group,claimed_at=now(),seen_at=now()`,[tenantId,tillId,group]);
+}
+/** The app is open on this login's device (device presence, every minute): its till stays its own. */
+export async function tillStillOpen(tenantId:string):Promise<void>{
+ const family=auditContext()?.sessionFamily;
+ if(!family||!store)return;
+ await store.query('UPDATE md_till_logins SET seen_at=now() WHERE tenant_id=$1 AND login_group=$2',
+  [tenantId,await loginGroup(store,tenantId,family)]);
 }
 
 let store:SqlPersistence|null=null;

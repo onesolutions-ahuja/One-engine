@@ -169,6 +169,9 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("POST /api/go/till-sync/"+path, server.requireTill(run))
 	}
 	mux.HandleFunc("GET /api/go/till-sync/status", server.handleTillStatus)
+	if server.till == nil && server.pairing == nil {
+		server.tillHelpRoutes(mux)
+	}
 	if server.till != nil { // a till: the main server's calls go on to the platform
 		proxy := server.till.proxy()
 		server.till.forward = proxy
@@ -343,6 +346,9 @@ WHERE tenant_id = $1 AND till_id = $2`, session.tenantID, body.TillID, body.Bloc
 	if err != nil {
 		writeError(writer, err)
 		return
+	}
+	if body.Blocked && server.lines != nil {
+		server.lines.EndTill(tillLineName(tillLink{tenantID: session.tenantID, tillID: body.TillID}))
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"tillId": body.TillID, "blocked": body.Blocked})
 }

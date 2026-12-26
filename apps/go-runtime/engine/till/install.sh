@@ -2,7 +2,6 @@
 # Quidtill till app. The platform made this file for one till (the lines above).
 #
 #   curl -fsSL <link from Named Devices> | sudo bash      set the till up (one time; the link works once)
-#   sudo quidtill remote                                  turn on remote control
 #   sudo quidtill claude                                  let Claude check and fix this till
 #   sudo quidtill undo                                    put the normal desktop back
 #   quidtill help                                         every command
@@ -16,6 +15,9 @@ set -euo pipefail
 ELECTRON_VERSION=45.8.2
 KIOSK=quidtill
 CARE=tillcare
+HELPER=tillhelp
+PROGRAMS=/usr/lib/quidtill
+NET_SOCKET=/run/quidtill-net/socket
 OPT=/opt/quidtill
 LIB=/usr/local/lib/quidtill
 STATE=/var/lib/quidtill
@@ -397,83 +399,198 @@ step_start_at_boot(){
   fi
   ok "the desktop is kept but no longer starts"
 }
-# Remote help (RustDesk, in the till file). It is a service of its own, beside the
-# till's server: it goes on with the platform down and after a restart. Each till
-# gets its own password once; `quidtill remote-help` gives it to RustDesk and
-# writes the number RustDesk has for this till.
-step_remote_help(){
-  [ -x /usr/bin/rustdesk ] || return 0
-  say "Remote help"
-  if [ ! -s "$ETC/remote.pass" ]; then
-    (umask 077; head -c 4000 /dev/urandom | tr -dc 'a-hjkmnp-z2-9' | cut -c1-10 >"$ETC/remote.pass")
-  fi
-  cat >/etc/systemd/system/rustdesk.service <<'UNIT'
+# ---------------------------------------------------------------- help from afar
+# The shop does nothing for it. The till has an SSH of its own (port 2222) that
+# only a key in support.keys opens; there is no password anywhere. Two ways lead
+# to it, each a service of its own beside the till's server and window:
+#   quidtill-net   the private network (Tailscale); it joins by itself once the till is linked
+#   quidtill-line  the help line through the platform, for when the private network does not work
+# From the shop's own network or the internet nobody gets in, not even with the key.
+step_help(){
+  [ -x "$PROGRAMS/till-line" ] || return 0 # set up with the install link: only quidtill.deb brings these
+  say "Help from afar"
+  id "$HELPER" >/dev/null 2>&1 || useradd -m -s /bin/bash -c "Quidtill help" "$HELPER"
+  usermod -p '*' "$HELPER" # no password exists
+  usermod -aG systemd-journal "$HELPER"
+  # Always the file's own list: a key taken out of it stops working with the next file.
+  install -m 644 "$PROGRAMS/support.keys" "$ETC/support.keys"
+  grep -q '^ssh-ed25519 ' "$ETC/support.keys" || bad "there is no support key in this file: nobody can get in to help"
+  local s; s=$(mktemp)
+  printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$HELPER" >"$s"
+  visudo -cqf "$s" || die "could not set the rights for help"
+  install -m 440 "$s" /etc/sudoers.d/quidtill-help; rm -f "$s"
+  [ -s "$ETC/ssh_host_key" ] || ssh-keygen -q -t ed25519 -N '' -C quidtill -f "$ETC/ssh_host_key"
+  cat >"$ETC/sshd.conf" <<S
+Port 2222
+HostKey $ETC/ssh_host_key
+PidFile none
+AuthorizedKeysFile $ETC/support.keys
+AuthenticationMethods publickey
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+UsePAM yes
+AllowUsers $HELPER@127.0.0.1 $HELPER@100.64.0.0/10 $HELPER@fd7a:115c:a1e0::/48
+AllowAgentForwarding no
+AllowTcpForwarding local
+PermitOpen 127.0.0.1:5900
+GatewayPorts no
+X11Forwarding no
+PrintMotd no
+ClientAliveInterval 30
+Subsystem sftp internal-sftp
+S
+  cat >/etc/systemd/system/quidtill-ssh.service <<UNIT
 [Unit]
-Description=Remote help for this till (RustDesk)
-After=network.target systemd-user-sessions.service quidtill.service
+Description=Quidtill help: SSH, with a support key only
+After=network.target
 StartLimitIntervalSec=0
 
 [Service]
-User=root
-ExecStart=/usr/bin/rustdesk --service
-ExecStop=-/usr/bin/pkill -f "rustdesk --"
-KillMode=mixed
-TimeoutStopSec=30
+RuntimeDirectory=sshd
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/sbin/sshd -D -f $ETC/sshd.conf
+KillMode=process
 Restart=always
 RestartSec=5
-LimitNOFILE=100000
-Environment="PULSE_LATENCY_MSEC=60" "PIPEWIRE_LATENCY=1024/48000"
 
 [Install]
 WantedBy=multi-user.target
 UNIT
-  cat >/etc/systemd/system/quidtill-remote.service <<'UNIT'
+  cat >/etc/systemd/system/quidtill-line.service <<UNIT
 [Unit]
-Description=Gives this till's own password to its remote help
-After=rustdesk.service
+Description=Quidtill help line through the platform
+After=network.target quidtill-ssh.service
 StartLimitIntervalSec=0
 
 [Service]
-User=root
-ExecStart=/usr/bin/quidtill remote-help
+User=$KIOSK
+EnvironmentFile=$ETC/till.env
+ExecStart=$PROGRAMS/till-line
 Restart=always
-RestartSec=10
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target
 UNIT
+  local services="quidtill-ssh.service quidtill-line.service" u
+  if unit_exists tailscaled.service && tailscale status >/dev/null 2>&1; then
+    note "this till is on a private network of its own already (Tailscale): it is kept"
+  else
+    cat >/etc/systemd/system/quidtill-net.service <<UNIT
+[Unit]
+Description=Quidtill help: the private network (Tailscale)
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+RuntimeDirectory=quidtill-net
+StateDirectory=quidtill-net
+StateDirectoryMode=0700
+ExecStart=$PROGRAMS/tailscaled --state=/var/lib/quidtill-net/state --socket=$NET_SOCKET --tun=quidtill0 --port=0 --no-logs-no-support
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    cat >/etc/systemd/system/quidtill-join.service <<'UNIT'
+[Unit]
+Description=Quidtill help: joins the private network by itself
+After=quidtill-net.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/quidtill net-join
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    services="$services quidtill-net.service quidtill-join.service"
+  fi
   systemctl daemon-reload
-  systemctl enable rustdesk.service quidtill-remote.service >/dev/null 2>&1
-  systemctl restart rustdesk.service quidtill-remote.service || true
-  ok "remote help is on; its number and password show on the pairing screen and in Named Devices"
+  # shellcheck disable=SC2086
+  systemctl enable $services >/dev/null 2>&1
+  # shellcheck disable=SC2086
+  systemctl restart $services || true
+  # Linux's own SSH lets people in with a password. It goes only when the till's own works.
+  if grep -q '^ssh-ed25519 ' "$ETC/support.keys" && systemctl is-active -q quidtill-ssh.service; then
+    for u in ssh.socket ssh.service; do
+      unit_exists "$u" || continue
+      case "$(systemctl is-enabled "$u" 2>/dev/null || true)" in masked) continue;; esac
+      grep -qxF "$u" "$STATE/units" 2>/dev/null || echo "$u" >>"$STATE/units"
+      systemctl disable --now "$u" >/dev/null 2>&1 || true
+      systemctl mask "$u" >/dev/null 2>&1 || true
+    done
+  fi
+  ok "help from afar is on: only with a support key, and with nothing to do in the shop"
 }
-cmd_remote_help(){
-  root remote-help
-  local pass id shown="" set_for="" option name value
-  pass=$(cat "$ETC/remote.pass")
+net(){ "$PROGRAMS/tailscale" --socket="$NET_SOCKET" "$@"; }
+net_state(){ timeout 20 "$PROGRAMS/tailscale" --socket="$NET_SOCKET" status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null || true; }
+# The till asks the platform for a key that works once, and joins with it.
+cmd_net_join(){
+  root net-join
+  local token answer key name tag keyfile
   while true; do
-    if [ "$set_for" != "$pass" ]; then
-      # Only the till's own password opens it, nobody at the till is asked, and
-      # its window does not cover the sale (the till itself says that someone is connected).
-      if timeout 20 rustdesk --password "$pass" 2>/dev/null | grep 'Done' >/dev/null; then
-        set_for=$pass
-        for option in verification-method=use-permanent-password approve-mode=password allow-hide-cm=Y \
-          allow-auto-update=N enable-check-update=N enable-lan-discovery=N; do
-          name=${option%%=*}; value=${option#*=}
-          timeout 20 rustdesk --option "$name" "$value" >/dev/null 2>&1 || set_for=""
-        done
-      fi
+    if [ "$(net_state)" = Running ]; then sleep 600; continue; fi
+    token=$(jq -r '.token // empty' "$STATE/till.key" 2>/dev/null || true)
+    if [ -z "$token" ]; then sleep 20; continue; fi # not linked yet
+    # Joined before and only starting: it needs no new key.
+    sleep 15
+    if [ "$(net_state)" = Running ]; then continue; fi
+    # By a file, so that no key shows in the list of programs.
+    answer=$(printf 'header = "Authorization: Till %s"\n' "$token" | curl -fsS -m 60 -K - -H 'Content-Type: application/json' -d '{}' "$(envval TILL_PLATFORM)/api/go/till-sync/net" 2>/dev/null || true)
+    key=$(printf '%s' "$answer" | jq -r '.key // empty' 2>/dev/null || true)
+    name=$(printf '%s' "$answer" | jq -r '.name // empty' 2>/dev/null || true)
+    tag=$(printf '%s' "$answer" | jq -r '.tag // empty' 2>/dev/null || true)
+    if [ -z "$key" ]; then sleep 300; continue; fi # not set up on the platform, or no internet
+    keyfile=$(mktemp); printf '%s' "$key" >"$keyfile"
+    if net up --reset --timeout=60s --auth-key="file:$keyfile" --hostname="$name" --advertise-tags="$tag" --accept-dns=false --accept-routes=false; then
+      ok "on the private network as $name"
+    else
+      bad "could not join the private network; it tries again"
     fi
-    id=$(timeout 20 rustdesk --get-id 2>/dev/null | tail -1 | tr -dc 'A-Za-z0-9_-' || true)
-    if [ -n "$set_for" ] && [ "${#id}" -ge 6 ] && [ "$id" != "$shown" ]; then
-      (umask 077; printf '{"id":"%s","password":"%s"}\n' "$id" "$pass" >"$ETC/remote.json.part")
-      chown root:"$KIOSK" "$ETC/remote.json.part"; chmod 640 "$ETC/remote.json.part"
-      mv -f "$ETC/remote.json.part" "$ETC/remote.json"
-      shown=$id
-      ok "remote help: this till is $id"
-    fi
-    if [ -n "$shown" ] && [ -n "$set_for" ]; then sleep 300; else sleep 5; fi
+    rm -f "$keyfile"
+    sleep 120
   done
+}
+# The screen, live, for as long as someone looks; the till itself says so at the top of the screen.
+# Only this computer can reach it: the picture goes through the helper's SSH.
+cmd_view(){
+  root view
+  exec sudo -u "$KIOSK" x11vnc -display :0 -auth "/home/$KIOSK/.Xauthority" -localhost -no6 -rfbport 5900 -nopw -once -timeout 300 -noxdamage -quiet
+}
+cmd_photo(){ root photo; sudo -u "$KIOSK" DISPLAY=:0 XAUTHORITY="/home/$KIOSK/.Xauthority" import -window root png:-; }
+# A new till file, sent by the helper. It goes in by itself: the line it came by may drop meanwhile.
+cmd_take_update(){
+  root take-update
+  local file=$STATE/update.deb
+  (umask 077; cat >"$file.part")
+  [ "$(dpkg-deb -f "$file.part" Package 2>/dev/null)" = quidtill ] || { rm -f "$file.part"; die "that is not a till file"; }
+  mv -f "$file.part" "$file"
+  chown root:root "$file"
+  systemctl reset-failed quidtill-take-update.service >/dev/null 2>&1 || true
+  systemd-run --quiet --collect --unit=quidtill-take-update --setenv=DEBIAN_FRONTEND=noninteractive \
+    apt-get install -y --reinstall --allow-downgrades "$file"
+  ok "the new file is being put in (see: journalctl -u quidtill-take-update). When the shop is closed: sudo quidtill reboot"
+}
+# A till that froze is no use to anyone: Linux restarts it, never for anything less.
+step_unfreeze(){
+  mkdir -p /etc/systemd/system.conf.d
+  printf '[Manager]\nRuntimeWatchdogSec=60s\nRebootWatchdogSec=5min\n' >/etc/systemd/system.conf.d/90-quidtill.conf
+  printf 'kernel.panic = 15\n' >/etc/sysctl.d/90-quidtill.conf
+  sysctl -q -p /etc/sysctl.d/90-quidtill.conf >/dev/null 2>&1 || true
+  # A computer with no watchdog of its own: Linux's stand-in.
+  if [ ! -e /dev/watchdog ] || [ -e /etc/modules-load.d/quidtill.conf ]; then echo softdog >/etc/modules-load.d/quidtill.conf; fi
+  ok "a frozen till restarts by itself"
 }
 # What earlier tries left behind.
 step_tidy(){
@@ -481,6 +598,19 @@ step_tidy(){
     rm -f /usr/local/bin/quidtill; ok "removed the old command in /usr/local/bin"
   fi
   if [ -d "$STATE/apps/tenants/unknown" ]; then rm -rf "$STATE/apps/tenants/unknown"; ok "removed a stray folder"; fi
+  # RustDesk came with older till files. It stops a minute from now: this file may be going in through it.
+  if [ -e /etc/systemd/system/rustdesk.service ]; then
+    systemctl disable rustdesk.service quidtill-remote.service >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/rustdesk.service /etc/systemd/system/quidtill-remote.service
+    systemd-run --quiet --collect --on-active=60 systemctl stop quidtill-remote.service rustdesk.service >/dev/null 2>&1 || true
+    ok "removed RustDesk"
+  fi
+  rm -f "$ETC/remote.json" "$ETC/remote.pass"; rm -rf /root/.config/rustdesk "/home/$KIOSK/.config/rustdesk"
+  # The screen that `quidtill remote` offered all day; `quidtill view` offers it only while someone looks.
+  if [ -e /etc/systemd/system/quidtill-screen.service ]; then
+    systemctl disable --now quidtill-screen.service >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/quidtill-screen.service "$LIB/screen" "$STATE/vnc.pass"
+  fi
 }
 # From quidtill.deb (its postinst): the programs came with the package and
 # the till links itself with a code on its screen, so nothing is asked here.
@@ -488,7 +618,7 @@ cmd_install_deb(){
   root install-deb
   MODE=deb
   PLATFORM=${PLATFORM:-https://unesolutions.co.uk}
-  step_user; step_database; step_server; step_window; step_logo; step_extras_off; step_start_at_boot; step_remote_help; step_tidy
+  step_user; step_database; step_server; step_window; step_logo; step_extras_off; step_start_at_boot; step_help; step_unfreeze; step_tidy
   systemctl daemon-reload
   # Tell whoever is at the screen to restart (App Center shows no text).
   local who
@@ -505,55 +635,6 @@ cmd_install(){
   systemctl daemon-reload
   say "Done"
   note "Restart the till now:   sudo reboot"
-  note "Remote control (once):  sudo quidtill remote"
-}
-
-# ---------------------------------------------------------------- remote control
-cmd_remote(){
-  root remote
-  say "Private connection (Tailscale)"
-  if ! command -v tailscale >/dev/null; then
-    local t; t=$(mktemp); curl -fsSL https://tailscale.com/install.sh -o "$t"; sh "$t"; rm -f "$t"
-  fi
-  note "Open the link below on your phone or computer and sign in. That adds this till to your own private network."
-  tailscale up --ssh --hostname=quidtill-till
-  say "See the till's screen from your computer"
-  if [ ! -s "$STATE/vnc.pass" ]; then
-    local p q
-    read -rsp "  Make a screen password (8 characters): " p </dev/tty; echo; read -rsp "  Type it again: " q </dev/tty; echo
-    [ "$p" = "$q" ] && [ "${#p}" -ge 8 ] || die "the passwords differ or are shorter than 8 characters. Run it again."
-    x11vnc -storepasswd "$p" "$STATE/vnc.pass" >/dev/null 2>&1
-  fi
-  chown "$KIOSK" "$STATE/vnc.pass"; chmod 400 "$STATE/vnc.pass"
-  cat >"$LIB/screen" <<'S'
-#!/bin/bash
-# The screen is offered on the private network only, never on the shop's Wi-Fi or the internet.
-until ip=$(tailscale ip -4 2>/dev/null) && [ -n "$ip" ]; do sleep 5; done
-exec x11vnc -display :0 -auth "$HOME/.Xauthority" -listen "$ip" -rfbport 5900 -no6 -rfbauth /var/lib/quidtill/vnc.pass -forever -shared -noxdamage
-S
-  chmod 755 "$LIB/screen"
-  cat >/etc/systemd/system/quidtill-screen.service <<UNIT
-[Unit]
-Description=Quidtill screen for remote help (private network only)
-After=quidtill.service tailscaled.service
-[Service]
-User=$KIOSK
-ExecStart=$LIB/screen
-Restart=always
-RestartSec=10
-[Install]
-WantedBy=multi-user.target
-UNIT
-  systemctl daemon-reload; systemctl enable quidtill-screen.service >/dev/null 2>&1; systemctl restart quidtill-screen.service
-  ok "remote control is on. This till's private address: $(tailscale ip -4 | head -1)"
-  note "On your computer: Tailscale (same account) and a VNC viewer, then open quidtill-till:5900"
-  note "In Tailscale's Machines page choose 'Disable key expiry' for this till."
-}
-cmd_remote_off(){
-  root remote-off
-  systemctl disable --now quidtill-screen.service quidtill-claude.service >/dev/null 2>&1 || true
-  command -v tailscale >/dev/null && tailscale down || true
-  ok "remote control is off"
 }
 
 # ---------------------------------------------------------------- Claude on the till
@@ -632,8 +713,12 @@ cmd_doctor(){
   root doctor
   say "Checks"
   if systemctl is-active -q quidtill-server.service; then ok "till server is running"; else bad "till server is not running: sudo quidtill restart"; fi
-  if [ -x /usr/bin/rustdesk ]; then
-    if systemctl is-active -q rustdesk.service && [ -s "$ETC/remote.json" ]; then ok "remote help is on ($(jq -r .id "$ETC/remote.json"))"; else bad "remote help is not ready: sudo systemctl restart rustdesk quidtill-remote"; fi
+  if [ -x "$PROGRAMS/till-line" ]; then
+    if systemctl is-active -q quidtill-ssh.service && grep -q '^ssh-ed25519 ' "$ETC/support.keys"; then ok "help can get in"; else bad "help cannot get in: sudo systemctl restart quidtill-ssh"; fi
+    if systemctl is-active -q quidtill-line.service; then ok "help line is running"; else bad "help line is not running: sudo systemctl restart quidtill-line"; fi
+    if unit_exists quidtill-net.service; then
+      if [ "$(net_state)" = Running ]; then ok "on the private network"; else note "not on the private network (the help line still works)"; fi
+    fi
   fi
   if systemctl is-active -q postgresql; then ok "database is running"; else bad "database is not running: sudo systemctl restart postgresql"; fi
   if pgrep -u "$KIOSK" -f "$OPT/electron/quidtill" >/dev/null; then ok "till window is open"; else bad "till window is not open: sudo quidtill restart"; fi
@@ -724,9 +809,13 @@ cmd_device(){
 }
 cmd_undo(){
   root undo
-  systemctl disable --now rustdesk.service quidtill-remote.service >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/rustdesk.service /etc/systemd/system/quidtill-remote.service /etc/sudoers.d/quidtill-device
-  systemctl disable --now quidtill.service quidtill-server.service quidtill-screen.service quidtill-claude.service quidtill-os-update.timer >/dev/null 2>&1 || true
+  if [ "$(net_state)" = Running ]; then net logout >/dev/null 2>&1 || true; fi
+  systemctl disable --now quidtill-line.service quidtill-join.service quidtill-net.service >/dev/null 2>&1 || true
+  systemctl disable quidtill-ssh.service >/dev/null 2>&1 || true
+  systemctl stop --no-block quidtill-ssh.service >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/quidtill-{line,join,net,ssh}.service /etc/sudoers.d/quidtill-device /etc/sudoers.d/quidtill-help "$ETC/support.keys"
+  rm -f /etc/systemd/system.conf.d/90-quidtill.conf /etc/sysctl.d/90-quidtill.conf /etc/modules-load.d/quidtill.conf
+  systemctl disable --now quidtill.service quidtill-server.service quidtill-claude.service quidtill-os-update.timer >/dev/null 2>&1 || true
   systemctl set-default "$(cat "$STATE/target" 2>/dev/null || echo graphical.target)" >/dev/null 2>&1
   local u
   while read -r u; do [ -n "$u" ] && { systemctl unmask "$u" >/dev/null 2>&1; systemctl enable "$u" >/dev/null 2>&1 || true; }; done <"$STATE/units" 2>/dev/null || true
@@ -746,8 +835,8 @@ quidtill status       how the till is (internet, sales waiting, versions)
 sudo quidtill doctor  check everything
 sudo quidtill logs    last lines of the till's programs
 sudo quidtill restart reopen the till
-sudo quidtill remote  turn on remote control (Tailscale and screen sharing)
-sudo quidtill remote-off
+sudo quidtill photo   a picture of the screen, to standard output
+sudo quidtill view    the screen, live, on 127.0.0.1:5900 (for help from afar)
 sudo quidtill claude  let Claude check and fix this till
 sudo quidtill undo    put the normal desktop back (removing the Quidtill app does it too)
 H
@@ -756,8 +845,8 @@ H
 case "${1:-install}" in
   install) shift || true; cmd_install "$@";;
   install-deb) cmd_install_deb;;
-  device) shift; cmd_device "$@";; remote-help) cmd_remote_help;;
-  remote) cmd_remote;; remote-off) cmd_remote_off;; claude) cmd_claude;;
+  device) shift; cmd_device "$@";;
+  net-join) cmd_net_join;; view) cmd_view;; photo) cmd_photo;; take-update) cmd_take_update;; claude) cmd_claude;;
   status) cmd_status;; doctor) cmd_doctor;; logs) cmd_logs;; restart) cmd_restart;; reboot) cmd_reboot;;
   screenshot) cmd_screenshot;; undo) cmd_undo;; help|-h|--help) cmd_help;;
   *) cmd_help; exit 1;;

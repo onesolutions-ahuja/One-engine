@@ -28,19 +28,21 @@ mkdir -p "$root/opt/quidtill/electron/resources/app"
 cp "$runtime/engine/till/app/main.js" "$runtime/engine/till/app/keyboard.js" "$runtime/engine/till/app/package.json" "$root/opt/quidtill/electron/resources/app/"
 cp "$runtime/engine/till/logo.png" "$root/opt/quidtill/logo.png"
 
-# Remote help: RustDesk as its makers publish it (AGPL-3.0, its source is at the address below),
-# checked against the sum in rustdesk.version. Its own package scripts are not run: install.sh starts it.
-. "$here/rustdesk.version"
-rustdesk=${RUSTDESK_DEB:-$work/rustdesk.deb}
-[ -s "$rustdesk" ] || curl -fsSL -o "$rustdesk" "https://github.com/rustdesk/rustdesk/releases/download/$RUSTDESK_VERSION/rustdesk-$RUSTDESK_VERSION-x86_64.deb"
-sum=$(sha256sum "$rustdesk" | cut -d' ' -f1)
-[ "$sum" = "$RUSTDESK_SHA256" ] || { echo "RustDesk $RUSTDESK_VERSION has another checksum: $sum" >&2; exit 1; }
-dpkg-deb -x "$rustdesk" "$root"
-[ -x "$root/usr/share/rustdesk/rustdesk" ] || { echo "RustDesk's files are not where they were" >&2; exit 1; }
-ln -sfn /usr/share/rustdesk/rustdesk "$root/usr/bin/rustdesk"
-mkdir -p "$root/usr/share/doc/quidtill"
-printf 'RustDesk %s, unchanged, AGPL-3.0. Source: https://github.com/rustdesk/rustdesk/tree/%s\n' "$RUSTDESK_VERSION" "$RUSTDESK_VERSION" >"$root/usr/share/doc/quidtill/rustdesk.txt"
-needs=$(dpkg-deb -f "$rustdesk" Depends)
+# Help from afar: the help line, the private network and the keys that open the till.
+# With no key nobody could ever get in, so there is no such file (only the build's own test of a change makes one).
+keys=$runtime/tillline/support.keys
+grep -q '^ssh-ed25519 ' "$keys" || [ "${NO_SUPPORT_KEY:-}" = test ] || { echo "no key in tillline/support.keys: nobody could help this till" >&2; exit 1; }
+help=$root/usr/lib/quidtill
+mkdir -p "$help"
+install -m 644 "$keys" "$help/support.keys"
+(cd "$runtime" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "$help/till-line" ./cmd/till-line)
+. "$here/tailscale.version"
+tailscale=${TAILSCALE_TGZ:-$work/tailscale.tgz}
+[ -s "$tailscale" ] || curl -fsSL -o "$tailscale" "https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_amd64.tgz"
+sum=$(sha256sum "$tailscale" | cut -d' ' -f1)
+[ "$sum" = "$TAILSCALE_SHA256" ] || { echo "Tailscale $TAILSCALE_VERSION has another checksum: $sum" >&2; exit 1; }
+tar -xzf "$tailscale" -C "$help" --strip-components=1 --no-same-owner --wildcards '*/tailscale' '*/tailscaled'
+chmod 755 "$help/tailscale" "$help/tailscaled"
 
 { printf '#!/usr/bin/env bash\nPLATFORM=${QUIDTILL_PLATFORM:-https://unesolutions.co.uk}\n'; cat "$runtime/engine/till/install.sh"; } >"$root/usr/bin/quidtill"
 chmod 755 "$root/usr/bin/quidtill"
@@ -54,15 +56,12 @@ Maintainer: Une Solutions <support@unesolutions.co.uk>
 Installed-Size: $size
 Section: misc
 Priority: optional
-Depends: postgresql, xserver-xorg, xserver-xorg-legacy, xinit, xauth, x11-xserver-utils, openbox, unclutter-xfixes | unclutter, plymouth, plymouth-themes, curl, ca-certificates, jq, sudo, unattended-upgrades, x11vnc, tmux, libnotify-bin, libnss3, libgbm1, libgtk-3-0t64 | libgtk-3-0, libxss1, libasound2t64 | libasound2, libdrm2, libxkbcommon0, libxshmfence1, libcups2t64 | libcups2, libsecret-1-0, $needs
+Depends: postgresql, xserver-xorg, xserver-xorg-legacy, xinit, xauth, x11-xserver-utils, openbox, unclutter-xfixes | unclutter, plymouth, plymouth-themes, curl, ca-certificates, jq, sudo, unattended-upgrades, x11vnc, tmux, openssh-server, imagemagick, libnotify-bin, libnss3, libgbm1, libgtk-3-0t64 | libgtk-3-0, libxss1, libasound2t64 | libasound2, libdrm2, libxkbcommon0, libxshmfence1, libcups2t64 | libcups2, libsecret-1-0
 Recommends: network-manager, bluez, cups-client
-Provides: rustdesk
-Conflicts: rustdesk
-Replaces: rustdesk
 Description: Quidtill till app
  The Quidtill till: its own database and server (it sells with no internet),
  the Quidtill window, the Quidtill logo while Linux starts, and nothing else a
- till does not use. Remote help (RustDesk) is inside. After installing, restart; the till shows a code to type in
+ till does not use. Help from afar is inside. After installing, restart; the till shows a code to type in
  Named Devices. Removing this app puts the normal desktop back.
 C
 cat >"$root/DEBIAN/postinst" <<'P'

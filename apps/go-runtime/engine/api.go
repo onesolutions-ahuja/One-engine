@@ -389,6 +389,8 @@ type Filter struct {
 	// relatedType is the SQL type of a field read through a lookup, set
 	// just before the filter becomes SQL (typeRelatedFilters).
 	relatedType string
+	// related is the object that lookup points at, when it is known.
+	related *nativeObject
 
 	expression       *exprNode
 	expressionObject string

@@ -2,6 +2,28 @@ import {applyFillGradients} from "../smart/shared/fillGradient.mjs";
 import {activePage,shownPages,tabBarLook} from "./multiPageModel.js";
 import {smartIconPaint} from "../smart_icon/iconPaint.js";
 
+/** Work for a moment nobody uses the screen: one piece at a time over the whole page, each after
+ * three seconds without a tap or a key and with no popup open. */
+const QUIET_MS=3000;
+const waiting=[];
+let quietTimer=0,lastUsed=0;
+const useNow=()=>{lastUsed=Date.now();};
+const runQuiet=()=>{
+ quietTimer=0;
+ if(!waiting.length)return;
+ const left=QUIET_MS-(Date.now()-lastUsed);
+ if(left>0||document.visibilityState==="hidden"||document.querySelector("dialog[open]")){quietTimer=setTimeout(runQuiet,Math.max(left,250));return;}
+ const run=waiting.shift();
+ const idle=typeof requestIdleCallback==="function"?requestIdleCallback:work=>setTimeout(work,0);
+ idle(()=>{if(Date.now()-lastUsed<QUIET_MS)waiting.unshift(run);else run();quietTimer=quietTimer||setTimeout(runQuiet,300);},{timeout:1000});
+};
+function whenQuiet(run){
+ if(!lastUsed){lastUsed=Date.now();for(const name of ["pointerdown","keydown"])window.addEventListener(name,useNow,{capture:true,passive:true});}
+ waiting.push(run);
+ quietTimer=quietTimer||setTimeout(runQuiet,300);
+ return ()=>{const at=waiting.indexOf(run);if(at>=0)waiting.splice(at,1);};
+}
+
 /**
  * Smart MultiPage: a card with tabs, like the VBA MultiPage. Each direct child of this
  * component is one page (its own design area; usually a Smart Container). The page key
@@ -16,6 +38,8 @@ import {smartIconPaint} from "../smart_icon/iconPaint.js";
  *  - Tab icons: each page's "Tab icon" (pageIcon); Tab icon colour / Selected tab icon colour
  *    on the MultiPage (blank: grey, and blue on the open tab).
  *  - SCREEN(page, MultiPage, n) opens tab n (the tab's id: data-page-requested on that page).
+ *  - A tab the page can hold still (TabPage in keptTabs.tsx) stays as it is while another is open:
+ *    it gets data-page-hidden and shows again at once. Any other tab is built when it opens.
  *  - Designer: click a tab to open and edit it, double-click to rename; tabs are added from the
  *    MultiPage bar under the canvas (the Page Builder handles these through data-multipage-*).
  */
@@ -42,8 +66,22 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
   if(!mounted.current){mounted.current=true;if(requestKey===firstRequest.current)return;}
   if(requested&&!builder)setPicked(requested.key);
  },[requestKey]);
+ // The page was opened again (it was kept out of sight): on the tab asked for, else its first.
+ const again=pages[0]?.node.props["data-page-again"];
+ const lastAgain=React.useRef(again);
+ React.useLayoutEffect(()=>{if(again!==lastAgain.current){lastAgain.current=again;setPicked(requested?requested.key:null);}},[again]);
  const selected=builder?shown.find(page=>page.selected)?.key:undefined;
  const open=activePage(shown,{picked,active:formulaActive,selected});
+ const visited=React.useRef(new Set());
+ if(open)visited.current.add(open.key);
+ // An app published with Publish GO: its other tabs are built out of sight once the page is quiet,
+ // so the first opening of each is instant too.
+ const [,setReady]=React.useState(0);
+ const unbuilt=builder||globalThis.__go?.keepsReady!==true||!open?[]
+  :shown.filter(page=>typeof page.node.type!=="string"&&!visited.current.has(page.key)).map(page=>page.key);
+ const nextUp=unbuilt[0];
+ React.useEffect(()=>nextUp===undefined?undefined:whenQuiet(()=>{visited.current.add(nextUp);setReady(count=>count+1);}),[nextUp]);
+ const drawn=shown.filter(page=>page===open||!builder&&typeof page.node.type!=="string"&&visited.current.has(page.key));
  const tabBar=p.multiPageTabBar!==false&&p.multiPageTabBar!=="false";
  const style=["Tabs","Pills","Segmented"].includes(p.multiPageTabStyle)?p.multiPageTabStyle:"Segmented";
  const look=tabBarLook(p);
@@ -96,7 +134,8 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
     data-multipage-scroll="1" onClick={()=>scrollTabs(1)}>›</button>}
   </div>}
   <div className="smart-multipage-page" role="tabpanel">
-   {open?open.node:<span className="smart-multipage-empty">{String(p.multiPageEmptyText??"")||
+   {drawn.map(page=>page===open?page.node:React.cloneElement(page.node,{"data-page-hidden":"true"}))}
+   {!open&&<span className="smart-multipage-empty">{String(p.multiPageEmptyText??"")||
     (builder?"Add a tab from the MultiPage bar below":"")}</span>}
   </div>
  </div>;

@@ -1,3 +1,4 @@
+import {useTabGate} from './keptTabs';
 import {useEffect,useMemo,useState} from 'react';
 import type {ObjectMetadata} from '../../metadata/Definitions/metadata';
 import type {PageNamedCollection} from './usePageCollectionFormula';
@@ -133,16 +134,18 @@ export function reportCollection(result:ReportResult):{collection:PageNamedColle
 export function useReportCollection(formula:unknown,currentApp:string,request:Request|null,revision:unknown){
  const reference=useMemo(()=>reportReference(formula,currentApp),[formula,currentApp]);
  const key=reference?reference.app+'.'+reference.name:'';
+ const gate=useTabGate();
  const [state,setState]=useState<{key:string;result:ReportResult|null;error:string}>({key:'',result:null,error:''});
  const [tick,setTick]=useState(0);
  useEffect(()=>{
   if(!key)return;
-  const again=()=>setTick(n=>n+1);
+  const again=()=>{if(!gate?.paused)setTick(n=>n+1);};
   const timer=setInterval(again,60_000);
   const visible=()=>{if(document.visibilityState==='visible')again();};
   document.addEventListener('visibilitychange',visible);
-  return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',visible);};
- },[key]);
+  const stopGate=gate?.subscribe(again); // its tab opened again
+  return ()=>{clearInterval(timer);stopGate?.();document.removeEventListener('visibilitychange',visible);};
+ },[key,gate]);
  useEffect(()=>{
   if(!reference||!request)return;
   let live=true;

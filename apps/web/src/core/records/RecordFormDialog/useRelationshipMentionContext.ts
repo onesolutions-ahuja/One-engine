@@ -34,7 +34,9 @@ function stablePropertiesKey(properties: Readonly<Record<string, unknown>>): str
  */
 export function useRelationshipMentionContext(
   objects: readonly ObjectMetadata[], root: string, recordId: string,
-  properties: Readonly<Record<string, unknown>>, apiRequest: Request, revision = 0
+  properties: Readonly<Record<string, unknown>>, apiRequest: Request, revision = 0,
+  /** The record as an open screen of this session already holds it: shown until the read below answers. */
+  held?: (objectApiName: string, id: string) => DataRecord | undefined
 ): MentionContext {
   const [context, setContext] = useState<MentionContext>(EMPTY_MENTION_CONTEXT);
   // Callers rebuild `properties` on every render. Depending on its identity re-ran this
@@ -43,6 +45,8 @@ export function useRelationshipMentionContext(
   const propertiesKey = useMemo(() => stablePropertiesKey(properties), [properties]);
   const propertiesRef = useRef(properties);
   propertiesRef.current = properties;
+  const heldRef = useRef(held);
+  heldRef.current = held;
   useEffect(() => {
     let active = true;
     const properties = propertiesRef.current;
@@ -56,10 +60,14 @@ export function useRelationshipMentionContext(
         '/records/' + encodeURIComponent(objectApiName) + '/' + encodeURIComponent(id));
       return result.record && result.record.Id === id ? result.record : undefined;
     };
+    let answered = false;
+    const known = heldRef.current?.(root, recordId);
+    if (known) void loadMentionContext(objects, root, known, properties, async (target, id) => heldRef.current?.(target, id))
+      .then(value => { if (active && !answered) setContext(value); }).catch(() => undefined);
     void getRecord(root, recordId)
       .then(record => loadMentionContext(objects, root, record, properties, getRecord))
-      .then(value => { if (active) setContext(value); })
-      .catch(() => { if (active) setContext(EMPTY_MENTION_CONTEXT); });
+      .then(value => { answered = true; if (active) setContext(value); })
+      .catch(() => { answered = true; if (active) setContext(EMPTY_MENTION_CONTEXT); });
     return () => { active = false; };
   }, [objects, root, recordId, propertiesKey, apiRequest, revision]);
   return context;

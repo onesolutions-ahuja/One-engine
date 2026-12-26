@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { KeptAppPages } from '../../pages/PageRuntime/KeptAppPages';
 import WorkspaceFormulaScreen from '../../pages/PageRuntime/WorkspaceFormulaScreen';
 import { isProblemNotice } from './toastTone';
 import SetupLoadingState from './SetupLoadingState';
@@ -277,16 +278,11 @@ export function renderSetupShell(ctx: any) {
           {route.kind === 'route-alias' && <section className="setup-card" role="status">
             {routeAliasError ? <p role="alert">{routeAliasError}</p> : <p>Resolving route alias…</p>}
           </section>}
-          {route.kind === 'app-home' && <LightningAppRuntime appId={route.appId} objects={objects} apps={apps} pages={pages} reports={reports}
-            libraryComponents={libraryComponents} availableFlows={flows.filter((item) => ['Screen Flow', 'In-Screen Flow', 'Autolaunched Flow'].includes(item.flowType))
-              .map(({ id, apiName, label, flowType, status, startConfig, resources }) => ({ id, apiName, label, flowType, status, startConfig, resources }))}
-            formFactor={runtimeFormFactor} profileId={currentProfileId} pageDefinitionCache={pageDefinitionCache.current} onNavigate={navigateRoute}
-            onLaunchFlow={(apiName: string, inputs: Record<string, unknown>,context?:{requestId?:string}) => void runFlow(apiName, inputs,context)} onStandaloneModeChange={setStandalonePageMode} />}
-          {route.kind === 'app-page' && <LightningAppRuntime appId={route.appId} pageApiName={route.pageApiName} objects={objects} apps={apps} pages={pages} reports={reports}
-            libraryComponents={libraryComponents} availableFlows={flows.filter((item) => ['Screen Flow', 'In-Screen Flow', 'Autolaunched Flow'].includes(item.flowType))
-              .map(({ id, apiName, label, flowType, status, startConfig, resources }) => ({ id, apiName, label, flowType, status, startConfig, resources }))}
-            formFactor={runtimeFormFactor} profileId={currentProfileId} pageDefinitionCache={pageDefinitionCache.current} onNavigate={navigateRoute}
-            onLaunchFlow={(apiName: string, inputs: Record<string, unknown>,context?:{requestId?:string}) => void runFlow(apiName, inputs,context)} onStandaloneModeChange={setStandalonePageMode} />}
+          {(route.kind === 'app-home' || route.kind === 'app-page') && <KeptAppPages route={route} onStandaloneModeChange={setStandalonePageMode} flows={flows} onNavigate={navigateRoute} onLaunchFlow={runFlow}
+            render={(shown, {onStandaloneModeChange, availableFlows, onNavigate, onLaunchFlow}) => <LightningAppRuntime key={shown.kind} appId={shown.appId} {...(shown.kind === 'app-page' ? {pageApiName:shown.pageApiName} : {})} objects={objects} apps={apps} pages={pages} reports={reports}
+            libraryComponents={libraryComponents} availableFlows={availableFlows}
+            formFactor={runtimeFormFactor} profileId={currentProfileId} pageDefinitionCache={pageDefinitionCache.current} onNavigate={onNavigate}
+            onLaunchFlow={onLaunchFlow} onStandaloneModeChange={onStandaloneModeChange} />} />}
           {route.kind === 'setup' && workspace === 'home' &&
             <SetupHome onNavigate={openSetupWorkspace} request={apiRequest} onShowShortcuts={()=>setShortcutHelpOpen(true)} onOpenAuditTrail={()=>navigateSetupItem("Audit Trail")} />
           }

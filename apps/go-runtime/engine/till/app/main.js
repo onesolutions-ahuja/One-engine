@@ -55,7 +55,19 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-pinch');
 app.commandLine.appendSwitch('touch-events', 'enabled');
 app.commandLine.appendSwitch('enable-experimental-web-platform-features'); // Web Serial and Web USB on every version
-app.disableHardwareAcceleration(); // till screens: steadier, and fast enough
+// The graphics chip draws the screen: without it the processor paints every picture, and a tap
+// shows several times later. A computer whose chip fails goes back to that by itself, for good.
+const noChip = path.join(app.getPath('userData'), 'no-graphics-chip');
+if (fs.existsSync(noChip)) app.disableHardwareAcceleration();
+else app.commandLine.appendSwitch('ignore-gpu-blocklist');
+let chipFailed = 0;
+app.on('child-process-gone', (_event, gone) => {
+  if (gone.type !== 'GPU' || gone.reason === 'clean-exit' || gone.reason === 'killed') return;
+  console.error('quidtill: the graphics chip stopped:', gone.reason, gone.exitCode);
+  if (++chipFailed < 2 || fs.existsSync(noChip)) return;
+  try { fs.writeFileSync(noChip, new Date().toISOString() + ' ' + gone.reason + '\n'); } catch { return; }
+  app.quit(); // the session opens it again, without the chip
+});
 if (!app.requestSingleInstanceLock()) app.quit();
 
 const mine = (url) => { try { return new URL(url).origin === own; } catch { return false; } };
@@ -214,7 +226,7 @@ async function open() {
     await wait(3000);
     await pairCustomer();
     now = await status();
-    if (!now) continue;
+    if (!now || now.restarting) continue;
     await window.webContents.executeJavaScript('window.__uneOffline=' + (now.online ? 'false' : 'true') +
       ';window.__tillRemote?.(' + (now.remote === true) + ')').catch(() => {});
     // The till's program was updated and brought another window: open again as that one.
@@ -222,11 +234,17 @@ async function open() {
       app.quit(); // the session opens it again
       return;
     }
-    if (seen !== null && now.switched !== seen && Date.now() - lastTouch > 60_000) {
-      seen = now.switched;
-      window.reload();
-    } else if (seen === null) {
-      seen = now.switched;
+    // Another version runs now: open it when nobody is touching the screen; at once when
+    // the page could not open (its server was just starting).
+    const runs = now.stamp ?? now.switched;
+    if (seen === null) seen = runs;
+    else if (runs !== seen) {
+      const stuck = await window.webContents.executeJavaScript("location.pathname.endsWith('/login')").catch(() => true);
+      if (stuck || Date.now() - lastTouch > 60_000) {
+        seen = runs;
+        await window.loadURL(appPage(now.app)).catch(() => {});
+        if (customer && !customer.isDestroyed()) customer.loadURL(displayPage).catch(() => {});
+      }
     }
   }
 }

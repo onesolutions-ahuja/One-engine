@@ -27,7 +27,8 @@ import {SCREEN_MODES} from '../../../../../server/src/expression-engine/screenTa
 import {lockTillScreen} from '../../authentication/TillDevice/tillDevice';
 import {runSequenceFlow} from '../PageRuntime/formulaFlowSequence';
 import {runtimeComponentLabel} from '../PageRuntime/smartComponentLabel';
-import {requestPageMediaAsset} from '../PageRuntime/pageMediaAssetCoalescer';
+import {gatedSubscribe,useTabGate} from '../PageRuntime/keptTabs';
+import {heldPageMediaAsset,requestPageMediaAsset} from '../PageRuntime/pageMediaAssetCoalescer';
 import {withDependentObjects,type PageMutationDetail} from '../PageRuntime/pageMutationScope';
 import {firstShownAs,isOptimisticId} from '../PageRuntime/optimisticIds';
 import {scopedFieldAllows} from '../PageRuntime/fieldScopedRecordFilters';
@@ -98,6 +99,8 @@ type Runtime={compiled:CompiledPage;byId:ReadonlyMap<string,CompiledComponent>;s
  setProperties(name:string,values:Record<string,unknown>):void;
  /** Caption / Disabled / Visible an action set on this component (by id): drawn over its own. */
  heldProperties(componentId:string):Partial<Record<UiProperty,string|boolean>>;
+ /** A record as an open screen of this session holds it, for this component; undefined when none does. */
+ heldRecord(componentId:string,object:string,id:string):Record<string,unknown>|undefined;
  /** What the component worked out itself (Disable when / Show when), for formulas that read it. */
  reportProperties(componentId:string,values:Record<string,unknown>):void;
  sessionId:()=>string;subscribeSession(listener:()=>void):()=>void;
@@ -124,6 +127,16 @@ function keepPointedAt(runtime:Runtime,target:string,rows:readonly Record<string
  }
  for(const id of held.keys()){if(held.size<=POINTED_AT_LIMIT)break;held.delete(id);}
 }
+/** Names and pictures of the rows a list showed, by component and row: a tab opened again draws
+ * them in its first paint (they are read again behind it). */
+const shownBefore=new WeakMap<Runtime,Map<string,Map<string,unknown>>>();
+function mentionValuesOf(runtime:Runtime,componentId:string):Map<string,unknown>{
+ const all=shownBefore.get(runtime)??new Map<string,Map<string,unknown>>();
+ shownBefore.set(runtime,all);
+ const mine=all.get(componentId)??new Map<string,unknown>();
+ all.set(componentId,mine);
+ return mine;
+}
 const sessionStorageKey=(pageSessionKey:string)=>'metadrive-page-session:'+pageSessionKey;
 
 function pageSessionId(pageSessionKey:string,override?:string):string{
@@ -149,6 +162,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
  // The runtime is built again when the page code arrives or metadata reloads:
  // the same page session keeps its state (e.g. what the start action set).
  const carried=useRef<CarriedPageState|null>(null);
+ const pageGate=useTabGate();
  const runtime=useMemo<Runtime>(()=>{
   let sessionId=pageSessionId(pageSessionKey,sessionIdOverride);
   // Opened over a tap that is still saving (Pay): on screen at once, read once that save is done.
@@ -161,6 +175,17 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   const store=createCompiledPageStore(compiled,
    carriedPageState(carried.current,pageSessionKey+'\n'+sessionId,initialState),pageStateDependencies(components));
   carried.current={session:()=>pageSessionKey+'\n'+sessionId,state:store.get};
+  const known=(source:Parameters<typeof lateValuesReady>[0])=>lateValuesReady(source,{till:()=>loadDeviceTill(sendRequest),company:ensureTenantBrand});
+  /** Rows an open screen of this session holds, for these parts of the page: with every number and
+   * yes/no they say anywhere (texts, formulas, actions) - one left out would show a wrong amount. A
+   * text or a link may come with the read behind this. */
+  const rowsHeldFor=(ids:readonly string[],object:string,pairs:Array<[string,unknown]>)=>{
+   if(!code)return null;
+   const said=new Set(compiled.components.filter(item=>ids.includes(item.id)).flatMap(item=>item.searchText.toLowerCase().split(/[^a-z0-9_]+/)));
+   const later=new Set((objects.find(item=>item.apiName===object)?.fields??[])
+    .filter(field=>/^(?:text|long ?text|textarea|url|link|string)/i.test(field.dataType)).map(field=>field.apiName));
+   return code.heldRows(object,pairs,field=>said.has(field.toLowerCase())&&!later.has(field));
+  };
   const sourceLoader=compiledSourceLoader(objects,()=>({sessionId,recordId}),loadFlowScreenRecordPage,
    // Chart groups need the page's server build (published app or Preview); without it: none.
    async(object,body)=>{
@@ -170,9 +195,8 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     if(!answer?.ok||!Array.isArray(answer.groups))throw Error('Server groups are not available');
     return {groups:answer.groups,cut:answer.cut===true};
    },source=>{
-    const known=()=>lateValuesReady(source,{till:()=>loadDeviceTill(sendRequest),company:ensureTenantBrand});
-    return opening?opening.then(known):known();
-   });
+    return opening?opening.then(()=>known(source)):known(source);
+   },(source,pairs)=>known(source)?null:rowsHeldFor(source.components,source.objectApiName,pairs));
   // Local copy: last rows drawn at once on open (per user; session and followed till in the key).
   const localContext=()=>[sessionId,mirrorDeviceKey(),tillDeviceKey()];
   const data=createCompiledDataLayer(compiled,sourceLoader,store.get,objects,
@@ -183,6 +207,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   const code=script?.code&&endpoint?createPageCodeRuntime(script.code,{request,endpoint,
    build:script.app?{buildId:script.app.buildId}:{previewId:script.previewId},
    sessionId:()=>sessionId,state:store.get,page:compiled.apiName,recordId:()=>recordId,company:ensureTenantBrand,live:isLiveConnected,
+   fieldsOf:object=>objects.find(item=>item.apiName===object)?.fields.map(field=>field.apiName),
    local:{key:()=>currentSessionUserId()?'sets|'+compiled.apiName+'|'+fingerprint([script!.code!.recordSets.map((set:{key:string})=>set.key),localContext()]):null,
     read:key=>readLocal(currentSessionUserId(),key),write:(key,value)=>writeLocal(currentSessionUserId(),key,value)},
    // Rows of an Object the page shows now (a product grid): held rows follow them.
@@ -192,6 +217,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     return [...new Set(compiled.dataSources.filter(source=>source.objectApiName===object)
      .flatMap(source=>data.get(source.id).records.map(row=>String(row[field]??''))).filter(Boolean))];
    }}):null;
+  data.prime();
   const stateNames=new Map([...componentInstanceNames(components)].map(([id,name])=>[id,componentStateName(name)]));
   const typing=new Map<string,number>();
   const publish=(name:string,value:ComponentState)=>{
@@ -274,6 +300,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     return sourceLoader.groups(source,store.get(),request);
    },
    pageSessionKey,recordId,ownTaps:newTapLedger(),
+   heldRecord:(componentId:string,object:string,id:string)=>rowsHeldFor([componentId],object,[['Id',id]])?.[0],
    sessionId:()=>sessionId,
    subscribeSession(listener){sessionListeners.add(listener);return ()=>{sessionListeners.delete(listener);};},
    resetSession(next){
@@ -372,15 +399,22 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   // A selling page (a session-scoped cart) tells the server which sale this device is on,
   // so its paired screens show that sale only (held and old sales drop off).
   const sells=sellsBySession(runtime.compiled.dataSources,Boolean(runtime.code?.readsMirror));
+  // A clock on the page (NOW() in a text) goes on by itself, at each new minute.
+  const clocks=runtime.compiled.components.filter(item=>/\bnow\s*\(/i.test(item.searchText)).map(item=>item.id);
+  let clock:number|undefined;
+  const nextMinute=()=>{clock=window.setTimeout(()=>{if(!pageGate?.paused)runtime.code?.tick(clocks);nextMinute();},60_000-Date.now()%60_000+50);};
+  if(clocks.length&&runtime.code)nextMinute();
   const reportSale=()=>{if(sells)void runtime.request('/screens/session',{method:'POST',
    body:JSON.stringify({deviceKey:tillDeviceKey(),sessionId:runtime.sessionId()})}).catch(reportedAs('Page session report failed'));};
   reportSale();
   const unsubscribeSale=runtime.subscribeSession(reportSale);
+  const stopPageGate=pageGate?.subscribe(()=>{if(!pageGate.paused)reportSale();});
   // "Customer display on second screen" On for this device: the till opens it as it loads.
   if(sells)autoOpenCustomerDisplay(runtime.sessionId());
   // Another page drives this one (@Pages.ThisPage.Component.Value = …, @Pages.ThisPage.SubName):
   // from this window, the till that opened it, or (paired screens) the device it follows.
   const takeValue=(message:PageValueMessage)=>{
+   if(pageGate?.paused)return; // kept out of sight: not open
    try{
     if(/^(?:value|text)$/i.test(message.property)){
      const changed=runtime.giveValue(message.component,message.value);
@@ -393,7 +427,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    }catch(error){reportPageError('Value from another page not shown',error);}
   };
   // The page's Public Sub runs on the component that keeps the page code (its action "sub_<Name>").
-  const takeRun=(sub:string)=>{window.dispatchEvent(new CustomEvent(PAGE_RUN_EVENT+':'+runtime.pageSessionKey,{detail:{sub}}));};
+  const takeRun=(sub:string)=>{if(!pageGate?.paused)window.dispatchEvent(new CustomEvent(PAGE_RUN_EVENT+':'+runtime.pageSessionKey,{detail:{sub}}));};
   const stopPageMessages=listenPageMessages(runtime.compiled.apiName,takeValue,takeRun);
   const applyMirrored=mirroredPageApplier(runtime.compiled.apiName,takeValue,takeRun);
   // A customer display follows the Till's sale live: nobody taps the display itself.
@@ -431,31 +465,34 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     return true;
    }:undefined},undefined,undefined,runtime.ownTaps);
   return ()=>{
-   runtime.data.stop();
+   runtime.data.stop();window.clearTimeout(clock);
    stopLive();
    stopBrand();stopPermissionRefresh();stopTill();
    unsubscribeShown.forEach(stop=>stop());
-   stopMirror();stopPageMessages();unsubscribeSale();
+   stopMirror();stopPageMessages();unsubscribeSale();stopPageGate?.();
    unsubscribeState?.();
    window.removeEventListener('metadrive:page-local-state',onState);
    window.removeEventListener('metadrive:page-component-interaction',onInteraction);
    window.removeEventListener('metadrive:page-flow-mutated',onSaved);
    window.removeEventListener('metadrive:page-collection-selected',onSelected);
   };
- },[runtime]);
+ },[runtime,pageGate]);
  return <CompiledRuntimeContext.Provider value={runtime}>{children}</CompiledRuntimeContext.Provider>;
 }
 
 /** Redraw when (and only when) this component's own readers fire. */
 function useComponentState(runtime:Runtime,id:string){
- return useSyncExternalStore(listener=>runtime.store.subscribeComponent(id,listener),runtime.store.get,runtime.store.get);
+ const gate=useTabGate();
+ const subscribe=useCallback((listener:()=>void)=>gatedSubscribe(gate,heard=>runtime.store.subscribeComponent(id,heard),listener),[runtime,id,gate]);
+ return useSyncExternalStore(subscribe,runtime.store.get,runtime.store.get);
 }
 /** A list that does not scroll loads batches by itself up to this many rows. */
 const AUTO_LOAD_ROWS=2000;
 const emptySource={records:[] as Record<string,unknown>[],total:0,loading:false,error:'',hasMore:false,loadingMore:false,predictable:false,version:0};
 function useSourceSnapshot(runtime:Runtime,sourceId:string|undefined){
- return useSyncExternalStore(
-  listener=>sourceId?runtime.data.subscribe(sourceId,listener):()=>{},
+ const gate=useTabGate();
+ const subscribe=useCallback((listener:()=>void)=>sourceId?gatedSubscribe(gate,heard=>runtime.data.subscribe(sourceId,heard),listener,true):()=>{},[runtime,sourceId,gate]);
+ return useSyncExternalStore(subscribe,
   ()=>sourceId?runtime.data.get(sourceId):emptySource,
   ()=>sourceId?runtime.data.get(sourceId):emptySource);
 }
@@ -554,10 +591,13 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  const heldProps=runtime.heldProperties(component.id);
  const reportProperties=useCallback((values:Record<string,unknown>)=>runtime.reportProperties(component.id,values),[runtime,component.id]);
  const source=useSourceSnapshot(runtime,compiled.dataSourceId);
- const sessionId=useSyncExternalStore(runtime.subscribeSession,runtime.sessionId,runtime.sessionId);
+ const gate=useTabGate();
+ const subscribeSession=useCallback((listener:()=>void)=>gatedSubscribe(gate,runtime.subscribeSession,listener),[runtime,gate]);
+ const sessionId=useSyncExternalStore(subscribeSession,runtime.sessionId,runtime.sessionId);
  const [actionError,setActionError]=useState('');
  // Page code: this component's formulas as plain functions; redraw when held rows change.
- const codeVersion=useSyncExternalStore(listener=>runtime.code?runtime.code.subscribe(listener):()=>{},
+ const subscribeCode=useCallback((listener:()=>void)=>runtime.code?gatedSubscribe(gate,runtime.code.subscribe,listener):()=>{},[runtime.code,gate]);
+ const codeVersion=useSyncExternalStore(subscribeCode,
   ()=>runtime.code?.versionFor(component.id)??0,()=>runtime.code?.versionFor(component.id)??0);
  const formulaCode=useMemo(()=>{
   const code=runtime.code;
@@ -586,7 +626,8 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   Object.entries(properties).filter(([,value])=>typeof value==='string'&&value.includes('@'))]),
   [objectApiName,source.records,mentionLookups,properties]);
  const [rowMentions,setRowMentions]=useState<{key:string;rows:Record<string,unknown>[]} |null>(null);
- const lastMentionValues=useRef(new Map<string,unknown>());
+ const lastMentionValues=useRef<Map<string,unknown>>(null!);
+ lastMentionValues.current??=mentionValuesOf(runtime,component.id);
  const [tappedShown,setTappedShown]=useState(0);
  useEffect(()=>{
   let active=true;
@@ -603,21 +644,30 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
    keepPointedAt(runtime,target,rows as Record<string,unknown>[]);
    return rows;
   };
-  // A line just tapped: its product is already on this page (the grid it was tapped on), so its
-  // picture and name show with the line, not after the read below.
-  const tapped=source.records.filter(row=>isOptimisticId(row.Id)&&!lastMentionValues.current.has(String(row.Id)));
-  if(tapped.length){
+  // Rows new on screen (a line just tapped, a tab opened again, another category) whose records
+  // this page already holds: names and pictures show with them, not after the read below.
+  const unknown=source.records.filter(row=>!lastMentionValues.current.has(String(row.Id)));
+  if(unknown.length){
+   const missing=new Set<string>();
    const held=async(target:string,ids:readonly string[])=>{
     const shown=runtime.compiled.dataSources.filter(item=>item.objectApiName===target)
      .flatMap(item=>runtime.data.get(item.id).records).filter(row=>ids.includes(String(row.Id)));
     const have=new Set(shown.map(row=>String(row.Id))),pointed=pointedAt.get(runtime)?.get(target);
-    return [...shown,...ids.filter(id=>!have.has(id)).map(id=>pointed?.get(id)).filter((row):row is Record<string,unknown>=>Boolean(row))];
+    const found=[...shown,...ids.filter(id=>!have.has(id)).map(id=>pointed?.get(id)).filter((row):row is Record<string,unknown>=>Boolean(row))];
+    for(const id of ids)if(!found.some(row=>String(row.Id)===id))missing.add(id);
+    return found;
    };
-   void resolveCollectionMentionRows(runtime.objects,objectApiName,tapped,properties,
+   void resolveCollectionMentionRows(runtime.objects,objectApiName,unknown,properties,
     async(target,id)=>(await held(target,[id]))[0],held).then(rows=>{
      if(!active)return;
-     for(const row of rows)lastMentionValues.current.set(String(row.Id),(row as {__mentionValues?:unknown}).__mentionValues);
-     setTappedShown(count=>count+1);
+     let any=false;
+     for(const row of rows){
+      const id=String(row.Id);
+      // The read below answered first, or a record this row points at is not held here.
+      if(lastMentionValues.current.has(id)||!isOptimisticId(row.Id)&&mentionLookups.some(field=>missing.has(String((row as Record<string,unknown>)[field]??''))))continue;
+      lastMentionValues.current.set(id,(row as {__mentionValues?:unknown}).__mentionValues);any=true;
+     }
+     if(any)setTappedShown(count=>count+1);
     }).catch(()=>undefined);
   }
   void Promise.all(Array.from({length:Math.ceil(source.records.length/100)},(_,i)=>
@@ -625,7 +675,9 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
     properties,getRecord,getRecords))).then(parts=>{
     if(!active)return;
     const rows=parts.flat();
-    lastMentionValues.current=new Map(rows.map(row=>[String(row.Id??''),(row as {__mentionValues?:unknown}).__mentionValues]));
+    const values=lastMentionValues.current;
+    if(values.size>POINTED_AT_LIMIT)values.clear();
+    for(const row of rows)values.set(String(row.Id??''),(row as {__mentionValues?:unknown}).__mentionValues);
     setRowMentions({key:rowMentionKey,rows});
    }).catch(error=>{reportPageError('Row mentions did not load',error);if(active)setRowMentions(null)});
   return()=>{active=false};
@@ -651,7 +703,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  const mentionRoot=runtime.compiled.targetObject||objectApiName;
  const boundRecordId=runtime.recordId||explicitMentionRecordId(properties);
  const mentionContext=useRelationshipMentionContext(runtime.objects,mentionRoot,boundRecordId,
-  properties,runtime.request,source.version);
+  properties,runtime.request,source.version,(object,id)=>runtime.heldRecord(component.id,object,id));
  const resolved=useMemo(()=>{
   const bound=bindPageStateProperties(resolveMentionProperties(properties,mentionContext.records,mentionContext.fields,
    runtime.objects,mentionRoot),state);
@@ -1048,7 +1100,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  // A Formula start runs as page code: it waits until that code has loaded.
  const startKey=pageStartKey(sessionId,actionFlows.start,Boolean(runtime.code||runtime.script));
  useEffect(()=>{
-  if(!startKey||started.current===startKey)return;
+  if(!startKey||started.current===startKey||gate?.paused)return;
   started.current=startKey;
   void actionRef.current({event:'start',value:{}}).catch((error:unknown)=>{reportPageError('Start action failed',error);});
  // The page's start action runs once per page session.
@@ -1057,10 +1109,20 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  const loaded=useRef(false);
  const loadReady=Boolean(actionFlows.pageLoad&&pageStartKey(sessionId,actionFlows.pageLoad,Boolean(runtime.code||runtime.script)));
  useEffect(()=>{
-  if(!loadReady||loaded.current)return;
+  if(!loadReady||loaded.current||gate?.paused)return;
   loaded.current=true;
   void actionRef.current({event:'pageLoad',value:{}}).catch((error:unknown)=>{reportPageError('Page Load failed',error);});
  },[loadReady]);
+ // A tab opened again starts and loads as it did when it was built (its counts and totals are of now).
+ const opened=useRef(()=>{});
+ opened.current=()=>{
+  // Built out of sight and never seen: this is its first opening.
+  if(startKey)started.current=startKey;
+  if(loadReady)loaded.current=true;
+  if(startKey)void actionRef.current({event:'start',value:{}}).catch((error:unknown)=>{reportPageError('Start action failed',error);});
+  if(loadReady)void actionRef.current({event:'pageLoad',value:{}}).catch((error:unknown)=>{reportPageError('Page Load failed',error);});
+ };
+ useEffect(()=>gate?.subscribe(()=>{if(!gate.paused)opened.current();}),[gate]);
  // @Pages.<this page>.SubName from another page or the followed till: the page's Public Sub
  // (kept as action "sub_<Name>" on this component, the one that holds the page code) runs here.
  useEffect(()=>{
@@ -1081,12 +1143,12 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   const id=compiled.dataSourceId;
   // Fresh reads: another device's changes must not wait out the 30 s read cache.
   let last=Date.now();
-  const refresh=()=>{if(document.visibilityState==='visible'){last=Date.now();void runtime.data.reload(id,true);}};
+  const refresh=()=>{if(document.visibilityState==='visible'&&!gate?.paused){last=Date.now();void runtime.data.reload(id,true);}};
   window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
   // Every 5 s only while the live stream is down; with it, saved rows are drawn as they are saved.
   const timer=window.setInterval(()=>{if(timedReadDue(last,isLiveConnected()))refresh();},5000);
   return ()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);};
- },[properties.liveRefreshEnabled,compiled.dataSourceId,runtime]);
+ },[properties.liveRefreshEnabled,compiled.dataSourceId,runtime,gate]);
  // Live Flow refresh: run the configured refresh events on an interval and after saves.
  useEffect(()=>{
   if(properties.liveFlowRefreshEnabled!==true)return;
@@ -1098,7 +1160,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   const interval=Number.isFinite(configured)?Math.max(5000,Math.min(120000,configured)):15000;
   let active=true,working=false;
   const refresh=async()=>{
-   if(!active||working||document.visibilityState!=='visible')return;
+   if(!active||working||gate?.paused||document.visibilityState!=='visible')return;
    working=true;
    try{for(const event of events){if(!active)break;await actionRef.current({event,value:{}});}}
    catch(error){if(active)setActionError(error instanceof Error?error.message:'Unable to refresh this page');}
@@ -1108,7 +1170,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   const onVisible=()=>{if(document.visibilityState==='visible')void refresh();};
   document.addEventListener('visibilitychange',onVisible);
   return ()=>{active=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
- },[properties.liveFlowRefreshEnabled,properties.liveFlowRefreshEvents,properties.liveFlowRefreshIntervalMs]);
+ },[properties.liveFlowRefreshEnabled,properties.liveFlowRefreshEvents,properties.liveFlowRefreshIntervalMs,gate]);
  const records=dataCollectionRows??displayRows;
  const loading=source.loading&&source.version===0||namedSource.loading;
  // Scroll near the end of any list inside this component → load the next 50.
@@ -1165,7 +1227,8 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
    ...(heldProps.Disabled!==undefined?{disabledFormula:''}:{}),
    ...(heldProps.Visible!==undefined?{visibleFormula:heldProps.Visible}:{}),
    onFormulaState:reportProperties,
-   loadAsset:(id:string,width?:number)=>requestPageMediaAsset<{contentType:string;contentBase64:string}>(runtime.request,id,getAccessToken()??'',width),
+   loadAsset:Object.assign((id:string,width?:number)=>requestPageMediaAsset<{contentType:string;contentBase64:string}>(runtime.request,id,getAccessToken()??'',width),
+    {held:(id:string)=>heldPageMediaAsset(runtime.request,id,getAccessToken()??'')}),
    viewRevision:source.version,
    ...(definition.apiName==='smart_spacemap'?{writeMapRecord:async(method:'POST'|'PUT'|'DELETE',id:string|undefined,values?:Record<string,unknown>)=>{
     if(!objectApiName||method!=='POST'&&!id)throw Error('Select an object and record');
@@ -1178,7 +1241,8 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
    loadCompanySettings:()=>runtime.request('/metadata/currencies'),
    uploadImage:(file:File)=>uploadTenantImageFile(file),
    fieldAccess:(objectApi:string)=>loadFieldAccess(runtime.request as never,objectApi),
-   registerRequired:(box:Parameters<typeof registerRequiredBox>[2])=>registerRequiredBox(runtime.pageSessionKey,component.id,box),
+   registerRequired:(box:Parameters<typeof registerRequiredBox>[2])=>registerRequiredBox(runtime.pageSessionKey,component.id,
+    {...box,visible:()=>!gate?.paused&&box.visible()}),
    editingRecord:Boolean(runtime.recordId||runtime.store.get().recordId),
    // Lists run on the server: chart totals per bar, a table's header sort, a calendar's range.
    ...(compiled.dataSourceId&&!dataCollectionRows?{loadGroups:(request:GroupsRequest)=>runtime.groups(compiled.dataSourceId!,request),
@@ -1227,7 +1291,9 @@ export function PageCodeFormulas({componentId,children}:{componentId:string;
  const runtime=useCompiledPageRuntime();
  const code=runtime?.code??null;
  // A value given by an action (`@ThisPage.Total.Value = …`) is shown instead of the label's own.
- useSyncExternalStore(listener=>runtime?runtime.store.subscribeComponent(componentId,listener):()=>{},
+ const gate=useTabGate();
+ const subscribeValue=useCallback((listener:()=>void)=>runtime?gatedSubscribe(gate,heard=>runtime.store.subscribeComponent(componentId,heard),listener):()=>{},[runtime,componentId,gate]);
+ useSyncExternalStore(subscribeValue,
   ()=>runtime?.store.get(),()=>runtime?.store.get());
  const held=runtime?.givenValue(componentId);
  const props=runtime?.heldProperties(componentId)??{};
@@ -1239,7 +1305,8 @@ export function PageCodeFormulas({componentId,children}:{componentId:string;
   ...(props.Visible!==undefined?{visibleFormula:props.Visible}:{}),
   ...uiPropertyProps(props,runtime?.byId.get(componentId)?.libraryApiName??''),
   ...(runtime?{onFormulaState}:{})};
- const version=useSyncExternalStore(listener=>code?code.subscribe(listener):()=>{},
+ const subscribeCode=useCallback((listener:()=>void)=>code?gatedSubscribe(gate,code.subscribe,listener):()=>{},[code,gate]);
+ const version=useSyncExternalStore(subscribeCode,
   ()=>code?.versionFor(componentId)??0,()=>code?.versionFor(componentId)??0);
  const rowObject=runtime?.byId.get(componentId)?.objectApiName??'';
  const formulaCode=useMemo(()=>code?{functions:code.formulasFor(componentId),version,

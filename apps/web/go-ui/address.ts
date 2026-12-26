@@ -46,7 +46,9 @@ window.open=(address,target,features)=>open(address?goAddress(address):address,t
 /** What the GO build writes in place of window.location.pathname, .assign and .replace. */
 declare global{interface Window{__go:{readonly path:string;
  /** Where this app's own files are. */
- readonly files:string;assign(address:string|URL):void;replace(address:string|URL):void;address(address:string|URL):string}}}
-window.__go={get path(){return livePath();},files:base+'/',address:goAddress,
+ readonly files:string;
+ /** Every tab of a page is built, out of sight, once the app has opened (Smart MultiPage). */
+ readonly keepsReady:true;assign(address:string|URL):void;replace(address:string|URL):void;address(address:string|URL):string}}}
+window.__go={get path(){return livePath();},files:base+'/',keepsReady:true,address:goAddress,
  assign:address=>real.assign(leave(address)),
  replace:address=>real.replace(leave(address))};

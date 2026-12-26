@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {createPortal} from 'react-dom';
-import {lockedScreen,type PopupScreen} from './screenFormula';
+import {lockedScreen,samePopup,type PopupScreen} from './screenFormula';
 import {FormulaScreenDialog} from './FormulaScreenDialog';
 import {watchPopupSaves,type PopupSaves} from './popupSaves';
 import {isLiveConnected} from '../PageCompiler/liveChanges';
@@ -13,12 +13,15 @@ type CanvasOf=(page:string)=>{canvasWidth?:number;canvasHeight?:number}|undefine
 export default function WorkspaceFormulaScreen({render,canvasOf}:{render:(request:RenderRequest)=>React.ReactNode;canvasOf?:CanvasOf}){
  // A till locked with SCREEN(page, fullscreen) stays locked after a refresh.
  const [requests,setRequests]=React.useState<Request[]>(()=>{const lock=lockedScreen();return lock?[lock]:[];});
+ const shown=React.useRef<Request[]>(requests);
  /** What each open popup saved (popupSaves.ts). */
  const saves=React.useRef(new Map<string,PopupSaves>());
  React.useEffect(()=>{
   const open=(event:Event)=>{
    const detail=(event as CustomEvent<Request>).detail;
    event.preventDefault();
+   if(shown.current.some(item=>samePopup(item.screen,detail.screen)))return;
+   shown.current=[...shown.current,detail];
    // Watched from before the popup draws, so its page-load saves are counted too.
    if(detail.screen.parentKey&&!detail.screen.print)saves.current.set(detail.screen.instance,watchPopupSaves(detail.screen.instance));
    setRequests(current=>[...current,detail]);
@@ -33,6 +36,7 @@ export default function WorkspaceFormulaScreen({render,canvasOf}:{render:(reques
  return <>{requests.map(request=>{
   const {screen}=request;
   const close=()=>{
+   shown.current=shown.current.filter(item=>item!==request);
    setRequests(current=>current.filter(item=>item!==request));
    if(!screen.parentKey||screen.print)return;
    // The popup saved records under its own page session: the page that opened it (cart totals,

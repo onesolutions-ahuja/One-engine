@@ -7,6 +7,8 @@ import {SCREEN_TAB_EVENT,rememberRequestedTab,showMultiPageTab} from './multiPag
 export type PopupScreen={page:string;sessionId:string;recordId:string;instance:string;inScreen:boolean;
  /** Page session that opened the popup: refreshed when the popup closes. */
  parentKey?:string;print?:boolean;
+ /** The tab it was opened on (MultiPage:n), if any. */
+ tab?:string;
  /** SCREEN(page, fullscreen): covers the screen; only CLOSESCREEN() inside it closes it. */
  locked?:boolean;
  /** SCREEN(page, forced): locked, but shown at popup size (not over the whole screen). */
@@ -73,7 +75,8 @@ export function openScreen(parsed:ScreenTarget,context:PageActionRoutingContext,
   item.apiName===page&&item.pageType==='In-Screen Page'&&item.status==='Active');
  const route=inScreen?null:resolvePageActionRoute({navigationTargetType:'App Page',navigationPageApiName:page},context);
  if(popupMode){
-  const screen:PopupScreen={page,sessionId,recordId,instance:crypto.randomUUID(),inScreen,parentKey,...(mode==='fullscreen'?{locked:true}:mode==='forced'?{locked:true,forced:true}:{})};
+  const screen:PopupScreen={page,sessionId,recordId,instance:crypto.randomUUID(),inScreen,parentKey,
+   ...(parsed.multiPage!==undefined?{tab:parsed.multiPage+':'+(parsed.tab??0)}:{}),...(mode==='fullscreen'?{locked:true}:mode==='forced'?{locked:true,forced:true}:{})};
   // A full-screen lock is remembered on this device until CLOSESCREEN(): refreshing the page opens it again.
   if(screen.locked)rememberLockedScreen(context.currentAppId,screen);
   const handled=!window.dispatchEvent(new CustomEvent('metadrive:open-formula-screen',{
@@ -203,6 +206,10 @@ export function previewPrintTemplate(page:string,recordId:string,parentKey:strin
  });
 }
 
+/** The popup a page asked for again while it is open: a second tap on Pay before the first one's
+ * popup had drawn used to put a second Payment over the first. */
+export const samePopup=(a:PopupScreen,b:PopupScreen):boolean=>!a.print&&!b.print&&a.page===b.page&&a.recordId===b.recordId
+ &&a.parentKey===b.parentKey&&a.sessionId===b.sessionId&&a.tab===b.tab&&Boolean(a.locked)===Boolean(b.locked);
 /** CLOSESCREEN(): closes the formula popup whose runtime instance is parentKey. */
 export function closeFormulaScreen(pageSessionKey:string){
  const handled=!window.dispatchEvent(new CustomEvent('metadrive:close-formula-screen',{

@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import {useTabGate} from './keptTabs';
 
 /**
  * SCREEN(page, MultiPage, n): open tab n (the tab's own id, like an Excel sheet id) of a
@@ -66,6 +67,8 @@ export function showMultiPageTab(page:string,multiPage:string,tab:number,mirror=
  return !window.dispatchEvent(new CustomEvent(SCREEN_TAB_EVENT,{cancelable:true,detail:{page,multiPage,tab,mirror}}));
 }
 const NO_TABS:ScreenTabRequests={};
+/** Not a MultiPage name (it starts with a space): counts how often the page was opened again. */
+export const OPENED_AGAIN=' again';
 /** The tabs SCREEN asked a running page to show: starts from the address and follows showMultiPageTab. */
 export function useScreenTabs(pageApiName:string|undefined):ScreenTabRequests{
  // Read the asked-for tab before the first paint: a popup opened on tab n never shows tab 1 first.
@@ -74,6 +77,12 @@ export function useScreenTabs(pageApiName:string|undefined):ScreenTabRequests{
  // for the new one. Two pages can have a MultiPage of the same name (sign-in and the till page:
  // the till then opened on a tab nobody asked for, when its page was already here).
  const [asked,setAsked]=useState<{page:string|undefined;tabs:ScreenTabRequests}>(first);
+ // A page kept out of sight (KeptAppPages) is not open: SCREEN goes to it like to any other page,
+ // and it opens on the tab asked for, else on its first one, as a page built anew does.
+ const gate=useTabGate();
+ useEffect(()=>gate?.subscribe(()=>{
+  if(!gate.paused&&pageApiName)setAsked({page:pageApiName,tabs:{...requestedTabs(pageApiName),[OPENED_AGAIN]:{tab:0,n:next()}}});
+ }),[gate,pageApiName]);
  useEffect(()=>{
   if(!pageApiName)return;
   if(pageApiName!==first.page)setAsked({page:pageApiName,tabs:requestedTabs(pageApiName)});
@@ -89,17 +98,17 @@ export function useScreenTabs(pageApiName:string|undefined):ScreenTabRequests{
    });
    return true;
   };
-  const onTab=(event:Event)=>{if(take((event as CustomEvent).detail))event.preventDefault();};
+  const onTab=(event:Event)=>{if(!gate?.paused&&take((event as CustomEvent).detail))event.preventDefault();};
   // A window that opened this one (a till and its customer display) can switch it too.
   const onMessage=(event:MessageEvent)=>{
    if(event.origin!==window.location.origin)return;
    const data=event.data as {type?:string}|null;
-   if(data?.type===SCREEN_TAB_EVENT)take(data as never);
+   if(data?.type===SCREEN_TAB_EVENT&&!gate?.paused)take(data as never);
   };
   window.addEventListener(SCREEN_TAB_EVENT,onTab);
   window.addEventListener('message',onMessage);
   return ()=>{window.removeEventListener(SCREEN_TAB_EVENT,onTab);window.removeEventListener('message',onMessage);};
- },[pageApiName]);
+ },[pageApiName,gate]);
  return asked.page===pageApiName?asked.tabs:NO_TABS;
 }
 /** Paired screens: the tabs the followed device asked for, keyed "page|multipage". */

@@ -175,6 +175,23 @@ func (native *nativeObject) fieldExpression(field string) (string, nativeField, 
 	}
 }
 
+// readText is what md_record_field answers for a field of the object's own, for
+// a row of its table under this alias; "" when the function has to be asked.
+func (native *nativeObject) readText(alias, field string) string {
+	if native == nil || native.columns != nil || !nativeTablePattern.MatchString(native.tableName) || !fieldNamePattern.MatchString(field) {
+		return ""
+	}
+	meta, ok := native.fields[field]
+	if !ok || field == "Id" || field == "OwnerId" || field == "RecordTypeId" {
+		return ""
+	}
+	value := fmt.Sprintf(`%s.extras->>'%s'`, alias, field)
+	if meta.columnName != "" {
+		value = fmt.Sprintf(`%s.%q::text`, alias, meta.columnName)
+	}
+	return fmt.Sprintf(`(CASE WHEN '%s' = ANY(%s.present_fields) THEN %s END)`, field, alias, value)
+}
+
 // textExpression reads one field as text, as nativeValueSql(..., true) does.
 func (native *nativeObject) textExpression(field string) (string, bool) {
 	meta, ok := native.fields[field]
@@ -397,6 +414,9 @@ func (core *engineCore) typeRelatedFilters(ctx context.Context, session Session,
 	if err != nil {
 		return nil, err
 	}
+	if native, err := core.nativeMetadata(ctx, session.tenantID, related); err == nil {
+		typed.related = native
+	}
 	if relatedRules != nil && relatedRules.fields[filter.Field] != nil {
 		switch relatedRules.fields[filter.Field].dataType {
 		case "number", "currency", "percent":
@@ -425,10 +445,18 @@ func (native *nativeObject) leafExpression(filter *Filter, builder *sqlBuilder, 
 		// reads with a uuid test: a lookup holding a code instead of
 		// a record id (ProductLocation.Location = "STORE1") reads
 		// as blank, not as a 500 invalid-uuid cast.
-		expression := fmt.Sprintf(
-			"md_record_field(%s, CASE WHEN md_record_field(%s, r.id, %s) ~ '^[0-9a-fA-F-]{36}$' THEN md_record_field(%s, r.id, %s)::uuid END, %s)",
-			builder.bind(tenantID), builder.bind(tenantID), builder.bind(lookup),
-			builder.bind(tenantID), builder.bind(lookup), builder.bind(filter.Field))
+		expression := ""
+		// The same read, written into the statement: the function finds the table and
+		// runs a statement of its own for every row (1.4 s over 360 invoice lines on a till).
+		if link, value := native.readText("nr", lookup), filter.related.readText("rv", filter.Field); link != "" && value != "" {
+			expression = fmt.Sprintf(`(SELECT %s FROM %q rv WHERE rv.tenant_id = %s AND rv.id = CASE WHEN %s ~ '^[0-9a-fA-F-]{36}$' THEN (%s)::uuid END)`,
+				value, filter.related.tableName, builder.bind(tenantID), link, link)
+		} else {
+			expression = fmt.Sprintf(
+				"md_record_field(%s, CASE WHEN md_record_field(%s, r.id, %s) ~ '^[0-9a-fA-F-]{36}$' THEN md_record_field(%s, r.id, %s)::uuid END, %s)",
+				builder.bind(tenantID), builder.bind(tenantID), builder.bind(lookup),
+				builder.bind(tenantID), builder.bind(lookup), builder.bind(filter.Field))
+		}
 		switch filter.relatedType {
 		case "numeric", "boolean", "date", "timestamptz":
 			// Compared as what it is: 10 is more than 9, not less.
@@ -536,21 +564,28 @@ func excelWildcardToLike(pattern string) string {
 // records take a quarter of a second. A type the object does not define is
 // still asked row by row, so the answer is the same.
 func (core *engineCore) recordAccess(ctx context.Context, builder *sqlBuilder, session Session, object string) (string, error) {
+	return core.rowAccess(ctx, session, object, "r", builder.bind(session.tenantID), builder.bind(session.userID), builder.bind)
+}
+
+// rowAccess: recordAccess for the rows under this alias (rel: the records a
+// lookup points at, relatedRecordAccess in record-access-fast.ts). text writes
+// the object's name into the statement.
+func (core *engineCore) rowAccess(ctx context.Context, session Session, object, alias, tenant, user string, text func(any) string) (string, error) {
 	fast, err := core.objectAccessFast(ctx, session.tenantID, session.userID, object)
 	if err != nil {
 		return "", err
 	}
-	tenant, user := builder.bind(session.tenantID), builder.bind(session.userID)
 	if !fast {
-		return fmt.Sprintf(`md_record_access(%s, %s, r.id, 'read')`, tenant, user), nil
+		return fmt.Sprintf(`md_record_access(%s, %s, %s.id, 'read')`, tenant, user, alias), nil
 	}
 	types := fmt.Sprintf(`SELECT k.record_type_id FROM md_object_record_types k WHERE k.tenant_id = %s AND k.object_api = %s`,
-		tenant, builder.bind(object))
+		tenant, text(object))
 	allowed := func(typeID string) string {
-		return fmt.Sprintf(`md_rbac_allowed(%s, %s, 'RecordType:' || %s || '.' || %s, 'read')`, tenant, user, builder.bind(object), typeID)
+		return fmt.Sprintf(`md_rbac_allowed(%s, %s, 'RecordType:' || %s || '.' || %s, 'read')`, tenant, user, text(object), typeID)
 	}
-	return fmt.Sprintf(`(r.record_type_id IS NULL OR r.record_type_id = ANY(ARRAY(%s AND %s))
-  OR (r.record_type_id <> ALL(ARRAY(%s)) AND %s))`, types, allowed("k.record_type_id"), types, allowed("r.record_type_id")), nil
+	row := alias + ".record_type_id"
+	return fmt.Sprintf(`(%s IS NULL OR %s = ANY(ARRAY(%s AND %s))
+  OR (%s <> ALL(ARRAY(%s)) AND %s))`, row, row, types, allowed("k.record_type_id"), row, types, allowed(row)), nil
 }
 
 // objectAccessFast asks the platform fast-path function once for

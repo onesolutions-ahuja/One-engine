@@ -133,7 +133,9 @@ export type SourceLoadResult={records:Record<string,unknown>[];total:number;
  paged:boolean;
  nextCursor?:string};
 export type SourceLoad=((source:CompiledDataSource,state:State,window:{offset:number;limit:number;fresh?:boolean;cursor?:string})=>
- Promise<SourceLoadResult|null>)&{invalidate?(objectApiNames?:readonly string[]):void};
+ Promise<SourceLoadResult|null>)&{invalidate?(objectApiNames?:readonly string[]):void;
+ /** The rows as an open screen already holds them, or null. */
+ held?(source:ViewedSource,state:State):SourceLoadResult|null};
 
 /** Rows per page while scrolling. */
 export const SOURCE_PAGE_SIZE=50;
@@ -152,6 +154,13 @@ const emptySnapshot:SourceSnapshot=Object.freeze({records:[],total:0,loading:tru
 export type LocalCopyOptions={owner():string|undefined;context():unknown;
  read<T>(owner:string|undefined,key:string):Promise<T|undefined>;write(owner:string|undefined,key:string,value:unknown):void;
  fingerprint(value:unknown):string};
+/** All a list's filter can read under this name: a page variable, what was picked in the component
+ * of that name (a category tab, a search box) and a value an action gave it. */
+function stateInput(state:Readonly<Record<string,unknown>>,key:string):unknown{
+ const lower=key.toLowerCase(),picked=(state.collectionSelections??{}) as Record<string,unknown>;
+ return [state,picked].flatMap(from=>Object.keys(from).filter(name=>name.toLowerCase()===lower||name.toLowerCase()==='componentvalues.'+lower)
+  .sort().map(name=>[name,from[name]??null]));
+}
 type Saved={records:Record<string,unknown>[];total:number;hasMore:boolean;predictable:boolean;
  serverFilters?:SourceSnapshot['serverFilters'];relatedFilter?:SourceSnapshot['relatedFilter']};
 
@@ -176,15 +185,34 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
  const unread=new Set<string>();
  /** Not read yet: nothing on screen to refresh. Its first read brings the rows of that moment. */
  const cold=(id:string)=>shownFirst&&unread.has(id);
+ /** Lists on tabs nobody looks at whose rows were changed by a save: read again when their tab
+  * opens. A till page has ~35 of them, and every item rung up used to read them all again. */
+ const stale=new Set<string>();
+ const hidden=(id:string)=>shownFirst&&active&&!((shown.get(id)??0)>0)&&!inFlight.has(id);
  const sameRows=(a:readonly Record<string,unknown>[],b:readonly Record<string,unknown>[]):boolean=>{
   if(a===b)return true;
   if(a.length!==b.length)return false;
   try{return JSON.stringify(a)===JSON.stringify(b);}catch{return false;}
  };
+ /** What each list showed for a choice made before (a category, a search), while the page is open:
+  * going back to it shows its rows at once; they are read again behind it. */
+ const chosen=new Map<string,{id:string;snapshot:SourceSnapshot}>();
+ const CHOSEN_LIMIT=60;
+ const choiceKey=(source:ViewedSource)=>{
+  const state=getState() as Record<string,unknown>;
+  return JSON.stringify([source.id,source.sortField,source.sortDirection,source.rangeFilters,source.stateInputs.map(key=>stateInput(state,key))]);
+ };
+ const forgetChosen=(written?:ReadonlySet<string>)=>{
+  if(!written){chosen.clear();return;}
+  for(const [key,{id}] of chosen){
+   const source=baseSources.get(id)!;
+   if(written.has(source.objectApiName.toLowerCase())||unknownReads(source)||filterHopWritten(source,written))chosen.delete(key);
+  }
+ };
  /** The local-copy key of a source: its definition, the state it reads, session and till. */
  const localKey=(source:CompiledDataSource)=>{
   const state=getState() as Record<string,unknown>;
-  const inputs=source.stateInputs.map(key=>[key,state[key]??state[key.toLowerCase()]??null]);
+  const inputs=source.stateInputs.map(key=>[key,stateInput(state,key)]);
   return 'source|'+compiled.apiName+'|'+source.id+'|'+local!.fingerprint([source,inputs,local!.context()]);
  };
  const publish=(id:string,next:SourceSnapshot,fromLocal=false)=>{
@@ -233,12 +261,13 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
   if(!source)return;
   const request=(requests.get(id)??0)+1;
   requests.set(id,request);
-  unread.delete(id);
+  unread.delete(id);stale.delete(id);
   const previous=snapshots.get(id)??emptySnapshot;
   // Keep showing current rows while the same source refreshes: no blank flash and,
   // unlike before, no redraw of every reader just because a re-read started.
   if(!previous.loading)refreshing.add(id);
   inFlight.add(id);
+  const key=source.stateInputs.length?choiceKey(source):'';
   // A refresh keeps as many rows as the user has already scrolled through.
   const count=source.complete?COMPLETE_SOURCE_LIMIT:Math.max(SOURCE_PAGE_SIZE,previous.records.length);
   try{
@@ -257,6 +286,10 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
      &&JSON.stringify(latest.serverFilters??null)===JSON.stringify(next.serverFilters??null)
      &&JSON.stringify(latest.relatedFilter??null)===JSON.stringify(next.relatedFilter??null))return;
    publish(id,next);
+   if(source.stateInputs.length&&key===choiceKey(source)){
+    chosen.delete(key);chosen.set(key,{id,snapshot:next});
+    if(chosen.size>CHOSEN_LIMIT)chosen.delete(chosen.keys().next().value as string);
+   }
   }catch(error){
    if(requests.get(id)!==request)return;
    refreshing.delete(id);
@@ -330,7 +363,28 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
   for(const filter of sources.get(source.id)?.rangeFilters?.filters??[])dotted(filter.field);
   return [...writtenLower].some(name=>targets.has(name));
  };
- const open=(id:string):Promise<void>=>{void fromLocal(id);return reload(id);};
+ /** The rows an open screen holds, as this list's first snapshot. */
+ const heldSnapshot=(id:string):SourceSnapshot|null=>{
+  const source=sources.get(id),now=snapshots.get(id);
+  if(!source||now&&!now.loading)return null;
+  try{
+   const held=load.held?.(source,getState());
+   return held?{records:held.records,total:held.total,loading:false,loadingMore:false,error:'',hasMore:false,
+    serverFilters:held.serverFilters,predictable:held.predictable,version:(now?.version??0)+1}:null;
+  }catch{return null;}
+ };
+ const open=(id:string):Promise<void>=>{
+  const held=heldSnapshot(id);
+  if(held)publish(id,held,true);
+  else void fromLocal(id);
+  return reload(id);
+ };
+ /** Its rows may have changed: read now when it is on screen, else when its tab opens. */
+ const refresh=(id:string,fresh:boolean):Promise<void>=>{
+  if(!hidden(id))return reload(id,fresh);
+  stale.add(id);
+  return Promise.resolve();
+ };
  /** The lists on hidden tabs, one at a time, only while nothing on screen is being read: a tab
   * opened later has its rows ready, as before. */
  const readHidden=(wait=HIDDEN_LIST_WAIT_MS)=>{
@@ -355,16 +409,20 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
     shown.set(id,(shown.get(id)??0)+1);
     // A tab opened (or a component drawn after the page started): its list is read now.
     if(active&&cold(id)&&sources.has(id)){void open(id);readHidden();}
+    // Its rows of before show at once, and are read again now.
+    else if(active&&stale.has(id))void reload(id,true);
    }
    return ()=>{
     set.delete(listener);
     if(!watching)shown.set(id,Math.max(0,(shown.get(id)??0)-1));
    };
   },
+  /** Before the page's first paint: the lists an open screen already holds (Pay over the till). */
+  prime(){for(const id of sources.keys()){const held=heldSnapshot(id);if(held)snapshots.set(id,held);}},
   /** Load every source once, in parallel. `shownFirst`: the lists on screen now, the others when
    * their component is drawn or, one at a time, once the screen has its rows. */
   start(options:{shownFirst?:boolean}={}):Promise<void>{
-   shownFirst=options.shownFirst===true;active=true;
+   shownFirst=options.shownFirst===true;active=true;stale.clear();chosen.clear();
    const now=[...sources.keys()].filter(id=>!shownFirst||(shown.get(id)??0)>0);
    // A new page session starts the hidden lists again too: rows of the old one are not kept.
    for(const id of sources.keys())if(!now.includes(id)){
@@ -396,8 +454,16 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
   /** Only sources whose filter reads a changed state key reload. */
   stateChanged(keys:readonly string[]):Promise<void>{
    const changed=new Set(keys.map(key=>key.toLowerCase()));
-   return Promise.all(compiled.dataSources.filter(source=>!cold(source.id)&&source.stateInputs.some(key=>changed.has(key.toLowerCase())))
-    .map(source=>reload(source.id))).then(()=>undefined);
+   const due=compiled.dataSources.filter(source=>!cold(source.id)&&source.stateInputs.some(key=>changed.has(key.toLowerCase())));
+   const later=due.filter(source=>hidden(source.id));
+   // On a tab nobody looks at: other rows than it had, read when the tab opens or the screen is quiet.
+   for(const {id} of later){unread.add(id);stale.delete(id);snapshots.delete(id);requests.set(id,(requests.get(id)??0)+1);}
+   if(later.length)readHidden();
+   return Promise.all(due.filter(source=>!later.includes(source)).map(source=>{
+    const known=chosen.get(choiceKey(sources.get(source.id)!)),current=snapshots.get(source.id);
+    if(known&&known.snapshot!==current)publish(source.id,{...known.snapshot,version:(current?.version??0)+1});
+    return reload(source.id);
+   })).then(()=>undefined);
   },
   /** A save (or a prediction of one): patch rows in place when exact, else reload only readers. */
   saved(detail:PageMutationDetail):Promise<void>{
@@ -407,6 +473,7 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    const work:Promise<void>[]=[];
    // A new or deleted parent (a cart) is rediscovered on the next read.
    if(!detail.optimistic)load.invalidate?.(written);
+   forgetChosen(written&&new Set(written.map(name=>name.toLowerCase())));
    // This window saved these records: their live echo needs no second read here.
    // (Not for rows another screen saved: their next change must still be drawn here.)
    if(!detail.optimistic&&!detail.live&&detail.recordChanges)noteOwnWrites(detail.recordChanges.map(change=>change.record?.Id));
@@ -433,15 +500,15 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
     // filter that hops through a lookup (@Product.Category.Name — renaming
     // the Category moves products in or out of the list).
     const hop=Boolean(written)&&filterHopWritten(source,writtenLower);
-    if(hop&&!detail.optimistic){work.push(reload(source.id,Boolean(detail.live)));continue;}
+    if(hop&&!detail.optimistic){work.push(refresh(source.id,Boolean(detail.live)));continue;}
     if(written&&!written.includes(source.objectApiName)){
      if((unknownReads(source)||hop)&&!detail.optimistic)
-      work.push(reload(source.id,Boolean(detail.live)));
+      work.push(refresh(source.id,Boolean(detail.live)));
      continue;
     }
     // Reads only a roll-up parent of what was saved: re-read it after the real save.
     if(own&&written&&!readsObject(source,own)){
-     if(!detail.optimistic)work.push(reload(source.id,Boolean(detail.live)));
+     if(!detail.optimistic)work.push(refresh(source.id,Boolean(detail.live)));
      continue;
     }
     const current=snapshots.get(source.id);
@@ -458,7 +525,7 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
     // A prediction still shows at once; the real save that follows puts it in its place.
     const sortField=sources.get(source.id)?.sortField;
     if(patched&&!detail.optimistic&&sortField&&movesInSort(current!.records,patched.records,sortField)){
-     work.push(reload(source.id,Boolean(detail.live)));
+     work.push(refresh(source.id,Boolean(detail.live)));
      continue;
     }
     if(patched){
@@ -469,7 +536,7 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
     }
     // A prediction the list cannot show exactly is skipped; the real save follows.
     if(detail.optimistic)continue;
-    work.push(reload(source.id,Boolean(detail.live)));
+    work.push(refresh(source.id,Boolean(detail.live)));
    }
    return Promise.all(work).then(()=>undefined);
   },
@@ -487,6 +554,7 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    const written=withDependentObjects([change.object],objects)??[change.object];
    const writtenLower=new Set(written.map(name=>name.toLowerCase()));
    load.invalidate?.(written);
+   forgetChosen(writtenLower);
    for(const source of compiled.dataSources){
     if(cold(source.id))continue;
     // Same rule as saved(): a change to another Object a display formula
@@ -501,7 +569,7 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
     const current=snapshots.get(source.id);
     const fullyLoaded=Boolean(current&&!current.loading&&!current.hasMore&&current.records.length===current.total);
     if(exact&&ownObject&&!unknown&&!hop&&fullyLoaded&&!current!.records.some(row=>changed.has(String(row.Id))))continue;
-    work.push(reload(source.id,true));
+    work.push(refresh(source.id,true));
    }
    return Promise.all(work).then(()=>undefined);
   },

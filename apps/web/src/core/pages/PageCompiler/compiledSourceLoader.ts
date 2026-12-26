@@ -4,7 +4,7 @@ import {pageComponentRecordQuery,filterPageComponentRecords,pageComponentRelated
  type PageQueryFilter} from '../PageRuntime/pageComponentBindings';
 import {filterRelatedRecords} from '../PageRuntime/filterRelatedRecords.mjs';
 import type {CompiledDataSource} from './compilePage';
-import type {SourceLoad} from './compiledPageStore';
+import type {SourceLoad,SourceLoadResult} from './compiledPageStore';
 import {EMPTY_FILTER_VALUE} from '../PageRuntime/recordFilterFormula';
 import {followsMirroredSale} from './mirrorLiveRefresh';
 
@@ -52,7 +52,9 @@ export function withRangeFilters<F extends ServerFilter>(filters:ReadonlyArray<F
 export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:()=>{sessionId:string;recordId?:string},
  loadPage:RecordPageLoader,loadGroups?:GroupsLoader|null,
  /** What the list's filter reads and is not here yet (lateSignInValues.ts). */
- ready?:(source:CompiledDataSource)=>Promise<void>|undefined):SourceLoad&{invalidate(objectApiNames?:readonly string[]):void;
+ ready?:(source:CompiledDataSource)=>Promise<void>|undefined,
+ /** All rows of an Object with these values, when an open screen holds them (pageCodeRuntime heldRows). */
+ heldRows?:(source:CompiledDataSource,pairs:Array<[string,unknown]>)=>Record<string,unknown>[]|null):SourceLoad&{held(source:ViewedSource,state:State):SourceLoadResult|null;invalidate(objectApiNames?:readonly string[]):void;
  search(source:CompiledDataSource,state:State,term:string):Promise<Record<string,unknown>[]>;
  groups(source:ViewedSource,state:State,request:GroupsRequest):Promise<GroupsAnswer>}{
  const sessionParents=new Map<string,{parents:string[];scope:Scope}>();
@@ -146,6 +148,17 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
    relatedFilter:related.filter?{...related.filter,...(related.parent?{parent:related.parent}:{})}:undefined,paged,
    predictable:predictable(query)&&!source.rangeFilters?.filters.length};
  };
+ /** The list as another open screen's rows answer it (Pay over the till: the open sale), so it is
+  * right in the first paint; it is read as ever behind that. */
+ const held=(source:ViewedSource,state:State):SourceLoadResult|null=>{
+  if(!heldRows||source.scope.kind!=='none'||source.sortField||source.rangeFilters?.filters.length)return null;
+  const {sessionId,recordId}=context();
+  const fields=objects.find(object=>object.apiName===source.objectApiName)?.fields??[];
+  const query=pageComponentRecordQuery(source.filters,fields,{pageState:state,sessionId,recordId},source.filterLogic,source.filterFormula);
+  if(query.blocked||!query.filters?.length||!predictable(query)||query.filters.some(filter=>filter.operator!=='eq'||typeof filter.value!=='string'))return null;
+  const rows=heldRows(source,query.filters.map(filter=>[filter.field,filter.value]));
+  return rows&&rows.length<=50?{records:rows,total:rows.length,serverFilters:query.filters,paged:true,predictable:true}:null;
+ };
  // A chart's totals per bar over ALL rows the list matches (same filters, parent scope and
  // record access), by the database. Throws when that is not possible (no server route, or a
  // filter only the browser can run): the chart then groups its loaded rows instead.
@@ -186,7 +199,7 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
    filter:related.filter??query.filter,filters:query.filters,filterLogic:query.filterLogic});
   return page.records;
  };
- return Object.assign(load,{search,groups,invalidate(objectApiNames?:readonly string[]){
+ return Object.assign(load,{search,groups,held,invalidate(objectApiNames?:readonly string[]){
   for(const [key,entry] of sessionParents)
    if(!objectApiNames||entry.parents.some(name=>objectApiNames.includes(name)))sessionParents.delete(key);
  }});

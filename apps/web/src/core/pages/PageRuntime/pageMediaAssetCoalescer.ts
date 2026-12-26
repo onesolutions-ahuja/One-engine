@@ -36,6 +36,15 @@ const releaseLater=(value:unknown)=>{
   setTimeout(()=>URL.revokeObjectURL(url),60_000);
 };
 const blobTtlMs=10*60_000;
+/** The picture as this page already holds it (any width): drawn at once, a sharper copy follows. */
+export function heldPageMediaAsset(request:Request,id:string,authorizationIdentity:string):string{
+ if(!authorizationIdentity)return '';
+ const start=mediaGeneration+'|'+authorizationIdentity+'|'+id;
+ let url='';
+ for(const [key,asset] of settled.get(request)??[])
+  if((key===start||key.startsWith(start+'|w'))&&asset.expiresAt>Date.now())url=String((asset.value as {url?:unknown}).url??'');
+ return url;
+}
 export function invalidatePageMediaAssets():void {mediaGeneration++;}
 /** `width` (optional): the drawn width in device pixels; the server sends a smaller copy. */
 export function requestPageMediaAsset<T>(

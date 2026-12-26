@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/onesolutions-ahuja/One-engine/apps/go-runtime/tillline"
@@ -135,6 +136,7 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 		idemMu:              &sync.Mutex{},
 		nativeMeta:          &sync.Map{},
 		decisions:           &sync.Map{},
+		decisionRounds:      &atomic.Int64{},
 		deviceTills:         &deviceTills{},
 		live:                newLiveHub(),
 		pendingMu:           &sync.Mutex{},
@@ -154,6 +156,7 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 		contextSelections:   map[string]string{},
 		orchestrationStage:  map[string]*orchestrationStageState{},
 	}
+	core.live.rights = core.forgetDecisions
 	if core.httpClient == nil {
 		core.httpClient = &http.Client{
 			Timeout: 30 * time.Second,
@@ -282,6 +285,8 @@ type engineCore struct {
 	idemMu     *sync.Mutex
 	nativeMeta *sync.Map // tenant/object -> *nativeObject
 	decisions  *sync.Map // tenant/user/resource/action -> cachedDecision
+	// How many times the decisions were forgotten (permissions.go).
+	decisionRounds *atomic.Int64
 	// Which till each device is, for a few seconds (devicetill.go).
 	deviceTills *deviceTills
 	// ownTill (a till app): the Named Device this computer was linked to.

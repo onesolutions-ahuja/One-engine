@@ -986,6 +986,33 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    await until(new RegExp('event: change\\ndata: [^\\n]*'+saved.body.id));
    const change=JSON.parse(/event: change\ndata: (.*)/.exec(text)![1]!);
    assert.deepEqual([change.object,change.operation,change.count],['Basket','INSERT'.toLowerCase(),1]);
+   // The saved row comes with it, as the main server reads it for this person.
+   const page=await ask(mainBase,'GET','/api/records/Basket?limit=5&filters='+encodeURIComponent(JSON.stringify([{field:'Id',operator:'in',value:[saved.body.id]}])));
+   assert.deepEqual(change.rows,page.body.records);
+   stop.abort();
+  });
+  await t.test('a tap reaches this login\'s other screens before it is saved, then its answer; nobody else\'s',async()=>{
+   const stop=new AbortController(),device='screen-key-0123456789';
+   const listen=async(as:string)=>{
+    const stream=await fetch(goBase+'/api/go/ui/live-changes',{headers:{authorization:'Bearer '+as},signal:stop.signal});
+    const reader=stream.body!.pipeThrough(new TextDecoderStream()).getReader(),heard={text:''};
+    void (async()=>{for(;;){const part=await reader.read();if(part.done)return;heard.text+=part.value;}})().catch(()=>undefined);
+    for(const end=Date.now()+5000;!heard.text.includes('event: ready');)assert.ok(await new Promise(done=>setTimeout(()=>done(Date.now()<end),50)));
+    return heard;
+   };
+   const mine=await listen(token),theirs=await listen(viewer);
+   const wait=async(pattern:RegExp)=>{for(const end=Date.now()+5000;;){const hit=pattern.exec(mine.text);if(hit)return hit;assert.ok(await new Promise(done=>setTimeout(()=>done(Date.now()<end),20)),String(pattern)+mine.text);}};
+   const sale=tap('Add',ids.Tea,'Item');
+   const guess=[{objectApiName:'Basket',operation:'create',record:{Id:'00000000-0000-4000-8000-00000abc0001',Name:'Guess'}}];
+   const answer=await ask(goBase,'POST','/api/go/ui'+at+'/page-code/execute',{buildId,key:'Wrong:click',live:{batch:'0a0b0c0d',changes:guess},request:{sessionId:'s1',deviceKey:device,event:{}}});
+   // A tap the page does not know is not saved, and nothing is shown of it.
+   assert.ok(!answer.body.ok);assert.ok(!mine.text.includes('0a0b0c0d'));
+   const known=await ask(goBase,'POST','/api/go/ui'+at+'/page-code/execute',{...sale,live:{batch:'0a0b0c0e',changes:guess},request:{...sale.request,deviceKey:device}});
+   const preview=JSON.parse((await wait(/event: preview\ndata: (.*)/))[1]!),settled=JSON.parse((await wait(/event: settled\ndata: (.*)/))[1]!);
+   assert.deepEqual(preview,{batch:'0a0b0c0e',device,session:SESSION,changes:guess});
+   assert.deepEqual([settled.batch,settled.ok,settled.device,settled.session],['0a0b0c0e',true,device,SESSION]);
+   assert.deepEqual(settled.changes,known.body.changes);
+   assert.ok(!theirs.text.includes('0a0b0c0e'));
    stop.abort();
   });
   await t.test('the app opens from its folder',async()=>{

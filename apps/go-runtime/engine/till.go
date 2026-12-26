@@ -135,6 +135,8 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 	server.till = till
 	server.core.ownTill = till.thisTill
 	server.core.till = till
+	// Rights are kept until they change (permissions.go): hear of it from the start.
+	server.core.live.listen(server.database, server.core.pollerStop)
 	go till.run(ctx)
 	go till.updateLoop(ctx)
 	return nil
@@ -615,7 +617,7 @@ ON CONFLICT (%s) DO UPDATE SET next_value = GREATEST(%q.next_value, EXCLUDED.nex
 	}
 	// What was worked out from the old rights and fields.
 	till.core.nativeMeta.Clear()
-	till.core.decisions.Clear()
+	till.core.forgetDecisions()
 	for _, table := range answer.Tables {
 		if tables[table.Name].counter == "" && table.Name != "md_tenant_media_assets" {
 			till.setupChanged(ctx)
@@ -687,6 +689,10 @@ UNION SELECT x::text FROM till_push p, unnest(p.record_ids) x WHERE p.record_ids
 	if len(taken) == 0 {
 		return nil
 	}
+	same, err := heldAlready(ctx, tx, tables)
+	if err != nil {
+		return err
+	}
 	objects := map[string][]string{}
 	keep := func(table, key string) (json.RawMessage, error) {
 		kept := []json.RawMessage{}
@@ -700,7 +706,7 @@ UNION SELECT x::text FROM till_push p, unnest(p.record_ids) x WHERE p.record_ids
 				continue
 			}
 			kept = append(kept, row)
-			if table == "md_records" {
+			if table == "md_records" && !same[id] {
 				object, _ := record["object_api"].(string)
 				objects[object] = append(objects[object], id)
 			}
@@ -738,7 +744,8 @@ UNION SELECT x::text FROM till_push p, unnest(p.record_ids) x WHERE p.record_ids
 			return err
 		}
 	}
-	// Open screens read again, as they do after a save anywhere else.
+	// Open screens read again, as they do after a save anywhere else. Not for
+	// what they show already: every sale made here comes back once it is sent.
 	for object, changed := range objects {
 		if _, err := tx.exec(ctx, `
 SELECT pg_notify('md_live_changes', json_build_object('k', 'record', 't', (SELECT id FROM md_tenants),
@@ -747,6 +754,88 @@ SELECT pg_notify('md_live_changes', json_build_object('k', 'record', 't', (SELEC
 		}
 	}
 	return nil
+}
+
+// heldAlready: the records among these that this till has just so already, but
+// for the time of the change. A sale made here comes back from the platform a
+// few seconds later (more than once: its lines, its total, the stock), and the
+// screens must not read everything again each time.
+func heldAlready(ctx context.Context, tx querier, tables map[string][]json.RawMessage) (map[string]bool, error) {
+	same := map[string]bool{}
+	equal := func(table, sql string) (map[string]bool, error) {
+		encoded, err := json.Marshal(tables[table])
+		if err != nil {
+			return nil, err
+		}
+		rows, err := tx.query(ctx, sql, string(encoded))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", table, err)
+		}
+		found := map[string]bool{}
+		for _, row := range rows {
+			found[rowString(row, "id")] = true
+		}
+		return found, nil
+	}
+	if len(tables["md_records"]) == 0 {
+		return same, nil
+	}
+	same, err := equal("md_records", `
+SELECT t.id::text AS id FROM jsonb_populate_recordset(NULL::md_records, $1::jsonb) n JOIN md_records t ON t.tenant_id = n.tenant_id AND t.id = n.id
+WHERE to_jsonb(t) - 'updated_at' = to_jsonb(n) - 'updated_at'`)
+	if err != nil {
+		return nil, err
+	}
+	idsOf := func(table, key string) map[string]bool {
+		ids := map[string]bool{}
+		for _, row := range tables[table] {
+			var record map[string]json.RawMessage
+			var id string
+			if json.Unmarshal(row, &record) == nil && json.Unmarshal(record[key], &id) == nil {
+				ids[id] = true
+			}
+		}
+		return ids
+	}
+	for table := range tables {
+		if !nativeTablePattern.MatchString(table) || len(tables[table]) == 0 {
+			continue
+		}
+		kept, err := equal(table, fmt.Sprintf(`
+SELECT t.id::text AS id FROM jsonb_populate_recordset(NULL::%q, $1::jsonb) n JOIN %q t ON t.tenant_id = n.tenant_id AND t.id = n.id
+WHERE to_jsonb(t) - 'updated_at' = to_jsonb(n) - 'updated_at'`, table, table))
+		if err != nil {
+			return nil, err
+		}
+		for id := range idsOf(table, "id") {
+			if !kept[id] {
+				delete(same, id)
+			}
+		}
+	}
+	// The picked values of a multi-select are kept beside the record.
+	ids := make([]string, 0, len(same))
+	for id := range same {
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return same, nil
+	}
+	encoded, err := json.Marshal(append([]json.RawMessage{}, tables["md_record_multi_values"]...))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.query(ctx, `
+WITH n AS (SELECT record_id, field_api, value, sort_order FROM jsonb_populate_recordset(NULL::md_record_multi_values, $1::jsonb) WHERE tenant_id = (SELECT id FROM md_tenants) AND record_id = ANY($2::uuid[])),
+t AS (SELECT record_id, field_api, value, sort_order FROM md_record_multi_values WHERE tenant_id = (SELECT id FROM md_tenants) AND record_id = ANY($2::uuid[]))
+SELECT record_id::text AS id FROM ((SELECT * FROM n EXCEPT SELECT * FROM t) UNION (SELECT * FROM t EXCEPT SELECT * FROM n)) changed`, string(encoded), ids)
+	if err != nil {
+		return nil, fmt.Errorf("md_record_multi_values: %w", err)
+	}
+	for _, row := range rows {
+		delete(same, rowString(row, "id"))
+	}
+	return same, nil
 }
 
 // ---- what was saved here ----

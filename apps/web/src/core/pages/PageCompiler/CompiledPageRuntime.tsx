@@ -109,6 +109,21 @@ type Runtime={compiled:CompiledPage;byId:ReadonlyMap<string,CompiledComponent>;s
 const CompiledRuntimeContext=createContext<Runtime|null>(null);
 export const useCompiledPageRuntime=()=>useContext(CompiledRuntimeContext);
 const compiledOrigin='compiled-runtime';
+/** Records the rows on this page point at (the products of a grid of stock rows), as last read,
+ * by Object and Id: a line just tapped shows its picture at once from here, then is read as ever. */
+const pointedAt=new WeakMap<Runtime,Map<string,Map<string,Record<string,unknown>>>>();
+const POINTED_AT_LIMIT=2000;
+function keepPointedAt(runtime:Runtime,target:string,rows:readonly Record<string,unknown>[]):void{
+ const all=pointedAt.get(runtime)??new Map<string,Map<string,Record<string,unknown>>>();
+ pointedAt.set(runtime,all);
+ const held=all.get(target)??new Map<string,Record<string,unknown>>();
+ all.set(target,held);
+ for(const row of rows){
+  const id=String(row.Id??'');
+  if(id)held.set(id,row);
+ }
+ for(const id of held.keys()){if(held.size<=POINTED_AT_LIMIT)break;held.delete(id);}
+}
 const sessionStorageKey=(pageSessionKey:string)=>'metadrive-page-session:'+pageSessionKey;
 
 function pageSessionId(pageSessionKey:string,override?:string):string{
@@ -583,14 +598,21 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
     '/records/'+encodeURIComponent(target)+'/'+encodeURIComponent(id));
    return result.record?.Id===id?result.record:undefined;
   };
-  const getRecords=async(target:string,ids:readonly string[])=>
-   (await loadFlowScreenRecordPage(target,{limit:100,filters:[{field:'Id',operator:'in',value:[...ids]}]})).records;
+  const getRecords=async(target:string,ids:readonly string[])=>{
+   const rows=(await loadFlowScreenRecordPage(target,{limit:100,filters:[{field:'Id',operator:'in',value:[...ids]}]})).records;
+   keepPointedAt(runtime,target,rows as Record<string,unknown>[]);
+   return rows;
+  };
   // A line just tapped: its product is already on this page (the grid it was tapped on), so its
   // picture and name show with the line, not after the read below.
   const tapped=source.records.filter(row=>isOptimisticId(row.Id)&&!lastMentionValues.current.has(String(row.Id)));
   if(tapped.length){
-   const held=async(target:string,ids:readonly string[])=>runtime.compiled.dataSources.filter(item=>item.objectApiName===target)
-    .flatMap(item=>runtime.data.get(item.id).records).filter(row=>ids.includes(String(row.Id)));
+   const held=async(target:string,ids:readonly string[])=>{
+    const shown=runtime.compiled.dataSources.filter(item=>item.objectApiName===target)
+     .flatMap(item=>runtime.data.get(item.id).records).filter(row=>ids.includes(String(row.Id)));
+    const have=new Set(shown.map(row=>String(row.Id))),pointed=pointedAt.get(runtime)?.get(target);
+    return [...shown,...ids.filter(id=>!have.has(id)).map(id=>pointed?.get(id)).filter((row):row is Record<string,unknown>=>Boolean(row))];
+   };
    void resolveCollectionMentionRows(runtime.objects,objectApiName,tapped,properties,
     async(target,id)=>(await held(target,[id]))[0],held).then(rows=>{
      if(!active)return;

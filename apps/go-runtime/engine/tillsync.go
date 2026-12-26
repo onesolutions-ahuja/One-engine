@@ -589,6 +589,15 @@ type setupHashes struct {
 var tillSetupHashes sync.Map // tenant -> setupHashes: many tills ask, one works it out
 const tillSetupFor = 4 * time.Second
 
+// tillSetupChanged: when a company's rights or pages last changed. Hashes worked
+// out before that say nothing: the till that was woken for it must get it now.
+var tillSetupChanged sync.Map // tenant -> time.Time
+
+func (held setupHashes) current(tenantID string) bool {
+	changed, ok := tillSetupChanged.Load(tenantID)
+	return time.Since(held.at) < tillSetupFor && (!ok || held.at.After(changed.(time.Time)))
+}
+
 func (core *engineCore) setupHashes(ctx context.Context, tx querier, tenantID string) (map[string]string, error) {
 	parts := []string{}
 	for _, table := range tillSetupTables {
@@ -630,7 +639,7 @@ func (core *engineCore) tillSetup(ctx context.Context, link tillLink, request *h
 		}
 		return true
 	}
-	if held, ok := tillSetupHashes.Load(link.tenantID); ok && time.Since(held.(setupHashes).at) < tillSetupFor && same(held.(setupHashes).hashes) {
+	if held, ok := tillSetupHashes.Load(link.tenantID); ok && held.(setupHashes).current(link.tenantID) && same(held.(setupHashes).hashes) {
 		return map[string]any{"tables": changed}, nil
 	}
 	err := readOnlySnapshot(ctx, core.database, func(tx querier) error {

@@ -176,7 +176,8 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const own=await start(database,{TILL_PLATFORM:platform,TILL_TOKEN:token,...env}),pool=new Pool({connectionString:address(database)});
    pools.push(pool);
    const status=async()=>(await fetch(own.base+'/api/go/till-sync/status')).json() as Promise<Any>;
-   const synced=async(what:string)=>{const from=Date.now();return until(what,async()=>{const now=await status();last=JSON.stringify(now);return now.online&&now.waiting===0&&Date.parse(now.lastSync)>from+50&&now;});};
+   // A quiet till waits up to 25 s on the line: it is woken, as a save on it would.
+   const synced=async(what:string)=>{const from=Date.now();await new Promise(done=>setTimeout(done,60));await pool.query("SELECT pg_notify('md_live_changes','{}')");return until(what,async()=>{const now=await status();last=JSON.stringify(now);return now.online&&now.waiting===0&&Date.parse(now.lastSync)>from+50&&now;});};
    await synced('the first copy');
    const token2=await signIn(pool,owner.id);
    return {...own,pool,status,synced,token:token2,call:(method:string,path:string,body?:unknown,as=token2)=>ask(own.base,as,method,'/api/go/ui'+path,body)};
@@ -477,6 +478,19 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const sold=await ask(linked.base,cashierP,'POST','/api/go/ui/records/Sale',{Name:'Heard at once'});
    assert.equal(sold.status<300,true,JSON.stringify(sold.body));
    await hear('"object":"Sale"');
+   // The saved row comes with it: the screen reads nothing again.
+   assert.match(heard,/"rows":\[\{[^\]]*Heard at once/);
+   // The same sale comes back from the platform once it is sent. It is what the till has
+   // already, so the screens are not told a second time (they flickered).
+   const soldId=String(sold.body.record?.Id??sold.body.id),events=()=>heard.split('event: change').slice(1).filter(part=>part.includes(soldId)).length;
+   await until('the sale is sent',async()=>(await values(db.pool as never,'Sale',soldId))?.Name==='Heard at once',10_000);
+   await new Promise(done=>setTimeout(done,3000));
+   const later=await ask(linked.base,cashierP,'POST','/api/go/ui/records/Sale',{Name:'Heard after'});
+   await hear(String(later.body.record?.Id??later.body.id));
+   assert.equal(events(),1,heard);
+   // What the platform itself changes is still told.
+   await records.update(tenant,owner.id,'Sale',soldId,{Name:'Changed there'} as never);
+   await hear('Changed there');
    stop.abort();
   });
   const sha=(text:string)=>createHash('sha256').update(text).digest('hex');

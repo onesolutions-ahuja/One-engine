@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"regexp"
 	"sync"
 	"time"
 )
@@ -31,13 +32,83 @@ type liveEvent struct {
 	ids       []string
 	count     int
 	operation string
+	// A tap passed on to this login's other screens (relay): never stored.
+	relay  string // "preview" or "settled"
+	userID string
+	tap    liveTap
+}
+
+// liveTap is a tap's predicted record changes, then its answer, in the words
+// of the main server (LiveRelay in live-changes.ts).
+type liveTap struct {
+	Batch   string          `json:"batch"`
+	OK      *bool           `json:"ok,omitempty"`
+	Device  string          `json:"device,omitempty"`
+	Session string          `json:"session,omitempty"`
+	Changes []liveTapChange `json:"changes"`
+}
+
+type liveTapChange struct {
+	Object    string `json:"objectApiName"`
+	Operation string `json:"operation"`
+	Record    Record `json:"record"`
+}
+
+const (
+	liveTapBytes   = 65536 // a bigger one is not passed on: the saved rows still go
+	liveTapChanges = 100
+	liveRowIDs     = 40 // rows go with a change up to this many
+)
+
+var liveBatchPattern = regexp.MustCompile(`^[0-9a-f]{8}$`)
+
+// readLiveTap reads the "live" part of a save: the tap's name and, on the
+// first send, what it predicts. Anything else gives no relay; the save goes on.
+func readLiveTap(raw json.RawMessage) (batch string, changes []liveTapChange) {
+	var body struct {
+		Batch   string          `json:"batch"`
+		Changes json.RawMessage `json:"changes"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &body) != nil || !liveBatchPattern.MatchString(body.Batch) {
+		return "", nil
+	}
+	if len(body.Changes) > liveTapBytes || len(body.Changes) == 0 || json.Unmarshal(body.Changes, &changes) != nil {
+		return body.Batch, nil
+	}
+	return body.Batch, checkedTapChanges(changes)
+}
+
+// checkedTapChanges: each an object, an operation and a row with an Id, or none.
+func checkedTapChanges(changes []liveTapChange) []liveTapChange {
+	if len(changes) > liveTapChanges {
+		return nil
+	}
+	for _, change := range changes {
+		id, _ := change.Record["Id"].(string)
+		if id == "" || !uiNamePattern.MatchString(change.Object) ||
+			change.Operation != "create" && change.Operation != "update" && change.Operation != "delete" {
+			return nil
+		}
+	}
+	return changes
+}
+
+// relay passes a tap on to this login's other open screens at once (a customer
+// display shows it as fast as the till), before anything is saved. The stream
+// leaves out what the login may not read.
+func (hub *liveHub) relay(session Session, kind string, tap liveTap) {
+	if tap.Changes == nil {
+		tap.Changes = []liveTapChange{}
+	}
+	hub.add(liveEvent{tenantID: session.tenantID, userID: session.userID, relay: kind, tap: tap})
 }
 
 type liveHub struct {
 	mu      sync.Mutex
 	started bool
 	number  int64
-	lost    int64 // everything up to here may have been missed
+	lost    int64  // everything up to here may have been missed
+	rights  func() // someone's rights may have changed
 	events  []liveEvent
 	wake    chan struct{}
 }
@@ -66,6 +137,13 @@ func (hub *liveHub) miss() {
 	close(hub.wake)
 	hub.wake = make(chan struct{})
 	hub.mu.Unlock()
+	hub.rightsChanged()
+}
+
+func (hub *liveHub) rightsChanged() {
+	if hub.rights != nil {
+		hub.rights()
+	}
 }
 
 type liveAnswer struct {
@@ -91,7 +169,7 @@ func (hub *liveHub) since(number int64, tenantID, client string) (liveAnswer, <-
 	}
 	objects, screens := map[string]bool{}, map[string]bool{}
 	for _, event := range hub.events {
-		if event.setup || event.number <= number || event.tenantID != tenantID || (client != "" && event.client == client) {
+		if event.setup || event.relay != "" || event.number <= number || event.tenantID != tenantID || (client != "" && event.client == client) {
 			continue
 		}
 		objects[event.object], screens[event.screen] = true, true
@@ -108,7 +186,7 @@ func (hub *liveHub) changedFor(number int64, tenantID string) (changed bool, now
 		return number > 0, hub.number, hub.wake
 	}
 	for _, event := range hub.events {
-		if event.number > number && event.tenantID == tenantID {
+		if event.relay == "" && event.number > number && event.tenantID == tenantID {
 			return true, hub.number, hub.wake
 		}
 	}
@@ -150,11 +228,16 @@ func (hub *liveHub) take(payload string) {
 	}
 	switch notice.Kind {
 	case "record":
+		if notice.Object == "StaffMember" { // their permission set
+			hub.rightsChanged()
+		}
 		hub.add(liveEvent{tenantID: notice.Tenant, object: notice.Object, client: notice.Client,
 			ids: notice.IDs, count: notice.Count, operation: notice.Op})
 	case "screen":
 		hub.add(liveEvent{tenantID: notice.Tenant, screen: notice.Device})
 	case "rbac", "page":
+		tillSetupChanged.Store(notice.Tenant, time.Now())
+		hub.rightsChanged()
 		hub.add(liveEvent{tenantID: notice.Tenant, setup: true})
 	}
 }

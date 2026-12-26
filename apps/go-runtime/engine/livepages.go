@@ -325,6 +325,7 @@ type liveCall struct {
 	ShownOnly  bool              `json:"shownOnly"`
 	Aggregates []json.RawMessage `json:"aggregates"`
 	Items      []json.RawMessage `json:"items"`
+	Live       json.RawMessage   `json:"live"`
 }
 
 // liveCallOf reads the call and finds the page's code; code is nil when the
@@ -582,6 +583,33 @@ func (server *Server) liveExecute(request *http.Request, session Session) (any, 
 	if !known || action.Main {
 		return mainAnswer, nil
 	}
+	// The tap goes to this login's other screens now, before the save, and
+	// its answer replaces it there.
+	batch, predicted := readLiveTap(call.Live)
+	from := liveTap{Batch: batch, Changes: predicted}
+	if deviceKeyPattern.MatchString(call.Request.DeviceKey) {
+		from.Device = call.Request.DeviceKey
+	}
+	if len(call.Request.SessionID) <= 80 {
+		from.Session = call.Request.SessionID
+	}
+	if len(predicted) > 0 {
+		server.core.live.relay(session, "preview", from)
+	}
+	settled := false
+	settle := func(ok bool, changes []liveTapChange) {
+		if batch != "" && !settled {
+			settled = true
+			from.OK, from.Changes = &ok, changes
+			server.core.live.relay(session, "settled", from)
+		}
+	}
+	asksDevice := false
+	defer func() {
+		if !asksDevice {
+			settle(false, nil) // nothing was saved: it is taken back
+		}
+	}()
 	ctx := withRequestCache(request.Context())
 	live := newLivePage(code, call.Request)
 	values, err := server.liveValues(ctx, request, session, call.Request)
@@ -597,6 +625,7 @@ func (server *Server) liveExecute(request *http.Request, session Session) (any, 
 		return failed(liveErrorText(err)), nil
 	}
 	if result.Needs != nil {
+		asksDevice = true // not an answer yet: the page sends the action again
 		answer := failed("")
 		delete(answer, "error")
 		name, args := "LOCATION", []any{}
@@ -607,6 +636,7 @@ func (server *Server) liveExecute(request *http.Request, session Session) (any, 
 		return answer, nil
 	}
 	changes := server.uiChanges(ctx, session, result.Written)
+	settle(true, tapChangesOf(changes))
 	sets := map[string]any{}
 	if len(changes) > 0 {
 		// Not the records the shown rows point at: the page keeps those current from what was saved.
@@ -622,6 +652,17 @@ func (server *Server) liveExecute(request *http.Request, session Session) (any, 
 		answer["error"] = strings.Join(result.Warnings, "; ")
 	}
 	return answer, nil
+}
+
+// tapChangesOf: the saved rows for the other screens; copies, as this answer
+// is still being written.
+func tapChangesOf(changes []any) []liveTapChange {
+	encoded, err := json.Marshal(changes)
+	var rows []liveTapChange
+	if err != nil || len(encoded) > liveTapBytes || json.Unmarshal(encoded, &rows) != nil {
+		return nil
+	}
+	return checkedTapChanges(rows)
 }
 
 // liveErrorText is why an action stopped, in the words the live UI shows. What

@@ -30,12 +30,38 @@ type permissionService struct {
 // are cached for two seconds per tenant/user/resource/action, so a
 // permission change takes at most two seconds to bite. Errors are
 // never cached: missing platform functions fail closed every time.
+//
+// A till keeps them longer: its rights change only when the platform
+// sends new ones (takeSetup) or a Staff Member changes, and both forget
+// every answer at once. A sale asks for the same dozen rights at each tap.
 type cachedDecision struct {
 	allowed bool
 	expires time.Time
+	round   int64
 }
 
-const decisionCacheTTL = 2 * time.Second
+const (
+	decisionCacheTTL     = 2 * time.Second
+	tillDecisionCacheTTL = 5 * time.Minute // a right that ends at a set time ends within this
+)
+
+// decisionRound goes up each time the answers are forgotten. An answer worked
+// out before that moment is not kept after it.
+func (core *engineCore) decisionRound() int64 {
+	if core.decisionRounds == nil {
+		return 0
+	}
+	return core.decisionRounds.Load()
+}
+
+func (core *engineCore) forgetDecisions() {
+	if core.decisionRounds != nil {
+		core.decisionRounds.Add(1)
+	}
+	if core.decisions != nil {
+		core.decisions.Clear()
+	}
+}
 
 func (core *engineCore) cachedDecision(key string) (bool, bool) {
 	if core.decisions == nil {
@@ -46,18 +72,23 @@ func (core *engineCore) cachedDecision(key string) (bool, bool) {
 		return false, false
 	}
 	decision := value.(cachedDecision)
-	if time.Now().After(decision.expires) {
+	if decision.round != core.decisionRound() || time.Now().After(decision.expires) {
 		core.decisions.Delete(key)
 		return false, false
 	}
 	return decision.allowed, true
 }
 
-func (core *engineCore) storeDecision(key string, allowed bool) {
+// storeDecision keeps an answer; round is decisionRound from before it was asked.
+func (core *engineCore) storeDecision(key string, allowed bool, round int64) {
 	if core.decisions == nil {
 		return
 	}
-	core.decisions.Store(key, cachedDecision{allowed: allowed, expires: time.Now().Add(decisionCacheTTL)})
+	keep := decisionCacheTTL
+	if core.till != nil {
+		keep = tillDecisionCacheTTL
+	}
+	core.decisions.Store(key, cachedDecision{allowed: allowed, expires: time.Now().Add(keep), round: round})
 }
 
 func (service *permissionService) Allowed(ctx context.Context, session Session, resource string, action PermissionAction) (bool, error) {
@@ -113,6 +144,7 @@ func (service *permissionService) AllowedMany(ctx context.Context, session Sessi
 			staffJoin = `
 CROSS JOIN (SELECT md_staff_permission_set($1, $5::uuid) AS permission_set) st`
 		}
+		round := service.core.decisionRound()
 		rows, err := service.core.querierFor(ctx).query(ctx, `
 SELECT q.ordinal::integer AS ordinal,
   (d.allow_granted OR COALESCE(o.allow_granted, false))`+staffCheck+` AS allow_granted,
@@ -137,7 +169,7 @@ ORDER BY q.ordinal`, arguments...)
 				answers[check] = false
 			}
 			key := session.tenantID + "/" + session.userID + "/" + session.staffID + "/" + check.Resource + "/" + string(check.Action)
-			service.core.storeDecision(key, answers[check])
+			service.core.storeDecision(key, answers[check], round)
 		}
 		return answers, nil
 	}

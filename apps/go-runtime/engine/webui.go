@@ -754,6 +754,17 @@ func (server *Server) uiLive(writer http.ResponseWriter, request *http.Request, 
 	}
 	token := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
 	readable, readAt := map[string]bool{}, time.Now()
+	mayRead := func(object string) bool {
+		allowed, known := readable[object]
+		if !known {
+			var err error
+			if allowed, err = server.services.Permissions.Allowed(request.Context(), session, object, PermissionRead); err != nil {
+				return false
+			}
+			readable[object] = allowed
+		}
+		return allowed
+	}
 	beat := time.NewTicker(uiHeartbeat)
 	defer beat.Stop()
 	for {
@@ -766,24 +777,41 @@ func (server *Server) uiLive(writer http.ResponseWriter, request *http.Request, 
 			readable, readAt = map[string]bool{}, time.Now()
 		}
 		for _, event := range events {
+			if event.relay != "" {
+				// A tap on this login's other screen, as it was made; screens
+				// know their own by its name.
+				if event.userID != session.userID {
+					continue
+				}
+				tap := event.tap
+				tap.Changes = []liveTapChange{}
+				for _, change := range event.tap.Changes {
+					if mayRead(change.Object) {
+						tap.Changes = append(tap.Changes, change)
+					}
+				}
+				if event.relay == "preview" && len(tap.Changes) == 0 {
+					continue
+				}
+				encoded, err := json.Marshal(tap)
+				if err == nil && !send("event: "+event.relay+"\ndata: "+string(encoded)+"\n\n") {
+					return
+				}
+				continue
+			}
 			if event.object == "" {
 				continue
 			}
-			allowed, known := readable[event.object]
-			if !known {
-				var err error
-				if allowed, err = server.services.Permissions.Allowed(request.Context(), session, event.object, PermissionRead); err != nil {
-					continue
-				}
-				readable[event.object] = allowed
-			}
-			if !allowed {
+			if !mayRead(event.object) {
 				continue
 			}
 			change := map[string]any{"object": event.object, "ids": append([]string{}, event.ids...),
 				"count": event.count, "operation": event.operation}
 			if event.client != "" {
 				change["client"] = event.client
+			}
+			if rows, ok := server.liveRows(request.Context(), session, event); ok {
+				change["rows"] = rows
 			}
 			encoded, _ := json.Marshal(change)
 			if !send("event: change\ndata: " + string(encoded) + "\n\n") {
@@ -804,6 +832,27 @@ func (server *Server) uiLive(writer http.ResponseWriter, request *http.Request, 
 			}
 		}
 	}
+}
+
+// liveRows: the saved rows as this person may see them, so the page puts them
+// in place and reads nothing again. An id left out was deleted or is not
+// theirs to see. Not for deletes and bulk saves.
+func (server *Server) liveRows(ctx context.Context, session Session, event liveEvent) ([]Record, bool) {
+	if event.operation == "delete" || len(event.ids) == 0 || len(event.ids) > liveRowIDs || event.count > len(event.ids) {
+		return nil, false
+	}
+	rows := make([]Record, 0, len(event.ids))
+	for _, id := range event.ids {
+		record, err := server.services.Records.Get(ctx, session, event.object, id)
+		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrPermissionDenied) {
+			continue
+		}
+		if err != nil || server.uiRecords(ctx, session, event.object, record) != nil {
+			return nil, false // the page reads them itself
+		}
+		rows = append(rows, record)
+	}
+	return rows, true
 }
 
 // --- after the tap ---

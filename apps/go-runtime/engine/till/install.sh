@@ -772,7 +772,9 @@ cmd_doctor(){
   if systemctl is-active -q postgresql; then ok "database is running"; else bad "database is not running: sudo systemctl restart postgresql"; fi
   if pgrep -u "$KIOSK" -f "$OPT/electron/quidtill" >/dev/null; then ok "till window is open"; else bad "till window is not open: sudo quidtill restart"; fi
   if ip route | grep -q '^default'; then ok "network connected"; else bad "no network: check the cable or Wi-Fi (the till still sells)"; fi
-  if curl -fsS -m 10 -o /dev/null "$(envval TILL_PLATFORM)/api/go/till-sync/status"; then ok "platform answers"; else bad "platform does not answer (the till still sells)"; fi
+  # As the till's own programs: IPv4 first. Some shop lines drop IPv6 now and then.
+  if curl -4 -fsS -m 10 -o /dev/null "$(envval TILL_PLATFORM)/api/go/till-sync/status" 2>/dev/null ||
+    curl -fsS -m 10 -o /dev/null "$(envval TILL_PLATFORM)/api/go/till-sync/status"; then ok "platform answers"; else bad "platform does not answer (the till still sells)"; fi
   if [ "$(till_status | jq -r .blocked 2>/dev/null)" = true ]; then bad "this till is blocked in Named Devices"; fi
   if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]; then ok "clock is right"; else bad "clock not synced (a wrong clock breaks sign-in)"; fi
   local use; use=$(df --output=pcent / | tail -1 | tr -dc 0-9)

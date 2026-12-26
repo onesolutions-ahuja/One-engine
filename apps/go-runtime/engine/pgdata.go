@@ -560,6 +560,7 @@ func (core *engineCore) objectAccessFast(ctx context.Context, tenantID, userID, 
 	if fast, ok := core.cachedDecision(key); ok {
 		return fast, nil
 	}
+	round := core.decisionRound()
 	rows, err := core.querierFor(ctx).query(ctx,
 		`SELECT md_object_access_fast($1, $2, $3, 'read') AS fast`, tenantID, userID, object)
 	if err != nil {
@@ -569,7 +570,7 @@ func (core *engineCore) objectAccessFast(ctx context.Context, tenantID, userID, 
 		return false, nil
 	}
 	fast, _ := rows[0]["fast"].(bool)
-	core.storeDecision(key, fast)
+	core.storeDecision(key, fast, round)
 	return fast, nil
 }
 

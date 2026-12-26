@@ -10,6 +10,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +33,7 @@ const usage = `tillhelp list                     every till, and whether it can 
 tillhelp check <till>             check everything on it
 tillhelp logs <till>              the last lines of its programs
 tillhelp photo <till> [file.png]  a picture of its screen
+tillhelp tap <till> <x> <y>       a tap on it, as a finger: the place in the photo, in dots
 tillhelp view <till>              its screen, live (open the address shown in a VNC viewer)
 tillhelp open <till>              a terminal on it, with all rights
 tillhelp run <till> <command>     one command on it
@@ -39,7 +42,40 @@ tillhelp reboot <till>            restart the computer
 tillhelp update <till> <file.deb> put a new till file on it
 
 <till> is its name, or company/name when two have the same.
-The key is ~/.ssh/quidtill (or TILLHELP_KEY), the platform https://unesolutions.co.uk (or TILLHELP_PLATFORM).`
+With a help code (Named Devices, Get help) in TILLHELP_CODE only that till is there, for a day, and no key is needed.
+Else the key is ~/.ssh/quidtill (or TILLHELP_KEY). The platform is https://unesolutions.co.uk (or TILLHELP_PLATFORM).`
+
+// codeKey: the key in a help code (TILLHELP_CODE). Only the ssh program needs it
+// as a file; that file goes when this program ends.
+var codeKey ed25519.PrivateKey
+
+func useCode() {
+	code := os.Getenv("TILLHELP_CODE")
+	if code == "" {
+		return
+	}
+	key, err := tillline.ParseCode(code)
+	if err != nil {
+		fail("%v", err)
+	}
+	codeKey = key
+}
+
+func codeFile() string {
+	dir, err := os.MkdirTemp("", "tillhelp")
+	if err != nil {
+		fail("%v", err)
+	}
+	done = func() { os.RemoveAll(dir) }
+	file := filepath.Join(dir, "key")
+	if err := os.WriteFile(file, tillline.PrivateKeyFile(codeKey), 0o600); err != nil {
+		fail("%v", err)
+	}
+	return file
+}
+
+// done: the program's end, whichever way.
+var done = func() {}
 
 type till struct {
 	Till    string     `json:"till"`
@@ -55,6 +91,7 @@ var client = &http.Client{Transport: tillline.Transport()}
 
 func fail(format string, values ...any) {
 	fmt.Fprintf(os.Stderr, "tillhelp: "+format+"\n", values...)
+	done()
 	os.Exit(1)
 }
 
@@ -66,6 +103,9 @@ func platform() string {
 }
 
 func keyFile() string {
+	if codeKey != nil {
+		return codeFile()
+	}
 	if file := os.Getenv("TILLHELP_KEY"); file != "" {
 		return file
 	}
@@ -89,13 +129,15 @@ func folder() string {
 }
 
 func ask(action, id string, answer any) error {
-	content, err := os.ReadFile(keyFile())
-	if err != nil {
-		return fmt.Errorf("no key: %w", err)
-	}
-	key, err := tillline.ParsePrivateKey(content)
-	if err != nil {
-		return err
+	key := codeKey
+	if key == nil {
+		content, err := os.ReadFile(keyFile())
+		if err != nil {
+			return fmt.Errorf("no key: %w", err)
+		}
+		if key, err = tillline.ParsePrivateKey(content); err != nil {
+			return err
+		}
 	}
 	address, err := url.Parse(platform())
 	if err != nil {
@@ -136,7 +178,8 @@ func tills() []till {
 	if err := ask("list", "", &answer); err != nil {
 		fmt.Fprintf(os.Stderr, "tillhelp: %v\n", err)
 		content, readErr := os.ReadFile(kept)
-		if readErr != nil || json.Unmarshal(content, &answer.Tills) != nil {
+		if codeKey != nil || readErr != nil || json.Unmarshal(content, &answer.Tills) != nil {
+			done()
 			os.Exit(1)
 		}
 		fmt.Fprintln(os.Stderr, "tillhelp: using the list from last time")
@@ -145,7 +188,7 @@ func tills() []till {
 		}
 		return answer.Tills
 	}
-	if content, err := json.Marshal(answer.Tills); err == nil {
+	if content, err := json.Marshal(answer.Tills); err == nil && codeKey == nil {
 		_ = os.WriteFile(kept, content, 0o600)
 	}
 	return answer.Tills
@@ -209,6 +252,7 @@ func ssh(item till, extra []string, command ...string) *exec.Cmd {
 func finish(program *exec.Cmd) {
 	if err := program.Run(); err != nil {
 		if ended, ok := err.(*exec.ExitError); ok {
+			done()
 			os.Exit(ended.ExitCode())
 		}
 		fail("%v", err)
@@ -227,6 +271,8 @@ func main() {
 		fmt.Println(usage)
 		return
 	}
+	useCode()
+	defer func() { done() }()
 	what := arguments[0]
 	if what == "list" {
 		for _, item := range tills() {
@@ -289,6 +335,16 @@ func main() {
 			fail("%v", err)
 		}
 		fmt.Println(target)
+	case "tap":
+		if len(arguments) < 4 {
+			fail("where? tillhelp tap <till> <x> <y>")
+		}
+		x, errX := strconv.Atoi(arguments[2])
+		y, errY := strconv.Atoi(arguments[3])
+		if errX != nil || errY != nil || x < 0 || y < 0 {
+			fail("two numbers, as in the photo")
+		}
+		finish(ssh(choose(arguments[1]), nil, fmt.Sprintf("sudo quidtill tap %d %d", x, y)))
 	case "update":
 		if len(arguments) < 3 {
 			fail("which file?")
@@ -303,6 +359,7 @@ func main() {
 		finish(program)
 	default:
 		fmt.Println(usage)
+		done()
 		os.Exit(1)
 	}
 }

@@ -53,6 +53,31 @@ check "with the key help gets in, with all rights and no password" test "$(help 
 check "only as the helper" test "$(WHO=quidtill help id -u 2>/dev/null)" = ""
 check "not from the shop's network, even with the key" test "$(AT=$(hostname -I | cut -d' ' -f1) help id -u 2>/dev/null)" = ""
 check "no password is asked for" bash -c "ssh -p 2222 -o PreferredAuthentications=password,keyboard-interactive -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null tillhelp@127.0.0.1 true </dev/null 2>&1 | grep 'Permission denied (publickey)'"
+# A help code: this computer plays the platform, which says yes to one key only.
+ssh-keygen -q -t ed25519 -N '' -f /tmp/coded
+cat >/tmp/platform.py <<PY
+import http.server, json
+yes = " ".join(open("/tmp/coded.pub").read().split()[:2])
+class Platform(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != "/api/go/till-line/key":
+            self.send_error(404); return
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
+        body = json.dumps({"allowed": self.path == "/api/go/till-line/key" and self.headers["Authorization"] == "Till T" and asked.get("key") == yes}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", 9), Platform).serve_forever()
+PY
+printf '{"token":"T","app":"x"}' >/tmp/till.key; install -o quidtill -m 600 /tmp/till.key /var/lib/quidtill/till.key.test
+check "with no platform a help code opens nothing" bash -c "! ssh -i /tmp/coded -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null tillhelp@127.0.0.1 true"
+mv /var/lib/quidtill/till.key.test /var/lib/quidtill/till.key
+python3 /tmp/platform.py & playing=$!
+sleep 1
+check "a help code the platform knows opens the till" test "$(KEY=/tmp/coded help sudo -n id -u)" = 0
+kill "$playing" 2>/dev/null || true
+check "and when it has ended it opens nothing" test "$(KEY=/tmp/coded help id -u 2>/dev/null)" = ""
+rm -f /var/lib/quidtill/till.key
+check "a tap says so when there is no touch panel" bash -c "/usr/lib/quidtill/till-touch 0.5 0.5 2>&1 | grep 'no touch panel'"
 check "the help line runs" within 20 systemctl is-active quidtill-line.service
 check "the private network runs, and waits to be linked" within 30 bash -c "/usr/lib/quidtill/tailscale --socket=/run/quidtill-net/socket status --json | jq -e '.BackendState==\"NeedsLogin\"'"
 check "joining waits quietly" systemctl is-active quidtill-join.service

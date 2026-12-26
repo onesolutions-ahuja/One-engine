@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +23,8 @@ import (
 
 // Help for a till from anywhere, with nothing for the shop to do. Two ways,
 // each a service of its own on the till, both to the till's own SSH, which
-// only a key in tillline/support.keys opens:
+// opens with a key in tillline/support.keys, or with the help code that a
+// manager of the shop made in Named Devices: for that one till, for a day:
 //
 //	the private network  Tailscale. A linked till asks here for a key to join
 //	                     it; the platform makes one that works once.
@@ -39,6 +41,8 @@ func (server *Server) tillHelpRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+tillline.Path+"/wait", server.requireTill(func(ctx context.Context, link tillLink, _ *http.Request) (any, error) {
 		return server.lines.Wait(ctx, tillLineName(link)), nil
 	}))
+	mux.HandleFunc("POST "+tillline.Path+"/key", server.requireTill(server.core.tillHelpKey))
+	mux.HandleFunc("POST /api/go/till-sync/help", server.requireSession(server.handleTillHelpCode))
 	mux.HandleFunc("POST /api/go/till-sync/net", server.requireTill(server.core.tillNetKey))
 	mux.HandleFunc("POST "+tillline.Path+"/list", server.handleTillHelpList)
 	mux.HandleFunc("POST "+tillline.Path+"/open", server.handleTillHelpOpen)
@@ -46,20 +50,171 @@ func (server *Server) tillHelpRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+tillline.Path+"/{line}/up", server.lines.Up)
 }
 
-// helper: who asks has a support key.
-func (server *Server) helper(request *http.Request, action string) (tillline.Signed, error) {
+const tillHelpDDL = `
+CREATE TABLE IF NOT EXISTS go_till_help (
+  public_key text PRIMARY KEY,
+  tenant_id uuid NOT NULL,
+  till_id uuid NOT NULL,
+  created_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  ended_at timestamptz
+)`
+
+const tillHelpHours = 24
+
+var tillHelpOnce sync.Map
+
+func (core *engineCore) ensureTillHelp(ctx context.Context) error {
+	if err := core.ensureTillTables(ctx); err != nil {
+		return err
+	}
+	if _, done := tillHelpOnce.Load(core.database); done {
+		return nil
+	}
+	if _, err := core.database.exec(ctx, tillHelpDDL); err != nil {
+		return err
+	}
+	tillHelpOnce.Store(core.database, true)
+	return nil
+}
+
+// tillHelpCode: the till a help code is for, while it counts; nil: no such code.
+type tillHelpCode struct {
+	link  tillLink
+	by    string
+	until time.Time
+}
+
+func (core *engineCore) tillHelpCode(ctx context.Context, key ed25519.PublicKey) (*tillHelpCode, error) {
+	if len(key) != ed25519.PublicKeySize {
+		return nil, nil
+	}
+	rows, err := core.database.query(ctx, `
+SELECT h.tenant_id::text AS tenant, h.till_id::text AS till, h.created_by::text AS person, h.expires_at
+FROM go_till_help h JOIN go_till_links l ON l.tenant_id = h.tenant_id AND l.till_id = h.till_id AND l.blocked_at IS NULL
+WHERE h.public_key = $1 AND h.ended_at IS NULL AND h.expires_at > now()`, tillline.KeyLine(key))
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	until, _ := rows[0]["expires_at"].(time.Time)
+	return &tillHelpCode{link: tillLink{tenantID: rowString(rows[0], "tenant"), tillID: rowString(rows[0], "till")},
+		by: rowString(rows[0], "person"), until: until}, nil
+}
+
+// handleTillHelpCode (Named Devices): a help code for one till, for a day. It
+// is shown once; a new one ends the one before. stop: help ends now.
+func (server *Server) handleTillHelpCode(writer http.ResponseWriter, request *http.Request, session Session) {
+	ctx := request.Context()
+	var body struct {
+		TillID string `json:"tillId"`
+		Stop   bool   `json:"stop"`
+	}
+	err := readJSON(request, &body)
+	if err == nil && !deviceIDPattern.MatchString(body.TillID) {
+		err = &Error{Code: CodeValidation, Message: "Choose a till"}
+	}
+	if err == nil {
+		err = server.core.ensureTillHelp(ctx)
+	}
+	if err == nil {
+		err = server.services.Permissions.Require(ctx, session, "Security", "manage")
+	}
+	var linked []map[string]any
+	if err == nil {
+		linked, err = server.core.database.query(ctx, `SELECT blocked_at IS NOT NULL AS blocked FROM go_till_links WHERE tenant_id = $1 AND till_id = $2`, session.tenantID, body.TillID)
+	}
+	if err == nil && len(linked) == 0 {
+		err = &Error{Code: CodeNotFound, Message: "This till does not have the app"}
+	}
+	if err == nil && !body.Stop && rowBool(linked[0], "blocked") {
+		err = &Error{Code: CodeValidation, Message: "This till is blocked. Unblock it first."}
+	}
+	code, until := "", time.Now().Add(tillHelpHours*time.Hour).UTC()
+	var public ed25519.PublicKey
+	if err == nil && !body.Stop {
+		code, public, err = tillline.NewCode()
+	}
+	if err == nil {
+		err = server.core.database.transaction(ctx, func(tx querier) error {
+			if _, err := tx.exec(ctx, `UPDATE go_till_help SET ended_at = now() WHERE tenant_id = $1 AND till_id = $2 AND ended_at IS NULL`,
+				session.tenantID, body.TillID); err != nil {
+				return err
+			}
+			action := "till.help_stopped"
+			if !body.Stop {
+				action = "till.help_code"
+				if _, err := tx.exec(ctx, `INSERT INTO go_till_help (public_key, tenant_id, till_id, created_by, expires_at) VALUES ($1, $2, $3, $4, $5)`,
+					tillline.KeyLine(public), session.tenantID, body.TillID, session.userID, until); err != nil {
+					return err
+				}
+			}
+			_, err := tx.exec(ctx, `INSERT INTO md_security_events (tenant_id, actor_user_id, action, details)
+VALUES ($1, $2, $3, jsonb_build_object('tillId', $4::text))`, session.tenantID, session.userID, action, body.TillID)
+			return err
+		})
+	}
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	if server.lines != nil { // whoever was in with the code before is out
+		server.lines.EndTill(tillLineName(tillLink{tenantID: session.tenantID, tillID: body.TillID}))
+	}
+	writer.Header().Set("Cache-Control", "no-store")
+	if body.Stop {
+		writeJSON(writer, http.StatusOK, map[string]any{"stopped": true})
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"code": code, "until": until.Format(time.RFC3339)})
+}
+
+// tillHelpKey (the till's SSH asks, at each sign-in): is this the key of a
+// help code for this till that still counts?
+func (core *engineCore) tillHelpKey(ctx context.Context, link tillLink, request *http.Request) (any, error) {
+	var body struct {
+		Key string `json:"key"`
+	}
+	if err := readTillJSON(request, &body); err != nil {
+		return nil, err
+	}
+	if err := core.ensureTillHelp(ctx); err != nil {
+		return nil, err
+	}
+	keys := tillline.ParseKeys(body.Key)
+	if len(keys) != 1 {
+		return map[string]bool{"allowed": false}, nil
+	}
+	code, err := core.tillHelpCode(ctx, keys[0])
+	return map[string]bool{"allowed": code != nil && code.link == link}, err
+}
+
+// helper: who asks has a support key (any till), or a help code (its own till).
+func (server *Server) helper(request *http.Request, action string) (tillline.Signed, *tillHelpCode, error) {
 	var question tillline.Signed
 	if err := readJSON(request, &question); err != nil {
-		return question, err
+		return question, nil, err
+	}
+	ctx := request.Context()
+	if err := server.core.ensureTillHelp(ctx); err != nil {
+		return question, nil, err
+	}
+	code, err := server.core.tillHelpCode(ctx, question.Key)
+	if err != nil {
+		return question, nil, err
 	}
 	host := request.Host
 	if name, _, err := net.SplitHostPort(host); err == nil {
 		host = name
 	}
-	if err := server.lines.Check(question, action, strings.ToLower(host)); err != nil {
-		return question, &Error{Code: CodePermissionDenied, Message: err.Error()}
+	more := []ed25519.PublicKey{}
+	if code != nil && (action == "list" || question.Till == tillLineName(code.link)) {
+		more = append(more, question.Key)
 	}
-	return question, server.core.ensureTillTables(request.Context())
+	if err := server.lines.Check(question, action, strings.ToLower(host), more...); err != nil {
+		return question, nil, &Error{Code: CodePermissionDenied, Message: err.Error()}
+	}
+	return question, code, nil
 }
 
 type helpTill struct {
@@ -75,7 +230,7 @@ type helpTill struct {
 // handleTillHelpList: every till of every company, for someone with a support key.
 func (server *Server) handleTillHelpList(writer http.ResponseWriter, request *http.Request) {
 	ctx := request.Context()
-	_, err := server.helper(request, "list")
+	_, code, err := server.helper(request, "list")
 	var rows []map[string]any
 	if err == nil {
 		rows, err = server.core.database.query(ctx, `
@@ -90,6 +245,9 @@ FROM go_till_links l JOIN md_tenants t ON t.id = l.tenant_id ORDER BY t.name, l.
 	tills := []helpTill{}
 	for _, row := range rows {
 		link := tillLink{tenantID: rowString(row, "tenant"), tillID: rowString(row, "till")}
+		if code != nil && code.link != link {
+			continue
+		}
 		till := helpTill{Till: tillLineName(link), Company: rowString(row, "company"), Name: link.tillID,
 			Network: tillNetName(link), Online: server.lines.Online(tillLineName(link)), Blocked: rowBool(row, "blocked")}
 		// The name as the person who linked it sees it.
@@ -109,7 +267,7 @@ FROM go_till_links l JOIN md_tenants t ON t.id = l.tenant_id ORDER BY t.name, l.
 // handleTillHelpOpen: a line to one till. Each is written in the security log.
 func (server *Server) handleTillHelpOpen(writer http.ResponseWriter, request *http.Request) {
 	ctx := request.Context()
-	question, err := server.helper(request, "open")
+	question, code, err := server.helper(request, "open")
 	tenant, till, _ := strings.Cut(question.Till, "/")
 	if err == nil && (!deviceIDPattern.MatchString(tenant) || !deviceIDPattern.MatchString(till)) {
 		err = &Error{Code: CodeValidation, Message: "Choose a till"}
@@ -128,9 +286,14 @@ func (server *Server) handleTillHelpOpen(writer http.ResponseWriter, request *ht
 		}
 	}
 	if err == nil { // not written down: the caller gets no key to it, and it ends unused
+		by := "support key"
+		if code != nil {
+			by = "help code"
+			time.AfterFunc(time.Until(code.until), func() { server.lines.EndTill(question.Till) }) // the day is over
+		}
 		_, err = server.core.database.exec(ctx, `INSERT INTO md_security_events (tenant_id, actor_user_id, action, details)
-SELECT tenant_id, created_by, 'till.help_opened', jsonb_build_object('tillId', till_id::text, 'by', 'support key')
-FROM go_till_links WHERE tenant_id = $1 AND till_id = $2`, tenant, till)
+SELECT tenant_id, created_by, 'till.help_opened', jsonb_build_object('tillId', till_id::text, 'by', $3::text)
+FROM go_till_links WHERE tenant_id = $1 AND till_id = $2`, tenant, till, by)
 	}
 	if err != nil {
 		writeError(writer, err)

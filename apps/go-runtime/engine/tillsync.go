@@ -300,8 +300,12 @@ func (server *Server) handleTillList(writer http.ResponseWriter, request *http.R
 	}
 	var rows []map[string]any
 	if err == nil {
+		err = server.core.ensureTillHelp(ctx)
+	}
+	if err == nil {
 		rows, err = server.core.database.query(ctx, `
-SELECT till_id::text AS "tillId", last_sync_at AS "lastSync", waiting, attention, blocked_at IS NOT NULL AS blocked,
+SELECT till_id::text AS "tillId", (SELECT max(h.expires_at) FROM go_till_help h WHERE h.tenant_id = go_till_links.tenant_id
+    AND h.till_id = go_till_links.till_id AND h.ended_at IS NULL AND h.expires_at > now()) AS "helpUntil", last_sync_at AS "lastSync", waiting, attention, blocked_at IS NOT NULL AS blocked,
   COALESCE(remote_id, '') AS "remoteId", remote_secret IS NOT NULL AS "remotePassword", COALESCE(program, '') AS program
 FROM go_till_links WHERE tenant_id = $1 ORDER BY created_at`, session.tenantID)
 	}

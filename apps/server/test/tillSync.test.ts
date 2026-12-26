@@ -628,9 +628,39 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     await until('SSH greets',async()=>got.includes('SSH-2.0-till'));
     run.stdin.write('hello');await until('and answers',async()=>got.includes('till:hello'));
     assert.equal((await db.query("SELECT 1 FROM md_security_events WHERE action='till.help_opened'")).rows.length,1);
+    run.kill();await once(run,'close');
+    // A help code: a manager makes it, for this till only; it needs no key. Stopped, it opens nothing.
+    const code=(who:string,body:Any)=>ask(cloud.base,who,'POST','/api/go/till-sync/help',body);
+    assert.equal((await code(worker,{tillId:seventh})).status,403);
+    const made=(await code(boss,{tillId:seventh})).body;
+    assert.match(made.code,/^UNE-[\w-]{43}$/);
+    assert.ok(Math.abs(Date.parse(made.until)-Date.now()-24*3600_000)<60_000);
+    assert.equal((await db.query('SELECT 1 FROM go_till_help WHERE public_key LIKE $1',['%'+made.code.slice(4)+'%'])).rows.length,0,'the code is not kept');
+    const row=((await ask(cloud.base,boss,'GET','/api/go/till-sync/tills')).body.tills as Any[]).find(item=>item.tillId===seventh)!;
+    assert.ok(row.helpUntil);assert.equal(JSON.stringify(row).includes(made.code),false);
+    const coded=(...words:string[])=>spawn(join(work,'tillhelp'),words,{env:{...process.env,TILLHELP_CODE:made.code,TILLHELP_KEY:'/none',TILLHELP_PLATFORM:platform,XDG_CONFIG_HOME:join(work,'config2'),HOME:work},stdio:['pipe','pipe','pipe']});
+    const only=await said(coded('list'));
+    assert.match(only,/Till 7/);assert.equal(only.trim().split('\n').length,1,only);
+    const other=String((await db.query<{t:string}>('SELECT till_id::text AS t FROM go_till_links WHERE till_id<>$1 LIMIT 1',[seventh])).rows[0]!.t);
+    assert.match(await said(coded('line',tenant+'/'+other)),/does not open tills/);
+    // The till's SSH asks whether a key counts: this one, for this till, now.
+    const allow=async(line:string)=>said(spawn(join(work,'till-line'),['allow',...line.split(' ').slice(0,2)],{env:{...process.env,TILL_PLATFORM:platform,TILL_TOKEN_FILE:keyFile},stdio:['pipe','pipe','pipe']}) as ReturnType<typeof help>);
+    const line7=String((await db.query<{k:string}>('SELECT public_key AS k FROM go_till_help WHERE till_id=$1 AND ended_at IS NULL',[seventh])).rows[0]!.k);
+    assert.equal((await allow(line7)).trim(),line7);
+    assert.equal(await allow(helperKey),'','not a help code');
+    const helped=coded('line',tenant+'/'+seventh);let seen='';
+    helped.stdout.on('data',data=>{seen+=data;});helped.stderr.on('data',data=>{seen+=data;});
+    await until('SSH greets with a code',async()=>seen.includes('SSH-2.0-till'));
+    assert.equal((await code(boss,{tillId:seventh,stop:true})).body.stopped,true);
+    await once(helped,'close');
+    assert.equal(await allow(line7),'');assert.match(await said(coded('list')),/does not open tills/);
+    const again=help(join(work,'helper'),'line',tenant+'/'+seventh);let last7='';
+    again.stdout.on('data',data=>{last7+=data;});
+    await until('the support key still works',async()=>last7.includes('SSH-2.0-till'));
     // Blocked: the line ends at once and none can be opened.
     assert.equal((await ask(cloud.base,boss,'POST','/api/go/till-sync/block',{tillId:seventh,blocked:true})).status,200);
-    await once(run,'close');
+    await once(again,'close');
+    assert.equal((await code(boss,{tillId:seventh})).status,400,'no code for a blocked till');
     assert.match(await said(help(join(work,'helper'),'line',tenant+'/'+seventh)),/blocked/);
     // Another key, a manager's sign-in, a till's own key: none is a support key.
     execFileSync('ssh-keygen',['-q','-t','ed25519','-N','','-f',join(work,'stranger')]);

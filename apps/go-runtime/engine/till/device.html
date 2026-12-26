@@ -131,7 +131,7 @@ const pages={
    row('Sales waiting to be sent',String(status.waiting??0)+(status.attention?' · '+status.attention+' need a look in Named Devices':'')),
    row('App '+(now.app||''),'Version '+(now.version??'?')+(status.newVersions?' · a new version is here; it starts at '+(now.autoUpdate?now.updateAt:'the time you choose (updates are off)'):' · up to date'),
     status.newVersions&&tap('Use it now',()=>question('Use the new version now?','The screen opens again. Finish the open sale first.','Use it now',()=>act(main.querySelector('button')??zoneless,'Switching…',()=>call('update',{}).then(()=>'The new version opens in about a minute.'))),'main')));
-  parts.push(row('Till program',now.program||'Unknown'),row('Remote help (RustDesk)',now.remote?'ID '+now.remote.replace(/(\d{3})(?=\d)/g,'$1 ')+' · its password is in Named Devices':'Not ready yet'));
+  parts.push(row('Till program',now.program||'Unknown'),row('Remote help',now.help||now.remote?'Ready':'Not ready'));
   return parts;
  }],
  power:['Restart, shut down',async()=>{

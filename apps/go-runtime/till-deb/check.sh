@@ -43,12 +43,30 @@ check "brightness can be set" bash -c "curl -fsS -H 'X-Till: 1' -H 'Content-Type
 started_with(){ local image; for image in /boot/initrd.img-*; do lsinitramfs "$image" 2>/dev/null || lsinitrd "$image"; done | grep "themes/quidtill/$1"; }
 check "the logo is in the start files" started_with logo.png
 check "and its script" started_with quidtill.script
-check "remote help runs" within 20 systemctl is-active rustdesk.service
-check "remote help has a number and this till's password" within 120 test -s /etc/quidtill/remote.json
-check "the pairing screen shows them" bash -c "curl -fsS http://127.0.0.1:8090/api/go/till-sync/status | jq -e '(.remoteId|length>=6) and (.remotePassword|length==10)'"
-check "only the till may read them" test "$(stat -c '%U:%G %a' /etc/quidtill/remote.json 2>/dev/null)" = "root:quidtill 640"
-check "remote help takes that password only" bash -c "timeout 20 rustdesk --option verification-method | grep -x use-permanent-password && timeout 20 rustdesk --option approve-mode | grep -x password"
-before=$(jq -r .id /etc/quidtill/remote.json 2>/dev/null || true)
+# Help from afar. This computer gets a key of its own, as if it came in the file.
+ssh-keygen -q -t ed25519 -N '' -f /tmp/helper
+help(){ ssh -i "${KEY:-/tmp/helper}" -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "${WHO:-tillhelp}@${AT:-127.0.0.1}" "$@"; }
+check "without a key in the list nobody gets in" bash -c "! ssh -i /tmp/helper -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null tillhelp@127.0.0.1 true"
+cat /tmp/helper.pub >>/etc/quidtill/support.keys
+check "with the key help gets in, with all rights and no password" test "$(help sudo -n id -u)" = 0
+check "only as the helper" test "$(WHO=quidtill help id -u 2>/dev/null)" = ""
+check "not from the shop's network, even with the key" test "$(AT=$(hostname -I | cut -d' ' -f1) help id -u 2>/dev/null)" = ""
+check "no password is asked for" bash -c "ssh -p 2222 -o PreferredAuthentications=password,keyboard-interactive -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null tillhelp@127.0.0.1 true </dev/null 2>&1 | grep 'Permission denied (publickey)'"
+check "the help line runs" within 20 systemctl is-active quidtill-line.service
+check "the private network runs, and waits to be linked" within 30 bash -c "/usr/lib/quidtill/tailscale --socket=/run/quidtill-net/socket status --json | jq -e '.BackendState==\"NeedsLogin\"'"
+check "joining waits quietly" systemctl is-active quidtill-join.service
+check "RustDesk is not there" bash -c '! test -e /usr/bin/rustdesk && ! systemctl is-active rustdesk.service'
+help sudo quidtill photo >/tmp/photo.png || true
+check "help sees the screen" bash -c "identify /tmp/photo.png | grep PNG"
+cp /tmp/photo.png "$pictures/photo.png" 2>/dev/null || true
+help sudo quidtill view >/tmp/view.log 2>&1 & viewing=$!
+check "and live" within 15 bash -c 'exec 3<>/dev/tcp/127.0.0.1/5900; head -c 3 <&3 | grep RFB'
+kill "$viewing" 2>/dev/null || true; pkill x11vnc || true
+systemctl kill -s KILL quidtill-server.service quidtill.service || true
+check "with the till's programs just crashed help still gets in" test "$(help sudo -n id -u)" = 0
+systemctl kill -s KILL quidtill-ssh.service quidtill-line.service || true
+check "crashed itself, it is back" within 20 help true
+check "a frozen till restarts by itself" bash -c "systemd-analyze cat-config systemd/system.conf | grep RuntimeWatchdogSec=60s"
 picture(){ sleep "$2"; sudo -u quidtill DISPLAY=:0 import -window root "$PWD/$1.png" 2>/dev/null || DISPLAY=:0 import -window root "/tmp/$1.png" || true; [ -s "/tmp/$1.png" ] && cp "/tmp/$1.png" "$pictures/$1.png" || true; }
 cd /tmp
 picture pairing 8
@@ -64,11 +82,16 @@ sudo -u quidtill DISPLAY=:0 xdotool mousemove 145 722 click 1 || true # Back to 
 sleep 2
 check "Back to the till closes it" bash -c '! sudo -u quidtill DISPLAY=:0 xdotool search --onlyvisible --name "^Device settings\$"'
 check "and the till is still there" on_screen Quidtill
-systemctl restart rustdesk.service quidtill.service quidtill-server.service
-check "after a restart remote help is back with the same number" within 90 bash -c "timeout 10 rustdesk --get-id | grep -x '$before'"
+systemctl restart quidtill-ssh.service quidtill-line.service quidtill.service quidtill-server.service
+check "after a restart help still gets in" within 30 help true
 check "the till window is back" within 60 pgrep -u quidtill -f /opt/quidtill/electron/quidtill
+help sudo quidtill take-update <"$deb" || true
+check "a new till file goes in from afar" within 180 bash -c "journalctl -u quidtill-take-update --no-pager | grep -i 'quidtill is installed\|Restart the till'"
+check "and the till is back" within 60 status
+cat /tmp/helper.pub >>/etc/quidtill/support.keys
+check "and so is help" within 30 help true
 quidtill doctor || true
 echo "--- window"; tail -20 /home/quidtill/window.log 2>/dev/null || true
-echo "--- services"; journalctl -u quidtill-server -u quidtill -u rustdesk -u quidtill-remote -n 60 --no-pager || true
+echo "--- services"; journalctl -u quidtill-server -u quidtill -u quidtill-ssh -u quidtill-line -u quidtill-net -u quidtill-join -n 60 --no-pager || true
 loginctl --no-pager || true
 exit "$failed"

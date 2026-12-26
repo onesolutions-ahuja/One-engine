@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/onesolutions-ahuja/One-engine/apps/go-runtime/tillline"
 )
 
 // Config starts the shared GO Publish server. One server serves every
@@ -104,8 +106,9 @@ type Server struct {
 	database *postgresStore
 	core     *engineCore
 	services Services
-	till     *tillSync    // this server is a till's own (till.go)
-	pairing  *tillPairing // a till app with no key yet shows a code (tillpair.go)
+	till     *tillSync       // this server is a till's own (till.go)
+	pairing  *tillPairing    // a till app with no key yet shows a code (tillpair.go)
+	lines    *tillline.Relay // help lines to tills (tillhelp.go)
 }
 
 // testCallouts lets a test's own server (publishGoParity.test.ts) call a pretend

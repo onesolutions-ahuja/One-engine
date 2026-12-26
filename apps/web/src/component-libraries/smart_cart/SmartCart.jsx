@@ -89,6 +89,8 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
 
  // Select the most recently appended item by default. Preserve a manually
  // selected row until it is removed, and automatically follow newly added rows.
+ // Both effects run before the browser paints: the new line is there, selected and in view
+ // in one picture (after the paint, a slow till showed the old list first: a flicker).
  // __rowKey: a line shown before its save finished keeps its key when the saved one replaces
  // it, so the row (and its picture) stays on screen instead of being drawn again.
  const rowKeys=rows.map((row,i)=>String(row?.__rowKey??row?.Id??row?.id??i));
@@ -97,7 +99,7 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
  const previousKeys=React.useRef(rowKeys);
  const rowsRef=React.useRef(null);
 
- React.useEffect(()=>{
+ React.useLayoutEffect(()=>{
    const before=previousKeys.current;
    const added=rowKeys.filter(key=>!before.includes(key));
    setSelectedKey(current=>added.length?added.at(-1):
@@ -107,7 +109,7 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
 
  // Keep the selected cart row visible as new products are added.
  // Only scroll the cart rows, not the entire page or summary.
- React.useEffect(()=>{
+ React.useLayoutEffect(()=>{
    if(p.builderPreview)return;
    const container=rowsRef.current;
    if(!container||!selectedKey)return;

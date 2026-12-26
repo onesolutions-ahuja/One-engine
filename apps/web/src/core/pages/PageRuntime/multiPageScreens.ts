@@ -65,21 +65,28 @@ export function requestedTabs(page=''):Record<string,ScreenTabRequest>{
 export function showMultiPageTab(page:string,multiPage:string,tab:number,mirror=false):boolean{
  return !window.dispatchEvent(new CustomEvent(SCREEN_TAB_EVENT,{cancelable:true,detail:{page,multiPage,tab,mirror}}));
 }
+const NO_TABS:ScreenTabRequests={};
 /** The tabs SCREEN asked a running page to show: starts from the address and follows showMultiPageTab. */
 export function useScreenTabs(pageApiName:string|undefined):ScreenTabRequests{
  // Read the asked-for tab before the first paint: a popup opened on tab n never shows tab 1 first.
  const [first]=useState(()=>({page:pageApiName,tabs:pageApiName?requestedTabs(pageApiName):{}}));
- const [tabs,setTabs]=useState<ScreenTabRequests>(first.tabs);
+ // Kept with the page they were asked of: while the page changes, the last page's tabs never count
+ // for the new one. Two pages can have a MultiPage of the same name (sign-in and the till page:
+ // the till then opened on a tab nobody asked for, when its page was already here).
+ const [asked,setAsked]=useState<{page:string|undefined;tabs:ScreenTabRequests}>(first);
  useEffect(()=>{
   if(!pageApiName)return;
-  if(pageApiName!==first.page)setTabs(requestedTabs(pageApiName));
+  if(pageApiName!==first.page)setAsked({page:pageApiName,tabs:requestedTabs(pageApiName)});
   const name=pageApiName.toLowerCase();
   const take=(detail:{page?:unknown;multiPage?:unknown;tab?:unknown;mirror?:unknown}|null|undefined)=>{
    if(String(detail?.page??'').toLowerCase()!==name||typeof detail?.multiPage!=='string')return false;
    const tab=tabNumber(detail.tab);if(tab===null)return false;
    const key=detail.multiPage.toLowerCase();
    // A paired screen re-reads the same tab each time it checks: only a change switches it.
-   setTabs(old=>detail.mirror===true&&old[key]?.tab===tab?old:{...old,[key]:{tab,n:next()}});
+   setAsked(old=>{
+    const tabs=old.page===pageApiName?old.tabs:NO_TABS;
+    return detail.mirror===true&&tabs[key]?.tab===tab?old:{page:pageApiName,tabs:{...tabs,[key]:{tab,n:next()}}};
+   });
    return true;
   };
   const onTab=(event:Event)=>{if(take((event as CustomEvent).detail))event.preventDefault();};
@@ -93,7 +100,7 @@ export function useScreenTabs(pageApiName:string|undefined):ScreenTabRequests{
   window.addEventListener('message',onMessage);
   return ()=>{window.removeEventListener(SCREEN_TAB_EVENT,onTab);window.removeEventListener('message',onMessage);};
  },[pageApiName]);
- return tabs;
+ return asked.page===pageApiName?asked.tabs:NO_TABS;
 }
 /** Paired screens: the tabs the followed device asked for, keyed "page|multipage". */
 export function showMirroredTabs(page:string,tabs:Record<string,unknown>){

@@ -1976,7 +1976,7 @@ func TestPostgresIntegration(t *testing.T) {
 			(tenant_id,permission_set_id,resource,action,effect)
 			VALUES ($1,'66666666-6666-4666-8666-666666666601',
 			        'CustomPermission:CreateReports','read','allow')`, pgTenant1)
-		fixture.server.core.decisions.Clear() // 2s RBAC decision cache
+		fixture.server.core.forgetDecisions() // 2s RBAC decision cache
 		status, body = requestJSON(t, fixture.handler, "PUT",
 			"/api/go/apps/TILL/reports/CashierProducts", fixture.token, draft)
 		report, _ := body["report"].(map[string]any)
@@ -2069,7 +2069,7 @@ func TestPostgresIntegration(t *testing.T) {
 			(tenant_id,permission_set_id,resource,action,effect)
 			VALUES ($1,'66666666-6666-4666-8666-666666666601',
 			        'CustomPermission:ManageReports','read','allow')`, pgTenant1)
-		fixture.server.core.decisions.Clear()
+		fixture.server.core.forgetDecisions()
 		status, body = requestJSON(t, fixture.handler, "DELETE",
 			"/api/go/apps/TILL/report-folders/Archive", fixture.token, nil)
 		if status != http.StatusOK || body["deleted"] != true {

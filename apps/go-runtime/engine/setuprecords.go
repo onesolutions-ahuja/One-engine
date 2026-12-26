@@ -379,12 +379,6 @@ ON CONFLICT (tenant_id) DO UPDATE SET revision = md_rbac_revisions.revision + 1`
 	})
 }
 
-func (core *engineCore) forgetDecisions() {
-	if core.decisions != nil {
-		core.decisions.Clear()
-	}
-}
-
 func (core *engineCore) logRights(ctx context.Context, session Session, subject any, action string, details map[string]any) error {
 	encoded, err := json.Marshal(details)
 	if err != nil {

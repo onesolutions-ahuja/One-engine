@@ -31,7 +31,7 @@ func allow(kind, blob string) {
 	settings := map[string]string{"TILL_PLATFORM": os.Getenv("TILL_PLATFORM"), "TILL_TOKEN_FILE": os.Getenv("TILL_TOKEN_FILE")}
 	if content, err := os.ReadFile("/etc/quidtill/till.env"); err == nil {
 		for _, line := range strings.Split(string(content), "\n") {
-			if name, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			if name, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok && settings[name] == "" {
 				settings[name] = strings.Trim(value, "'")
 			}
 		}

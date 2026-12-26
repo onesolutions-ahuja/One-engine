@@ -10,6 +10,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -44,27 +45,33 @@ tillhelp update <till> <file.deb> put a new till file on it
 With a help code (Named Devices, Get help) in TILLHELP_CODE only that till is there, for a day, and no key is needed.
 Else the key is ~/.ssh/quidtill (or TILLHELP_KEY). The platform is https://unesolutions.co.uk (or TILLHELP_PLATFORM).`
 
-// codeKey: the key in a help code, as a file for the ssh program; it goes when this program ends.
-var codeKey string
+// codeKey: the key in a help code (TILLHELP_CODE). Only the ssh program needs it
+// as a file; that file goes when this program ends.
+var codeKey ed25519.PrivateKey
 
-func useCode() func() {
+func useCode() {
 	code := os.Getenv("TILLHELP_CODE")
 	if code == "" {
-		return func() {}
+		return
 	}
 	key, err := tillline.ParseCode(code)
 	if err != nil {
 		fail("%v", err)
 	}
+	codeKey = key
+}
+
+func codeFile() string {
 	dir, err := os.MkdirTemp("", "tillhelp")
 	if err != nil {
 		fail("%v", err)
 	}
-	codeKey = filepath.Join(dir, "key")
-	if err := os.WriteFile(codeKey, tillline.PrivateKeyFile(key), 0o600); err != nil {
+	done = func() { os.RemoveAll(dir) }
+	file := filepath.Join(dir, "key")
+	if err := os.WriteFile(file, tillline.PrivateKeyFile(codeKey), 0o600); err != nil {
 		fail("%v", err)
 	}
-	return func() { os.RemoveAll(dir) }
+	return file
 }
 
 // done: the program's end, whichever way.
@@ -96,8 +103,8 @@ func platform() string {
 }
 
 func keyFile() string {
-	if codeKey != "" {
-		return codeKey
+	if codeKey != nil {
+		return codeFile()
 	}
 	if file := os.Getenv("TILLHELP_KEY"); file != "" {
 		return file
@@ -122,13 +129,15 @@ func folder() string {
 }
 
 func ask(action, id string, answer any) error {
-	content, err := os.ReadFile(keyFile())
-	if err != nil {
-		return fmt.Errorf("no key: %w", err)
-	}
-	key, err := tillline.ParsePrivateKey(content)
-	if err != nil {
-		return err
+	key := codeKey
+	if key == nil {
+		content, err := os.ReadFile(keyFile())
+		if err != nil {
+			return fmt.Errorf("no key: %w", err)
+		}
+		if key, err = tillline.ParsePrivateKey(content); err != nil {
+			return err
+		}
 	}
 	address, err := url.Parse(platform())
 	if err != nil {
@@ -169,7 +178,7 @@ func tills() []till {
 	if err := ask("list", "", &answer); err != nil {
 		fmt.Fprintf(os.Stderr, "tillhelp: %v\n", err)
 		content, readErr := os.ReadFile(kept)
-		if codeKey != "" || readErr != nil || json.Unmarshal(content, &answer.Tills) != nil {
+		if codeKey != nil || readErr != nil || json.Unmarshal(content, &answer.Tills) != nil {
 			done()
 			os.Exit(1)
 		}
@@ -179,7 +188,7 @@ func tills() []till {
 		}
 		return answer.Tills
 	}
-	if content, err := json.Marshal(answer.Tills); err == nil && codeKey == "" {
+	if content, err := json.Marshal(answer.Tills); err == nil && codeKey == nil {
 		_ = os.WriteFile(kept, content, 0o600)
 	}
 	return answer.Tills
@@ -262,8 +271,8 @@ func main() {
 		fmt.Println(usage)
 		return
 	}
-	done = useCode()
-	defer done()
+	useCode()
+	defer func() { done() }()
 	what := arguments[0]
 	if what == "list" {
 		for _, item := range tills() {

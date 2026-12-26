@@ -1,3 +1,4 @@
 # The keys that open every till for help (public halves only; safe to keep here).
 # One line each, made with:  ssh-keygen -t ed25519 -f quidtill   (the file quidtill.pub)
 # Whoever has the private half is administrator of every till: never put that half here.
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP+oSbWQgLW1mRU6fLUkO+al5AgGEZ2eojG94FsjlTrY owner-pc

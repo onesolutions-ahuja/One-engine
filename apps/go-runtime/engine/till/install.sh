@@ -441,6 +441,10 @@ PrintMotd no
 ClientAliveInterval 30
 Subsystem sftp internal-sftp
 S
+  # Newer SSH shuts an address out for a while after wrong tries. Every call by the help line comes
+  # from this computer itself, so one wrong try would shut help out. Only a key opens it anyway.
+  mkdir -p /run/sshd
+  if /usr/sbin/sshd -t -o PerSourcePenalties=no -f "$ETC/sshd.conf" 2>/dev/null; then echo 'PerSourcePenalties no' >>"$ETC/sshd.conf"; fi
   cat >/etc/systemd/system/quidtill-ssh.service <<UNIT
 [Unit]
 Description=Quidtill help: SSH, with a support key only

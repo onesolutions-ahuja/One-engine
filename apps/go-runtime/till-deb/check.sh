@@ -47,6 +47,7 @@ check "and its script" started_with quidtill.script
 ssh-keygen -q -t ed25519 -N '' -f /tmp/helper
 help(){ ssh -i "${KEY:-/tmp/helper}" -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "${WHO:-tillhelp}@${AT:-127.0.0.1}" "$@"; }
 check "without a key in the list nobody gets in" bash -c "! ssh -i /tmp/helper -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null tillhelp@127.0.0.1 true"
+for _ in 1 2 3 4 5 6; do help true 2>/dev/null || true; done # wrong tries do not shut help out
 cat /tmp/helper.pub >>/etc/quidtill/support.keys
 check "with the key help gets in, with all rights and no password" test "$(help sudo -n id -u)" = 0
 check "only as the helper" test "$(WHO=quidtill help id -u 2>/dev/null)" = ""
@@ -92,6 +93,7 @@ cat /tmp/helper.pub >>/etc/quidtill/support.keys
 check "and so is help" within 30 help true
 quidtill doctor || true
 echo "--- window"; tail -20 /home/quidtill/window.log 2>/dev/null || true
+echo "--- help"; journalctl -u quidtill-ssh -n 60 --no-pager || true
 echo "--- services"; journalctl -u quidtill-server -u quidtill -u quidtill-ssh -u quidtill-line -u quidtill-net -u quidtill-join -n 60 --no-pager || true
 loginctl --no-pager || true
 exit "$failed"

@@ -25,7 +25,7 @@ is(){ [ "$1" = "$2" ] || { echo "it is: $1"; return 1; }; }
 install_(){ MSYS2_ARG_CONV_EXCL='*' "$setup" /S "$@"; }
 uninstall_(){ MSYS2_ARG_CONV_EXCL='*' "$own/Uninstall.exe" /S; }
 png(){ file "$1" | grep 'PNG image'; }
-picture(){ if "$quidtill" photo >"$tmp/shot.png" 2>"$tmp/photo"; then cp "$tmp/shot.png" "$pictures/$1.png"; echo "PICTURE $1 $(base64 -w 0 "$tmp/shot.png")"; else cat "$tmp/photo"; fi; }
+picture(){ if "$quidtill" photo >"$tmp/shot.png" 2>"$tmp/photo"; then cp "$tmp/shot.png" "$pictures/$1.png"; else cat "$tmp/photo"; fi; }
 # Never the real platform: the till shows it has no internet.
 export QUIDTILL_PLATFORM=http://127.0.0.1:9
 
@@ -137,7 +137,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$tmp/sign
 theirs(){ ps_ "Get-CimInstance Win32_Process -Filter \"Name='$1'\" | Where-Object { (Invoke-CimMethod -InputObject \$_ -MethodName GetOwner).User -eq 'quidtill' } | Select-Object -ExpandProperty Name -First 1" | grep -i "$1"; }
 check "signed in, the till window opens" within 120 theirs Quidtill.exe
 check "and there is no Windows desktop" not theirs explorer.exe
-picture sign-in; sleep 10; picture only-a-till
+sleep 10; picture only-a-till
 ps_ 'Get-CimInstance Win32_Process | Where-Object SessionId -gt 1 | Select-Object SessionId,Name | Format-Table -AutoSize | Out-String'
 ps_ "quser; Stop-Process -Force -Name mstsc -ErrorAction SilentlyContinue; Get-CimInstance Win32_Process -Filter \"Name='winlogon.exe'\" | Where-Object SessionId -gt 2 | ForEach-Object { logoff \$_.SessionId }" 2>&1 | tail -5
 sleep 8

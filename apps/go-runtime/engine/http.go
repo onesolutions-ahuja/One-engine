@@ -1054,9 +1054,19 @@ func (server *Server) serveWebBuild(writer http.ResponseWriter, request *http.Re
 		writer.Header().Set("Cache-Control", "no-cache")
 		content = baseHref.ReplaceAll(content, []byte(`<base href="`+base+`">`))
 		if server.till != nil {
-			content = bytes.Replace(content, []byte("<head>"), []byte("<head>"+server.tillKeyScript(request.Context())), 1)
+			content = bytes.Replace(content, []byte("<head>"), []byte("<head>"+server.tillKeyScript(request.Context())+tillPictureScript), 1)
 		}
 		_, _ = writer.Write(content)
+		return
+	}
+	if server.till != nil && relative == "metadrive-sw.js" {
+		content, err := os.ReadFile(full)
+		if err != nil {
+			http.NotFound(writer, request)
+			return
+		}
+		writer.Header().Set("Cache-Control", "no-cache")
+		_, _ = writer.Write(append([]byte(tillPictureWorker), content...))
 		return
 	}
 	if hashedAssetName(filepath.Base(relative)) {

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -94,6 +95,8 @@ type tillSync struct {
 	freshening      sync.Map     // kept answers being asked again now
 	updateNow       bool         // someone at the till asked for the new version now
 	forward         http.Handler // calls that go on to the platform (tillproxy.go)
+	ahead           aheadTables  // changed here, not taken from the platform yet (tilllater.go)
+	changed         atomic.Bool  // the set-up was changed through this till a moment ago (changeThere)
 	remoteTold      tillRemote   // what the platform has of this till's remote control
 	lockRead        time.Time    // when the app's sign-in time was last read (lockAfter)
 	lockSeconds     int64
@@ -141,6 +144,7 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 	if err := till.prepare(ctx); err != nil {
 		return err
 	}
+	till.takeStartVersions(ctx)
 	till.stampVersions()
 	server.till = till
 	server.core.ownTill = till.thisTill
@@ -155,6 +159,16 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 // tillSafety: even with nothing told, a round runs this often (a field added
 // in Object Manager says nothing on the line).
 const tillSafety = time.Minute
+
+// testClock is set by the tests' build only (-ldflags -X): what waits a minute waits a few seconds.
+var testClock string
+
+func tillEvery(usual time.Duration) time.Duration {
+	if testClock != "" {
+		return min(usual, 5*time.Second)
+	}
+	return usual
+}
 
 // run: a round, then wait for the platform to say something changed, or for
 // a save on this till; then a round again. With no internet, it tries again
@@ -180,7 +194,7 @@ func (till *tillSync) run(ctx context.Context) {
 			continue
 		}
 		said, backoff = "", till.config.Every
-		waitCtx, stop := context.WithTimeout(ctx, tillSafety)
+		waitCtx, stop := context.WithTimeout(ctx, tillEvery(tillSafety))
 		told := make(chan int64, 1)
 		go func() {
 			var answer struct {
@@ -280,7 +294,7 @@ func (till *tillSync) prepare(ctx context.Context) error {
 // PIN: App Studio's sign-in time of the app, from the till's own copy. 0: never.
 func (till *tillSync) lockAfter(ctx context.Context) int64 {
 	till.stateMu.Lock()
-	seconds, fresh := till.lockSeconds, time.Since(till.lockRead) < 15*time.Second
+	seconds, fresh := till.lockSeconds, time.Since(till.lockRead) < tillEvery(15*time.Second)
 	till.stateMu.Unlock()
 	if fresh {
 		return seconds
@@ -445,6 +459,9 @@ func (till *tillSync) takeSchema(ctx context.Context) error {
 		return till.readColumns(ctx)
 	}
 	err := till.database.transaction(ctx, func(tx querier) error {
+		if err := saleFirst(ctx, tx); err != nil {
+			return err
+		}
 		// A function may name a table made further on, and the other way round.
 		if _, err := tx.exec(ctx, "SET LOCAL check_function_bodies = off"); err != nil {
 			return err
@@ -574,16 +591,27 @@ WHERE c.relkind = 'r' AND c.relnamespace = current_schema()::regnamespace AND c.
 	return err
 }
 
+// saleFirst: a sale always goes first. When the two want the same records or
+// tables, this gives way and is done again a second later. Its wait is shorter
+// than the second after which Postgres would end one of the two: that could be the sale.
+func saleFirst(ctx context.Context, tx querier) error {
+	for _, setting := range []string{"deadlock_timeout = '50ms'", "lock_timeout = '500ms'"} {
+		if _, err := tx.exec(ctx, "SET LOCAL "+setting); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // copying runs with this database's own rules off: the rows are already what
 // the rules made of them.
 func (till *tillSync) copying(ctx context.Context, run func(tx querier) error) error {
 	return till.database.transaction(ctx, func(tx querier) error {
-		// A sale always goes first: when the two want the same records, this gives way at
-		// once and is done again a second later.
-		for _, setting := range []string{"session_replication_role = replica", "deadlock_timeout = '50ms'", "lock_timeout = '2s'"} {
-			if _, err := tx.exec(ctx, "SET LOCAL "+setting); err != nil {
-				return err
-			}
+		if _, err := tx.exec(ctx, "SET LOCAL session_replication_role = replica"); err != nil {
+			return err
+		}
+		if err := saleFirst(ctx, tx); err != nil {
+			return err
 		}
 		return run(tx)
 	})
@@ -625,21 +653,41 @@ func (till *tillSync) takeSetup(ctx context.Context) error {
 	if _, err := till.load(ctx, "setup", &known); err != nil {
 		return err
 	}
+	for _, table := range tillSetupTables {
+		if _, named := known[table.name]; table.asked && !named {
+			known[table.name] = ""
+		}
+	}
+	again, err := till.database.query(ctx, `SELECT substr(key, 7) AS name FROM till_state WHERE key LIKE 'again:%'`)
+	if err != nil {
+		return err
+	}
+	for _, row := range again {
+		known[rowString(row, "name")] = "?"
+	}
+	asked := time.Now()
 	var answer struct {
 		Tables []setupAnswer `json:"tables"`
 	}
-	if err := till.ask(ctx, "setup", map[string]any{"known": known}, &answer); err != nil || len(answer.Tables) == 0 {
+	if err := till.ask(ctx, "setup", map[string]any{"known": known, "fresh": till.changed.Swap(false)}, &answer); err != nil || len(answer.Tables) == 0 {
 		return err
 	}
 	tables := map[string]setupTable{}
 	for _, table := range tillSetupTables {
 		tables[table.name] = table
 	}
-	err := till.copying(ctx, func(tx querier) error {
+	err = till.copying(ctx, func(tx querier) error {
+		ahead, err := till.aheadOf(ctx, tx, asked)
+		if err != nil {
+			return err
+		}
 		for _, table := range answer.Tables {
 			own, ours := tables[table.Name]
-			if !ours {
-				continue
+			if !ours || ahead[table.Name] {
+				continue // changed here and not told yet: the till's own stays
+			}
+			if _, err := tx.exec(ctx, `DELETE FROM till_state WHERE key = $1`, "again:"+table.Name); err != nil {
+				return err
 			}
 			if own.counter != "" {
 				if _, err := tx.exec(ctx, fmt.Sprintf(`INSERT INTO %q SELECT * FROM jsonb_populate_recordset(NULL::%q, $1::jsonb)
@@ -649,14 +697,16 @@ ON CONFLICT (%s) DO UPDATE SET next_value = GREATEST(%q.next_value, EXCLUDED.nex
 				known[table.Name] = table.Hash
 				continue
 			}
-			kept := ""
+			kept, conflict := "", ""
 			if table.Name == "md_tenant_media_assets" {
-				kept = " WHERE content_type <> 'application/pdf'" // the PDFs are this till's
+				// The PDFs are this till's, and so are pictures the platform does not have yet.
+				kept = " WHERE content_type <> 'application/pdf' AND id::text NOT IN (SELECT body->>'id' FROM till_tell WHERE kind = 'file')"
+				conflict = "id"
 			}
 			if _, err := tx.exec(ctx, fmt.Sprintf("DELETE FROM %q%s", table.Name, kept)); err != nil {
 				return err
 			}
-			if err := till.put(ctx, tx, table.Name, table.Rows, ""); err != nil {
+			if err := till.put(ctx, tx, table.Name, table.Rows, conflict); err != nil {
 				return err
 			}
 			known[table.Name] = table.Hash

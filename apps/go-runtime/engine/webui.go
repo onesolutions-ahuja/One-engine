@@ -943,7 +943,7 @@ func (server *Server) uiDeviceJob(request *http.Request, session Session) (any, 
 	if len(found.Records) == 0 {
 		return nil, uiInvalid("Network device not found or inactive")
 	}
-	if err := server.core.queueDeviceJob(request.Context(), session, key, command, text(body.Text), text(body.Image)); err != nil {
+	if err := server.core.deviceJob(request.Context(), session, found.Records[0], command, text(body.Text), text(body.Image)); err != nil {
 		return nil, err
 	}
 	return map[string]any{"queued": true}, nil
@@ -952,7 +952,8 @@ func (server *Server) uiDeviceJob(request *http.Request, session Session) (any, 
 const uiFileBytes = 5 << 20
 
 // uiSaveFile keeps a PDF the browser drew (CREATEPDF) with the company's
-// files. Pictures are the main server's: it checks and resizes them.
+// files. Pictures are the main server's; on a till they are kept here first
+// and told to the platform (tilllocal.go).
 func (server *Server) uiSaveFile(writer http.ResponseWriter, request *http.Request, session Session) {
 	answer, err := server.saveFile(request, session)
 	if err != nil {
@@ -986,6 +987,17 @@ func (server *Server) saveFile(request *http.Request, session Session) (any, err
 		return nil, uiInvalid("Invalid media asset name")
 	}
 	content, err := base64.StdEncoding.Strict().DecodeString(body.ContentBase64)
+	if server.till != nil && body.ContentType != "application/pdf" {
+		if err != nil {
+			return nil, uiInvalid("Invalid image content for its declared format")
+		}
+		id, err := server.core.storeMediaAs(ctx, session, "", name, body.ContentType, content)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": strings.TrimPrefix(id, "asset:"), "name": name, "contentType": body.ContentType,
+			"size": len(content), "assetRef": id}, nil
+	}
 	if body.ContentType != "application/pdf" || len(content) > uiFileBytes {
 		return nil, uiInvalid("Invalid document format or size")
 	}

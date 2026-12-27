@@ -18,6 +18,12 @@ export type NamedDeviceDraft={Id?:string;Name:string;DeviceType:string;Connectio
  DeviceId:string;Address:string;BaudRate:string;Code:string;Location:string;
  IsDefault:boolean;Active:boolean;Notes:string};
 
+/** An address on the shop's own network: 192.168.1.50, printer.local, with or without :port. */
+export const isNetworkAddress=(address:string)=>{
+ const port=/^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::(\d{1,5}))?$/.exec(address.trim());
+ return !!port&&(port[1]===undefined||Number(port[1])>=1&&Number(port[1])<=65535);
+};
+
 /** Why this draft cannot save yet, or '' when it can. `locationsUnavailable`
  * means the Location list could not be loaded: editing a till then keeps its
  * current Location and must not be blocked by the failed fetch, while a new
@@ -35,8 +41,11 @@ export function namedDeviceDraftError(draft:NamedDeviceDraft,
  if(!isTerminalDeviceType(draft.DeviceType)&&draft.Connection==='Cloud API'
   &&(!draft.Connector||!draft.DeviceId))
   return 'Choose the connector and pair or type the Device ID';
- if(!isTerminalDeviceType(draft.DeviceType)&&draft.Connection==='Network'&&!draft.DeviceId)
-  return 'Press Create printer link first';
+ if(!isTerminalDeviceType(draft.DeviceType)&&draft.Connection==='Network'){
+  if(draft.Address.trim()&&!isNetworkAddress(draft.Address))
+   return 'Type the printer\'s address like 192.168.1.50 (or 192.168.1.50:9100)';
+  if(!draft.DeviceId&&!draft.Address.trim())return 'Type the printer\'s address, or press Create printer link';
+ }
  return '';
 }
 
@@ -50,7 +59,7 @@ export function namedDeviceSaveValues(draft:NamedDeviceDraft):Record<string,unkn
  if(isTerminalDeviceType(draft.DeviceType))
   return {...common,IsDefault:false,Code:draft.Code.trim(),Location:draft.Location||null};
  return {...common,IsDefault:draft.IsDefault,Connection:draft.Connection,Connector:draft.Connector,
-  DeviceId:draft.DeviceId,Address:draft.Address,BaudRate:draft.BaudRate};
+  DeviceId:draft.DeviceId,Address:draft.Address.trim(),BaudRate:draft.BaudRate};
 }
 
 /** Named Devices store 'StripeConnector'; operations are listed as 'Stripe.PairReader'. */

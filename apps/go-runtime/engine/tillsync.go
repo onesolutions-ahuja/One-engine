@@ -82,6 +82,9 @@ type setupTable struct {
 	hash  string // default: the whole row; cheaper for files
 	// counter: numbers only go up. The till keeps the higher one; counter names the key columns.
 	counter string
+	// asked: sent only to a till whose program knows the table and names it. An older one would
+	// be sent it again at every round.
+	asked bool
 }
 
 var tillSetupTables = func() []setupTable {
@@ -95,6 +98,8 @@ var tillSetupTables = func() []setupTable {
   CASE WHEN t.secret_ciphertext IS NOT NULL OR t.configuration_ciphertext IS NOT NULL THEN '\x' END)`},
 		// Pictures. A PDF (a receipt sent by email) is not needed on every till.
 		{name: "md_tenant_media_assets", where: "t.tenant_id = $1 AND t.content_type <> 'application/pdf'", hash: "t.id::text || t.xmin::text"},
+		// What waits for somebody's approval, and what was decided lately (a flow on the till may wait for it).
+		{name: "md_approval_requests", where: "t.tenant_id = $1 AND (t.status = 'Pending' OR t.created_at > now() - interval '7 days')", asked: true},
 		{name: "md_auto_number_counters", counter: "tenant_id, object_api, field_api"},
 		{name: "md_auto_number_scoped_counters", counter: "tenant_id, object_api, field_api, scope_value"},
 	}
@@ -163,7 +168,7 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 	for path, run := range map[string]func(context.Context, tillLink, *http.Request) (any, error){
 		"schema": server.core.tillSchema, "setup": server.core.tillSetup,
 		"records": server.core.tillRecords, "push": server.core.tillPush, "wait": server.core.tillWait,
-		"do": server.core.tillDo, "tell": server.core.tillTold,
+		"do": server.core.tillDo, "tell": server.tillTold,
 		"apps": server.core.tillApps, "file": server.core.tillAppFileAnswer, "session": server.core.tillSessionCopy,
 	} {
 		mux.HandleFunc("POST /api/go/till-sync/"+path, server.requireTill(run))
@@ -195,6 +200,7 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 		for _, path := range []string{"/smart-icons/{path...}", "/fonts/{path...}", "/frontend-release.json"} {
 			mux.Handle("GET "+path, proxy)
 		}
+		server.tillLocalRoutes(mux)
 		for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
 			mux.HandleFunc(method+" /api/{path...}", func(writer http.ResponseWriter, request *http.Request) {
 				if !tillProxies(request.URL.Path) {
@@ -626,20 +632,30 @@ func readOnlySnapshot(ctx context.Context, database querier, run func(tx querier
 func (core *engineCore) tillSetup(ctx context.Context, link tillLink, request *http.Request) (any, error) {
 	var body struct {
 		Known map[string]string `json:"known"`
+		// Fresh: something was just changed through this till; what was worked out before does not count.
+		Fresh bool `json:"fresh"`
 	}
 	if err := readTillJSON(request, &body); err != nil {
 		return nil, err
 	}
-	changed := []setupAnswer{}
+	changed, unknown := []setupAnswer{}, map[string]bool{}
+	for _, table := range tillSetupTables {
+		if _, named := body.Known[table.name]; table.asked && !named {
+			unknown[table.name] = true
+		}
+	}
 	same := func(hashes map[string]string) bool {
 		for name, hash := range hashes {
+			if unknown[name] {
+				continue
+			}
 			if known, ok := body.Known[name]; !ok || known != hash {
 				return false
 			}
 		}
 		return true
 	}
-	if held, ok := tillSetupHashes.Load(link.tenantID); ok && held.(setupHashes).current(link.tenantID) && same(held.(setupHashes).hashes) {
+	if held, ok := tillSetupHashes.Load(link.tenantID); !body.Fresh && ok && held.(setupHashes).current(link.tenantID) && same(held.(setupHashes).hashes) {
 		return map[string]any{"tables": changed}, nil
 	}
 	err := readOnlySnapshot(ctx, core.database, func(tx querier) error {
@@ -650,7 +666,7 @@ func (core *engineCore) tillSetup(ctx context.Context, link tillLink, request *h
 		}
 		tillSetupHashes.Store(link.tenantID, setupHashes{at: at, hashes: hashes})
 		for _, table := range tillSetupTables {
-			if known, ok := body.Known[table.name]; ok && known == hashes[table.name] {
+			if known, ok := body.Known[table.name]; unknown[table.name] || ok && known == hashes[table.name] {
 				continue
 			}
 			where, row, _ := table.parts()

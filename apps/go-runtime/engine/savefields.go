@@ -886,10 +886,23 @@ func (core *engineCore) setStaffPIN(ctx context.Context, session Session, staffI
 	if err != nil {
 		return err
 	}
+	before := ""
+	if core.till != nil {
+		rows, err := core.querierFor(ctx).query(ctx, `SELECT pin_hash FROM md_staff_pins WHERE tenant_id = $1 AND staff_member_id = $2 FOR UPDATE`, session.tenantID, staffID)
+		if err != nil {
+			return err
+		}
+		if len(rows) > 0 {
+			before = rowString(rows[0], "pin_hash")
+		}
+	}
 	_, err = core.querierFor(ctx).exec(ctx, `
 INSERT INTO md_staff_pins (tenant_id, staff_member_id, pin_hash, failures, locked_until) VALUES ($1, $2, $3, 0, NULL)
 ON CONFLICT (tenant_id, staff_member_id) DO UPDATE SET pin_hash = EXCLUDED.pin_hash, failures = 0, locked_until = NULL`,
 		session.tenantID, staffID, hash)
+	if err == nil && core.till != nil {
+		err = core.till.tellPIN(ctx, core.querierFor(ctx), session, staffID, hash, before)
+	}
 	return err
 }
 

@@ -32,6 +32,7 @@ type liveGroup struct {
 
 type liveTotalRow struct {
 	key    string
+	keys   []string // one per field grouped by
 	values []any
 }
 
@@ -293,11 +294,38 @@ func (server *Server) liveAggregate(ctx context.Context, session Session, object
 	if err != nil {
 		return nil, nil, err
 	}
+	formulas := map[string]string{}
 	if rules != nil {
+		var sources map[string]*listField
 		for _, column := range columns {
-			if rule := rules.fields[column.field]; rule != nil && rule.dataType == "formula" {
-				return server.liveFormulaTotals(ctx, session, object, filter, columns, group)
+			rule := rules.fields[column.field]
+			if rule == nil || rule.dataType != "formula" {
+				continue
 			}
+			if sources == nil {
+				if sources, err = core.listFields(ctx, session, native, rules); err != nil {
+					return nil, nil, err
+				}
+			}
+			// Added up by the database, as the main server does: a line with a blank in it has no value.
+			sql, simple := numericFormulaSQL(rule.formulaExpression, sources)
+			if !simple || listCasts[strings.ToLower(rule.formulaReturnType)] != "numeric" {
+				groups := []liveGroup{}
+				if group != nil {
+					groups = append(groups, *group)
+				}
+				return server.liveFormulaTotals(ctx, session, object, filter, columns, groups)
+			}
+			hidden, err := core.readableFields(ctx, session, object, formulaSources(rule.formulaExpression))
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, source := range formulaSources(rule.formulaExpression) {
+				if rules.fields[source] != nil && !hidden[source] {
+					return nil, nil, &Error{Code: CodePermissionDenied, Message: "Permission error: you cannot read " + source}
+				}
+			}
+			formulas[column.field] = sql
 		}
 	}
 	builder := &sqlBuilder{}
@@ -314,6 +342,9 @@ func (server *Server) liveAggregate(ctx context.Context, session Session, object
 		return nil, nil, err
 	}
 	typed := func(field string) (string, string, error) {
+		if sql := formulas[field]; sql != "" {
+			return sql, "numeric", nil
+		}
 		expression, meta, ok := native.fieldExpression(field)
 		if !ok {
 			if err := native.skippedFieldError(field); err != nil {
@@ -414,13 +445,11 @@ WHERE r.tenant_id = %s AND r.object_api = %s
 // liveFormulaTotals adds up a formula field. Go works formulas out row by
 // row, so the rows are read; too many is an error, never a wrong total.
 func (server *Server) liveFormulaTotals(ctx context.Context, session Session, object string, filter *Filter,
-	columns []liveColumn, group *liveGroup) ([]any, []liveTotalRow, error) {
-	if group != nil && group.bucket != "" {
-		return nil, nil, uiInvalid("Totals per day cannot use a formula field")
-	}
+	columns []liveColumn, groups []liveGroup) ([]any, []liveTotalRow, error) {
 	type bucket struct {
-		count   int
-		numbers [][]float64
+		keys   []string
+		count  int
+		values [][]Value
 	}
 	add := map[string]*bucket{}
 	var order []string
@@ -432,23 +461,27 @@ func (server *Server) liveFormulaTotals(ctx context.Context, session Session, ob
 			return nil, nil, err
 		}
 		if page.Total > liveMaxFormulaRows {
-			return nil, nil, uiInvalid("This total uses a formula field over too many records; narrow its conditions")
+			// A till asks the platform instead (hereFirst).
+			return nil, nil, &Error{Code: CodeUnavailable, Message: "This total uses a formula field over too many records; narrow its conditions"}
 		}
 		for _, row := range page.Records {
-			key := ""
-			if group != nil {
-				key = toText(row[group.field])
+			names := make([]string, len(groups))
+			for at, group := range groups {
+				if names[at] = toText(row[group.field]); group.bucket != "" {
+					names[at] = bucketStart(row[group.field], group)
+				}
 			}
+			key := strings.Join(names, "\x1f")
 			one := add[key]
 			if one == nil {
-				one = &bucket{numbers: make([][]float64, len(columns))}
+				one = &bucket{keys: names, values: make([][]Value, len(columns))}
 				add[key] = one
 				order = append(order, key)
 			}
 			one.count++
 			for index, column := range columns {
-				if number, ok := numberValue(row[column.field]); ok && column.field != "" {
-					one.numbers[index] = append(one.numbers[index], number)
+				if value := row[column.field]; column.field != "" && value != nil && value != "" {
+					one.values[index] = append(one.values[index], value)
 				}
 			}
 		}
@@ -461,20 +494,37 @@ func (server *Server) liveFormulaTotals(ctx context.Context, session Session, ob
 		values := make([]any, len(columns))
 		for index, column := range columns {
 			values[index] = 0.0
-			if one != nil {
-				values[index] = aggregateValues(column.function, one.numbers[index], one.count)
+			if one == nil {
+				continue
 			}
+			numbers := []float64{}
+			for _, value := range one.values[index] {
+				if number, ok := numberValue(value); ok {
+					numbers = append(numbers, number)
+				}
+			}
+			if values[index] = aggregateValues(column.function, numbers, one.count); len(numbers) > 0 || len(one.values[index]) == 0 {
+				continue
+			}
+			// The earliest or latest date.
+			best := one.values[index][0]
+			for _, value := range one.values[index] {
+				if order := compareValues(value, best); order < 0 && column.function == AggregateMin || order > 0 && column.function == AggregateMax {
+					best = value
+				}
+			}
+			values[index] = toText(best)
 		}
 		return values
 	}
-	if group == nil {
+	if len(groups) == 0 {
 		return total(add[""]), nil, nil
 	}
-	groups := make([]liveTotalRow, len(order))
+	found := make([]liveTotalRow, len(order))
 	for index, key := range order {
-		groups[index] = liveTotalRow{key: key, values: total(add[key])}
+		found[index] = liveTotalRow{key: key, keys: add[key].keys, values: total(add[key])}
 	}
-	return total(nil), groups, nil
+	return total(nil), found, nil
 }
 
 var liveGroupKinds = map[string]AggregateFunction{"COUNT": AggregateCount, "SUM": AggregateSum,
@@ -545,4 +595,25 @@ func (server *Server) liveGroupsCall(request *http.Request, session Session) (an
 		groups = append(groups, map[string]any{"key": row.key, "value": row.values[0]})
 	}
 	return map[string]any{"ok": true, "groups": groups, "cut": len(rows) > liveMaxGroups}, nil
+}
+
+// bucketStart is the day, week (from Monday) or month a date falls in.
+func bucketStart(value Value, group liveGroup) string {
+	text := toText(value)
+	at, err := time.Parse("2006-01-02", text)
+	if err != nil {
+		if at, err = time.Parse(time.RFC3339Nano, text); err != nil {
+			return ""
+		}
+		if zone, err := time.LoadLocation(group.timeZone); err == nil {
+			at = at.In(zone)
+		}
+	}
+	switch group.bucket {
+	case "month":
+		at = at.AddDate(0, 0, 1-at.Day())
+	case "week":
+		at = at.AddDate(0, 0, -(int(at.Weekday())+6)%7)
+	}
+	return at.Format("2006-01-02")
 }

@@ -783,6 +783,11 @@ func (service *flowService) submitOrchestrationPostgres(ctx context.Context, ses
 	if inserted != int64(len(state.approvers)) {
 		return "", flowErrorf("Approval recipients changed during submission")
 	}
+	if core.till != nil {
+		if err := core.till.askApproval(ctx, querier, session, groupID); err != nil {
+			return "", err
+		}
+	}
 	return groupID, nil
 }
 

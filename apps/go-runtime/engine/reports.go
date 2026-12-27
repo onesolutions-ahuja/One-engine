@@ -39,12 +39,6 @@ const (
 	reportScreenRows        = 500
 	reportExportRows        = 100_000
 	reportPageSize          = 100
-	// reportScanCap bounds grouped/pivot runs (and table runs that
-	// must scan, e.g. a CreatedDate filter): main groups in the
-	// database with no cap, the Go runner groups fetched records,
-	// so past this many matching records it fails clearly instead
-	// of returning wrong totals.
-	reportScanCap = 100_000
 )
 
 var (
@@ -705,7 +699,7 @@ func (server *Server) handleReportRun(writer http.ResponseWriter, request *http.
 	}
 	result, err := server.runReport(request.Context(), session, definition, body.Inputs, timeZone, reportScreenRows)
 	if err != nil {
-		writeError(writer, err)
+		writeError(writer, friendlyReportError(err))
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"result": result})
@@ -744,7 +738,7 @@ func (server *Server) handleReportExport(writer http.ResponseWriter, request *ht
 	}
 	result, err := server.runReport(request.Context(), session, definition, body.Inputs, timeZone, reportExportRows)
 	if err != nil {
-		writeError(writer, err)
+		writeError(writer, friendlyReportError(err))
 		return
 	}
 	var bytes []byte

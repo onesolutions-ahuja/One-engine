@@ -583,13 +583,12 @@ func TestReportsRunSummaryTablePivot(t *testing.T) {
 		t.Fatalf("no-totals pivot totals %v", totals)
 	}
 
-	// Unreadable column errors like main; the manager can read it.
-	status, body := requestJSON(t, handler, "POST",
-		"/api/go/apps/TILL/reports/SecretReport/run", cashier,
-		map[string]any{"inputs": map[string]any{}})
-	errorBody, _ := body["error"].(map[string]any)
-	if status != http.StatusBadRequest || errorBody["message"] != "Field is not readable" {
-		t.Fatalf("secret run %d %v", status, body)
+	// A column the person may not read stays blank, as on the main server.
+	result = runReport(t, handler, cashier, "SecretReport", map[string]any{})
+	for _, row := range resultRows(result) {
+		if row["c1"] != nil {
+			t.Fatalf("a secret is told: %v", row)
+		}
 	}
 	result = runReport(t, handler, owner, "SecretReport", map[string]any{})
 	if result["total"] != float64(4) {

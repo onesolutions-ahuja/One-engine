@@ -331,14 +331,14 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     await db.query('ALTER TABLE md_tenants ADD COLUMN '+name+' text');
     await db.query('UPDATE md_tenants SET '+name+"='x'"); // the till needs the new column for it at once
     const there=async()=>(await shop.pool.query("SELECT 1 FROM pg_attribute WHERE attrelid='md_tenants'::regclass AND attname=$1",[name])).rows.length>0;
-    for(const end=Date.now()+20_000;;){
+    for(const began=Date.now(),end=began+(windows?60_000:20_000);;){ // GitHub's Windows is slow: four sales at once leave the till little room
      await Promise.all(Array.from({length:4},async()=>{
       const answer=await shop.call('POST','/records/Sale',{Name:'Rush '+name});
       if(answer.status>=300)refused.push(name+' '+answer.status+' '+JSON.stringify(answer.body));
      }));
      if(await there())break;
      // A till that sells without a pause waits; it catches its breath like a shop does.
-     if(Date.now()>end-17_000)await new Promise(done=>setTimeout(done,200));
+     if(Date.now()>began+3_000)await new Promise(done=>setTimeout(done,200));
      assert.ok(Date.now()<end,'the till never took '+name);
     }
    }

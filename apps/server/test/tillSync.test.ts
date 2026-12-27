@@ -377,7 +377,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    await until('it is sent',async()=>(await values(db.pool as never,'Sale',id))?.Name==='While blocked',90_000);
   });
   await t.test('a newly published version reaches the till, and is used at the update time (or kept off)',async()=>{
-   const appId='a1a1a1a1-0000-4000-8000-000000000001',sample=new URL('../../go-runtime/engine/testdata/sample/',import.meta.url).pathname;
+   const appId='a1a1a1a1-0000-4000-8000-000000000001',sample=fileURLToPath(new URL('../../go-runtime/engine/testdata/sample/',import.meta.url));
    const publish=(root:string,version:number)=>{
     const dir=join(root,'tenants',tenant,'apps',appId,'versions',String(version));mkdirSync(join(dir,'web'),{recursive:true});
     for(const name of ['ui.json','functions.json','data.json','permissions.json'])

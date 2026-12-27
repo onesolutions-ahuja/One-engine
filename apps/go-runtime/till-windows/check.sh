@@ -25,7 +25,7 @@ is(){ [ "$1" = "$2" ] || { echo "it is: $1"; return 1; }; }
 install_(){ MSYS2_ARG_CONV_EXCL='*' "$setup" /S "$@"; }
 uninstall_(){ MSYS2_ARG_CONV_EXCL='*' "$own/Uninstall.exe" /S; }
 png(){ file "$1" | grep 'PNG image'; }
-picture(){ if "$quidtill" photo >"$tmp/shot.png" 2>"$tmp/photo"; then cp "$tmp/shot.png" "$pictures/$1.png"; else cat "$tmp/photo"; fi; }
+picture(){ if "$quidtill" photo >"$tmp/shot.png" 2>"$tmp/photo"; then cp "$tmp/shot.png" "$pictures/$1.png"; echo "PICTURE $1 $(base64 -w 0 "$tmp/shot.png")"; else cat "$tmp/photo"; fi; }
 # Never the real platform: the till shows it has no internet.
 export QUIDTILL_PLATFORM=http://127.0.0.1:9
 
@@ -43,7 +43,8 @@ check "the shop's people cannot open the till's files" not opens db 'Users|Every
 check "nor its keys" not opens control 'Users|Everyone|LOCAL SERVICE'
 outside(){ netstat -an | tr -d '\r' | grep LISTENING | grep -E '(0\.0\.0\.0|\[::\]):(8090|5488) '; }
 check "only this computer reaches the till" not outside
-check "Device settings: the clock" settings time '.zone and (.zones|length>50)'
+check "Device settings: the clock" settings time .zone
+check "Device settings: the time zones" settings zones '.zones|length>50'
 check "Device settings: Wi-Fi" settings wifi .
 check "Device settings: Bluetooth" settings bluetooth .
 check "Device settings: printers" settings printers .
@@ -87,7 +88,7 @@ JS
 check "with no platform a help code opens nothing" is "$(KEY=$tmp/coded help whoami </dev/null 2>/dev/null)" ""
 printf '{"token":"T","app":"x"}' >"$kept/key/till.key"
 node "$(cygpath -w "$tmp/platform.js")" "$(cygpath -w "$tmp/coded.pub")" & playing=$!
-sleep 2
+within 30 curl -s -o /dev/null http://127.0.0.1:9/
 check "a help code the platform knows opens the till" is "$(KEY=$tmp/coded help whoami </dev/null | tr -d '\r')" 'nt authority\system'
 kill "$playing" 2>/dev/null; sleep 1
 check "and when it has ended it opens nothing" is "$(KEY=$tmp/coded help whoami </dev/null 2>/dev/null)" ""
@@ -119,7 +120,7 @@ before=$(signs)
 check "it becomes only a till" "$quidtill" till-only on
 check "Windows signs in as the till" is "$(signs)" 1/quidtill
 check "its password is not in the open" is "$(reg_ "$logon" DefaultPassword)" ""
-check "the till's account is an ordinary one" is "$(ps_ '@((Get-LocalGroupMember -SID S-1-5-32-544).Name -match "quidtill").Count')" 0
+check "the till's account is an ordinary one" is "$(ps_ '@(@((Get-LocalGroupMember -SID S-1-5-32-544).Name) -match "quidtill").Count')" 0
 # A real sign-in of the till's account, over this computer's own remote desktop: its whole desktop is the till window.
 cat >"$tmp/signin.ps1" <<'P'
 $password = 'Check-' + [guid]::NewGuid().ToString('N')
@@ -130,14 +131,13 @@ Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStat
 Start-Service TermService
 cmdkey /generic:TERMSRV/127.0.0.2 /user:quidtill /pass:$password | Out-Null
 New-Item 'HKCU:\Software\Microsoft\Terminal Server Client' -Force | Set-ItemProperty -Name AuthenticationLevelOverride -Value 0
-"full address:s:127.0.0.2`nusername:s:quidtill`nauthentication level:i:0`nprompt for credentials:i:0`nscreen mode id:i:1`ndesktopwidth:i:1024`ndesktopheight:i:700`nredirectclipboard:i:0`nredirectprinters:i:0" | Set-Content "$env:TEMP\till.rdp"
-Start-Process mstsc.exe "$env:TEMP\till.rdp"
+Start-Process mstsc.exe '/v:127.0.0.2 /w:1024 /h:700'
 P
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$tmp/signin.ps1")"
 theirs(){ ps_ "Get-CimInstance Win32_Process -Filter \"Name='$1'\" | Where-Object { (Invoke-CimMethod -InputObject \$_ -MethodName GetOwner).User -eq 'quidtill' } | Select-Object -ExpandProperty Name -First 1" | grep -i "$1"; }
 check "signed in, the till window opens" within 120 theirs Quidtill.exe
 check "and there is no Windows desktop" not theirs explorer.exe
-sleep 10; picture only-a-till
+picture sign-in; sleep 10; picture only-a-till
 ps_ 'Get-CimInstance Win32_Process | Where-Object SessionId -gt 1 | Select-Object SessionId,Name | Format-Table -AutoSize | Out-String'
 ps_ "quser; Stop-Process -Force -Name mstsc -ErrorAction SilentlyContinue; Get-CimInstance Win32_Process -Filter \"Name='winlogon.exe'\" | Where-Object SessionId -gt 2 | ForEach-Object { logoff \$_.SessionId }" 2>&1 | tail -5
 sleep 8

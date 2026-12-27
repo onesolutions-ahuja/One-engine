@@ -45,8 +45,12 @@ func letHelpIn(ctx context.Context, listener net.Listener, till tillline.Till) {
 				return with(key), nil
 			}
 		}
-		if allowed, err := till.Allowed(text); err == nil && allowed == text {
+		allowed, err := till.Allowed(text)
+		if err == nil && allowed == text {
 			return with(key), nil
+		}
+		if err != nil {
+			log.Printf("help: the platform was not asked about a key: %v", err)
 		}
 		return nil, errors.New("this key does not open this till")
 	}}

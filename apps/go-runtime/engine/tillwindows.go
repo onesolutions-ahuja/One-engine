@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,6 +25,24 @@ import (
 var tillOnWindows = runtime.GOOS == "windows"
 
 const tillPrintLimit = 4 << 20
+
+// Windows says itself what a .js is, and any program may have changed it: a
+// till that calls its app's code plain text shows nothing. So they are fixed here.
+func init() {
+	if !tillOnWindows {
+		return
+	}
+	for extension, kind := range map[string]string{
+		".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+		".html": "text/html; charset=utf-8", ".json": "application/json", ".map": "application/json", ".webmanifest": "application/manifest+json",
+		".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+		".avif": "image/avif", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf",
+		".pdf": "application/pdf", ".txt": "text/plain; charset=utf-8", ".xml": "text/xml; charset=utf-8", ".wasm": "application/wasm",
+		".mp3": "audio/mpeg", ".wav": "audio/wav", ".mp4": "video/mp4",
+	} {
+		_ = mime.AddExtensionType(extension, kind)
+	}
+}
 
 // windowsHelper asks the service for one command of the list.
 func windowsHelper(ctx context.Context, input []byte, arguments ...string) (string, error) {

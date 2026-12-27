@@ -33,7 +33,7 @@ func TestWebBuildServesTheTSApp(t *testing.T) {
 		server.serveWebBuild(answer, request, pkg, path, "/shop_go/")
 		return answer
 	}
-	for _, path := range []string{"/", "/pages/till", "/../functions.json"} {
+	for _, path := range []string{"/", "/pages/till", "/../functions.json", `/..\functions.json`, `/x\..\..\functions.json`, "/C:functions.json"} {
 		page := read(path, "gzip")
 		if !strings.Contains(page.Body.String(), `<base href="/shop_go/">`) || page.Header().Get("Cache-Control") != "no-cache" {
 			t.Fatalf("%s: %v %s", path, page.Header(), page.Body)

@@ -3,9 +3,12 @@
  * when nobody uses the screen, and only shown when they are opened. Which ones, and which copy a
  * person gets, is decided here; KeptAppPages and WorkspaceFormulaScreen draw them.
  */
+import {onPairedScreenPage} from '../../authentication/PairedScreen/pairedScreen';
+
 type Go={keepsReady?:boolean;whenQuiet?:(run:()=>void|Promise<unknown>,when?:{order?:number;quietMs?:number})=>()=>void};
 const go=()=>typeof window==='undefined'?undefined:(window as {__go?:Go}).__go;
-export const keepsReady=():boolean=>go()?.keepsReady===true;
+/** Not on a customer screen: it shows one page, and what the till does comes first there. */
+export const keepsReady=():boolean=>go()?.keepsReady===true&&!onPairedScreenPage();
 export const whenQuiet:NonNullable<Go['whenQuiet']>=(run,when)=>go()?.whenQuiet?.(run,when)??(()=>undefined);
 
 /** One built page. `who`: the person it is open for, or, not opened yet, was built for. */

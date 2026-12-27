@@ -799,6 +799,15 @@ func (server *Server) uiLive(writer http.ResponseWriter, request *http.Request, 
 				}
 				continue
 			}
+			if event.screen != "" {
+				// The till opened another tab or sale: its customer screen follows now.
+				// (Without this it noticed at its next look, up to half a minute later.)
+				encoded, _ := json.Marshal(map[string]any{"device": event.screen})
+				if !send("event: screen\ndata: " + string(encoded) + "\n\n") {
+					return
+				}
+				continue
+			}
 			if event.object == "" {
 				continue
 			}

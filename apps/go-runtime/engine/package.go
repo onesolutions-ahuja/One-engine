@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -615,6 +616,10 @@ type tenantPackage struct {
 	stamp string
 	// before is the version served until this one (set by the reload).
 	before *tenantPackage
+	// older holds the last version read again from disk for a page still open
+	// on it (olderWith): this program may have started after that version.
+	older   atomic.Pointer[tenantPackage]
+	olderMu sync.Mutex
 	// indexed: its index hints are in place (set by the one reload at a time).
 	indexed bool
 }

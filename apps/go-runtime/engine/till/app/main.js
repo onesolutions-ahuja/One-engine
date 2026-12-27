@@ -237,15 +237,20 @@ async function open() {
       app.quit(); // the session opens it again
       return;
     }
-    // Another version runs now: open it when nobody is touching the screen; at once when
+    // Another version runs now: show it when nobody is touching the screen; at once when
     // the page could not open (its server was just starting).
     const runs = now.stamp ?? now.switched;
     if (seen === null) seen = runs;
     else if (runs !== seen) {
       const stuck = await window.webContents.executeJavaScript("location.pathname.endsWith('/login')").catch(() => true);
-      if (stuck || Date.now() - lastTouch > 60_000) {
+      // By itself, on the page and the sale it is on: once nobody has touched it for a moment
+      // and no popup (a payment, a question) is open.
+      const free = Date.now() - lastTouch > 5_000 &&
+        !(await window.webContents.executeJavaScript("!!document.querySelector('dialog[open]')").catch(() => false));
+      if (stuck || free) {
         seen = runs;
-        await window.loadURL(appPage(now.app)).catch(() => {});
+        if (stuck) await window.loadURL(appPage(now.app)).catch(() => {});
+        else window.webContents.reload();
         if (customer && !customer.isDestroyed()) customer.loadURL(displayPage).catch(() => {});
       }
     }

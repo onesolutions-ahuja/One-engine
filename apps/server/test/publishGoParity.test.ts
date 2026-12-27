@@ -989,6 +989,10 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    // The saved row comes with it, as the main server reads it for this person.
    const page=await ask(mainBase,'GET','/api/records/Basket?limit=5&filters='+encodeURIComponent(JSON.stringify([{field:'Id',operator:'in',value:[saved.body.id]}])));
    assert.deepEqual(change.rows,page.body.records);
+   // The till opens another tab on its customer screen: that screen hears it at once.
+   const till='live-till-key-0123456789';
+   await ask(goBase,'POST','/api/go/ui/screens/tab',{deviceKey:till,page:'front',multiPage:'Pages',tab:1});
+   await until(/event: screen\ndata: .*live-till-key-0123456789/);
    stop.abort();
   });
   await t.test('a tap reaches this login\'s other screens before it is saved, then its answer; nobody else\'s',async()=>{

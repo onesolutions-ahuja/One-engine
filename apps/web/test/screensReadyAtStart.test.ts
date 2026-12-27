@@ -112,3 +112,18 @@ test('Pay tapped before the sale was saved goes on with the saved number, in eve
  assert.equal(withSavedIds('{"recordId":"'+from+'","n":1}'),'{"recordId":"'+to+'","n":1}');
  stop();
 });
+
+test('a customer screen told twice in a row asks again: the sale and its tab come one after the other',async()=>{
+ const {startMirrorLiveRefresh}=await import('../src/core/pages/PageCompiler/mirrorLiveRefresh');
+ let asked=0,tell:(kind:'screen'|'resync')=>void=()=>{},answer:()=>void=()=>{};
+ const stop=startMirrorLiveRefresh([],false,{paired:true,isLive:()=>true,reload:async()=>{},
+  followSale:()=>{asked++;return new Promise<void>(done=>{answer=done;});},subscribeLive:listener=>{tell=listener;return ()=>{};}},
+  {setInterval:()=>0,clearInterval:()=>{},visible:()=>true,listen:()=>()=>{}});
+ tell('screen');tell('screen');tell('screen');
+ assert.equal(asked,1);
+ answer();await new Promise(done=>setTimeout(done,5));
+ assert.equal(asked,2,'once more, for all it was told meanwhile');
+ answer();await new Promise(done=>setTimeout(done,5));
+ assert.equal(asked,2);
+ stop();
+});

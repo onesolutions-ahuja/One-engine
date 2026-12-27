@@ -38,7 +38,7 @@ export CGO_ENABLED=0 GOOS=windows GOARCH=amd64
 curl -fsSL --retry 3 -o "$work/electron.zip" "https://github.com/electron/electron/releases/download/v$electron/electron-v$electron-win32-x64.zip"
 curl -fsSL --retry 3 -o "$work/sums" "https://github.com/electron/electron/releases/download/v$electron/SHASUMS256.txt"
 grep -q "^$(sha256sum "$work/electron.zip" | cut -d' ' -f1) .*electron-v$electron-win32-x64.zip" "$work/sums" || { echo "Electron $electron has another checksum" >&2; exit 1; }
-unzip -q "$work/electron.zip" -d "$root/till/electron"
+/c/Windows/System32/tar.exe -xf "$(cygpath -w "$work/electron.zip")" -C "$(cygpath -w "$root/till/electron")"
 mv "$root/till/electron/electron.exe" "$root/till/electron/Quidtill.exe"
 rm -f "$root/till/electron/resources/default_app.asar"
 mkdir -p "$root/till/electron/resources/app"

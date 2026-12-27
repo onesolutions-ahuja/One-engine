@@ -178,13 +178,13 @@ func helpSession(channel ssh.Channel, orders <-chan *ssh.Request) {
 			_ = order.Reply(true, nil)
 		case "pty-req":
 			var what struct {
-				Kind string
-				Size terminalSize
-				More string
+				Kind                      string
+				Columns, Rows, Wide, High uint32
+				More                      string
 			}
 			err := ssh.Unmarshal(order.Payload, &what)
 			if err == nil {
-				terminal = &what.Size
+				terminal = &terminalSize{what.Columns, what.Rows, what.Wide, what.High}
 			}
 			_ = order.Reply(err == nil, nil)
 		case "exec", "shell":

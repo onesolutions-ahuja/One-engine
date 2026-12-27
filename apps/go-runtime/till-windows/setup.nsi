@@ -1,6 +1,6 @@
 ; Quidtill-Setup.exe. build.sh gives VERSION, NUMBER, ROOT, HERE and OUT.
 ; Without questions (help from afar, and the build's own check):
-;   Quidtill-Setup.exe /S [/TILLONLY=on|off] [/PLATFORM=https://...]
+;   Quidtill-Setup.exe /S [/TILLONLY=on|off]
 Unicode true
 ManifestDPIAware true
 ManifestSupportedOS Win10
@@ -65,16 +65,16 @@ Function .onInit
   ${Else}
     StrCpy $TillOnly keep
   ${EndIf}
+  ; For the build's own check, as on Linux.
+  ReadEnvStr $0 QUIDTILL_PLATFORM
+  ${If} $0 != ""
+    StrCpy $Platform '--platform "$0"'
+  ${EndIf}
   ${GetParameters} $1
   ClearErrors
   ${GetOptions} $1 "/TILLONLY=" $0
   ${IfNot} ${Errors}
     StrCpy $TillOnly $0
-  ${EndIf}
-  ClearErrors
-  ${GetOptions} $1 "/PLATFORM=" $0
-  ${IfNot} ${Errors}
-    StrCpy $Platform '--platform "$0"'
   ${EndIf}
 FunctionEnd
 

@@ -86,13 +86,21 @@ func (own *service) start(ctx context.Context) error {
 	if tillOnly() {
 		leave = "0"
 	}
-	own.server = &kept{name: "server", log: openLog("server.log"), before: databaseReady, start: start{token: token, stdin: true,
-		path: filepath.Join(programs(), "till", "go-runtime.exe"), dir: state("apps"), env: plainEnvironment(
+	own.server = &kept{name: "server", log: openLog("server.log"), start: start{token: token, stdin: true,
+		path: filepath.Join(programs(), "till", "go-runtime.exe"), dir: state("apps")},
+		end: func(running *program) { running.stdin.Close() }} // it finishes what it is answering
+	own.server.before = func() error {
+		if err := databaseReady(); err != nil {
+			return err
+		}
+		// Here, not before: the first time the database gets its password only now.
+		own.server.start.env = plainEnvironment(
 			"TILL_PLATFORM="+setting("Platform"), "TILL_TOKEN_FILE="+state("key", "till.key"), "TILL_VERSION="+setting("Version"),
 			"DATABASE_URL="+databaseURL(databaseName), "GO_PUBLISH_ROOT="+state("apps"), "PORT="+port(), "GO_ENV=production",
 			"INVOCATION_ID=windows", "TILL_STOP_WITH_INPUT=1", "TILL_STATE="+state(), "TILL_LEAVE="+leave,
-			"TILL_DEVICE="+address, "TILL_DEVICE_KEY="+own.key)},
-		end: func(running *program) { running.stdin.Close() }} // it finishes what it is answering
+			"TILL_DEVICE="+address, "TILL_DEVICE_KEY="+own.key)
+		return nil
+	}
 	go own.base.keep(ctx)
 	go own.server.keep(ctx)
 

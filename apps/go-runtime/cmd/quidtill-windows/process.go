@@ -61,13 +61,10 @@ type start struct {
 	hidden  bool
 }
 
-var startMu sync.Mutex // handles meant for one program must not reach another
-
 func (what start) run() (*program, error) {
-	startMu.Lock()
-	defer startMu.Unlock()
-	info := windows.StartupInfo{Flags: windows.STARTF_USESTDHANDLES}
+	info := windows.StartupInfoEx{StartupInfo: windows.StartupInfo{Flags: windows.STARTF_USESTDHANDLES}}
 	info.Cb = uint32(unsafe.Sizeof(info))
+	theirs := []windows.Handle{} // the only ones it gets
 	info.Desktop, _ = windows.UTF16PtrFromString(what.desktop)
 	if what.hidden {
 		info.Flags |= windows.STARTF_USESHOWWINDOW
@@ -77,17 +74,20 @@ func (what start) run() (*program, error) {
 		var given windows.Handle
 		self := windows.CurrentProcess()
 		err := windows.DuplicateHandle(self, windows.Handle(file.Fd()), self, &given, 0, true, windows.DUPLICATE_SAME_ACCESS)
+		if err == nil {
+			theirs = append(theirs, given)
+		}
 		return given, err
 	}
 	var err error
 	made := &program{ended: make(chan struct{})}
 	if what.stdin {
-		theirs, ours, err := os.Pipe()
+		from, ours, err := os.Pipe()
 		if err != nil {
 			return nil, err
 		}
-		defer theirs.Close()
-		if info.StdInput, err = give(theirs); err != nil {
+		defer from.Close()
+		if info.StdInput, err = give(from); err != nil {
 			ours.Close()
 			return nil, err
 		}
@@ -112,11 +112,23 @@ func (what start) run() (*program, error) {
 	path, _ := windows.UTF16PtrFromString(what.path)
 	dir, _ := windows.UTF16PtrFromString(what.dir)
 	var process windows.ProcessInformation
-	flags := uint32(windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_NEW_PROCESS_GROUP)
+	flags := uint32(windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_NEW_PROCESS_GROUP | windows.EXTENDED_STARTUPINFO_PRESENT)
+	list, err := windows.NewProcThreadAttributeList(1)
+	if err != nil {
+		return nil, err
+	}
+	defer list.Delete()
+	if len(theirs) > 0 {
+		// Without this it would get every open end of this service, and the end of its own input would never be seen.
+		if err := list.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&theirs[0]), uintptr(len(theirs))*unsafe.Sizeof(theirs[0])); err != nil {
+			return nil, err
+		}
+	}
+	info.ProcThreadAttributeList = list.List()
 	if what.desktop == "" {
 		flags |= windows.CREATE_NO_WINDOW
 	}
-	if err := windows.CreateProcessAsUser(what.token, path, command, nil, nil, true, flags, environment(what.env), dir, &info, &process); err != nil {
+	if err := windows.CreateProcessAsUser(what.token, path, command, nil, nil, len(theirs) > 0, flags, environment(what.env), dir, &info.StartupInfo, &process); err != nil {
 		if made.stdin != nil {
 			made.stdin.Close()
 		}

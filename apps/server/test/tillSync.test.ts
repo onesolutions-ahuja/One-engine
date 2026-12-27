@@ -14,8 +14,10 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 
 const url=process.env.METADRIVE_SQL_TEST_DATABASE_URL;
+const windows=process.platform==='win32',exe=windows?'.exe':'';
 const go=(()=>{try{execFileSync('go',['version']);return true;}catch{return false;}})();
 type Any=Record<string,any>;
 const freePort=async()=>{const s=createServer().listen(0,'127.0.0.1');await once(s,'listening');const {port}=s.address() as {port:number};s.close();await once(s,'close');return port;};
@@ -140,14 +142,14 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   await new TillPinService(db).set(tenant,owner.id,'4821');
   await db.query("INSERT INTO md_named_credentials(tenant_id,name,label,protocol,base_url,auth_type,secret_ciphertext) VALUES($1,'Pay','Pay','HTTPS','https://pay.example/','Bearer','\\x01')",[tenant]);
 
-  const runtimeDir=new URL('../../go-runtime/',import.meta.url).pathname,program=join(work,'go-runtime');
+  const runtimeDir=fileURLToPath(new URL('../../go-runtime/',import.meta.url)),program=join(work,'go-runtime'+exe);
   // The helper's key pair, as ssh-keygen makes it.
   execFileSync('ssh-keygen',['-q','-t','ed25519','-N','','-C','helper','-f',join(work,'helper')]);
   const helperKey=readFileSync(join(work,'helper.pub'),'utf8').trim();
   // The platform's program, and one a till has from before it.
-  const older1=join(work,'go-runtime-older');
+  const older1=join(work,'go-runtime-older'+exe);
   for(const [target,built] of [[program,200],[older1,100]] as const)execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-ldflags',"-X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.builtAt="+built+" -X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.testCallouts=on -X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.testClock=quick -X 'github.com/onesolutions-ahuja/One-engine/apps/go-runtime/tillline.testKeys="+helperKey+"'",'-o',target,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
-  for(const name of ['till-line','tillhelp'])execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-o',join(work,name),'./cmd/'+name],{cwd:runtimeDir,stdio:'pipe'});
+  for(const name of ['till-line','tillhelp'])execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-o',join(work,name+exe),'./cmd/'+name],{cwd:runtimeDir,stdio:'pipe'});
   const start=async(database:string,env:Any={},file=program)=>{
    const port=await freePort(),run=spawn(file,[],{env:{...process.env,GO_PUBLISH_ROOT:work,DATABASE_URL:address(database),PORT:String(port),...env},stdio:['ignore','pipe','pipe']});
    processes.push(run);
@@ -493,7 +495,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal((await ask(cloud.base,'Bearer x','POST','/api/go/till-pair/poll',{secret:'x'.repeat(43)})).body.paired,false);
    assert.equal((await pair(boss,shown.code.toLowerCase())).status,200);
    await once(fresh.run,'exit');
-   assert.equal(statSync(keyFile).mode&0o777,0o600);
+   if(!windows)assert.equal(statSync(keyFile).mode&0o777,0o600);
    assert.equal(JSON.parse(readFileSync(keyFile,'utf8')).app,'TILL');
    assert.equal((await pair(boss,shown.code)).status,400); // used
    const linked=await start(names[4]!,env);
@@ -885,9 +887,9 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    // In place of the till's SSH: it greets and answers.
    const ssh=createServer(socket=>{socket.write('SSH-2.0-till\r\n');socket.on('data',data=>socket.write('till:'+data));socket.on('error',()=>{});}).listen(0,'127.0.0.1');await once(ssh,'listening');
    const keyFile=join(work,'till.key');
-   const own=spawn(join(work,'till-line'),[],{env:{...process.env,TILL_PLATFORM:platform,TILL_TOKEN_FILE:keyFile,TILL_SSH:'127.0.0.1:'+(ssh.address() as {port:number}).port},stdio:'ignore'});
+   const own=spawn(join(work,'till-line'+exe),[],{env:{...process.env,TILL_PLATFORM:platform,TILL_TOKEN_FILE:keyFile,TILL_SSH:'127.0.0.1:'+(ssh.address() as {port:number}).port},stdio:'ignore'});
    processes.push(own);
-   const help=(key:string,...words:string[])=>spawn(join(work,'tillhelp'),words,{env:{...process.env,TILLHELP_KEY:key,TILLHELP_PLATFORM:platform,XDG_CONFIG_HOME:join(work,'config'),HOME:work},stdio:['pipe','pipe','pipe']});
+   const help=(key:string,...words:string[])=>spawn(join(work,'tillhelp'+exe),words,{env:{...process.env,TILLHELP_KEY:key,TILLHELP_PLATFORM:platform,XDG_CONFIG_HOME:join(work,'config'),HOME:work},stdio:['pipe','pipe','pipe']});
    const said=async(run:ReturnType<typeof help>)=>{let text='';run.stdout.on('data',data=>{text+=data;});run.stderr.on('data',data=>{text+=data;});await once(run,'close');return text;};
    try{
     assert.match(await said(help(join(work,'helper'),'line',tenant+'/'+seventh)),/not reachable/);
@@ -909,13 +911,13 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     assert.equal((await db.query('SELECT 1 FROM go_till_help WHERE public_key LIKE $1',['%'+made.code.slice(4)+'%'])).rows.length,0,'the code is not kept');
     const row=((await ask(cloud.base,boss,'GET','/api/go/till-sync/tills')).body.tills as Any[]).find(item=>item.tillId===seventh)!;
     assert.ok(row.helpUntil);assert.equal(JSON.stringify(row).includes(made.code),false);
-    const coded=(...words:string[])=>spawn(join(work,'tillhelp'),words,{env:{...process.env,TILLHELP_CODE:made.code,TILLHELP_KEY:'/none',TILLHELP_PLATFORM:platform,XDG_CONFIG_HOME:join(work,'config2'),HOME:work},stdio:['pipe','pipe','pipe']});
+    const coded=(...words:string[])=>spawn(join(work,'tillhelp'+exe),words,{env:{...process.env,TILLHELP_CODE:made.code,TILLHELP_KEY:'/none',TILLHELP_PLATFORM:platform,XDG_CONFIG_HOME:join(work,'config2'),HOME:work},stdio:['pipe','pipe','pipe']});
     const only=await said(coded('list'));
     assert.match(only,/Till 7/);assert.equal(only.trim().split('\n').length,1,only);
     const other=String((await db.query<{t:string}>('SELECT till_id::text AS t FROM go_till_links WHERE till_id<>$1 LIMIT 1',[seventh])).rows[0]!.t);
     assert.match(await said(coded('line',tenant+'/'+other)),/does not open tills/);
     // The till's SSH asks whether a key counts: this one, for this till, now.
-    const allow=async(line:string)=>said(spawn(join(work,'till-line'),['allow',...line.split(' ').slice(0,2)],{env:{...process.env,TILL_PLATFORM:platform,TILL_TOKEN_FILE:keyFile},stdio:['pipe','pipe','pipe']}) as ReturnType<typeof help>);
+    const allow=async(line:string)=>said(spawn(join(work,'till-line'+exe),['allow',...line.split(' ').slice(0,2)],{env:{...process.env,TILL_PLATFORM:platform,TILL_TOKEN_FILE:keyFile},stdio:['pipe','pipe','pipe']}) as ReturnType<typeof help>);
     const line7=String((await db.query<{k:string}>('SELECT public_key AS k FROM go_till_help WHERE till_id=$1 AND ended_at IS NULL',[seventh])).rows[0]!.k);
     assert.equal((await allow(line7)).trim(),line7);
     assert.equal(await allow(helperKey),'','not a help code');

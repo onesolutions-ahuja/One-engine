@@ -92,7 +92,17 @@ func here(rest []string) error {
 	return errors.New("what?")
 }
 
+// atIt: this very program is in the session of the person at the screen (a
+// command window there), not the service's own.
+func atIt() bool {
+	var session uint32
+	return windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &session) == nil && session != 0
+}
+
 func photo() error {
+	if atIt() {
+		return here([]string{"photo"})
+	}
 	content, err := askTheirSession(20*time.Second, "photo")
 	if err != nil {
 		return err
@@ -102,6 +112,9 @@ func photo() error {
 }
 
 func tap(x, y int) error {
+	if atIt() {
+		return here([]string{"tap", strconv.Itoa(x), strconv.Itoa(y)})
+	}
 	_, err := askTheirSession(10*time.Second, "tap", strconv.Itoa(x), strconv.Itoa(y))
 	return err
 }

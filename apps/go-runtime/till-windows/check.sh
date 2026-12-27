@@ -2,7 +2,7 @@
 # Installs Quidtill-Setup.exe on this computer as a till would and looks
 # whether it works. For a throwaway Windows computer only (the build's own).
 #   apps/go-runtime/till-windows/check.sh <Quidtill-Setup.exe> <folder for pictures>
-set -uo pipefail
+set -u
 [ "${CI:-}" = true ] || { echo "only on a throwaway computer" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 setup=$(readlink -f "$1") pictures=$2
@@ -27,11 +27,11 @@ uninstall_(){ MSYS2_ARG_CONV_EXCL='*' "$own/Uninstall.exe" /S; }
 png(){ file "$1" | grep 'PNG image'; }
 picture(){ if "$quidtill" photo >"$tmp/shot.png" 2>"$tmp/photo"; then cp "$tmp/shot.png" "$pictures/$1.png"; else cat "$tmp/photo"; fi; }
 # Never the real platform: the till shows it has no internet.
-platform=http://127.0.0.1:9
+export QUIDTILL_PLATFORM=http://127.0.0.1:9
 
 echo "--- this computer: $(ps_ '(Get-CimInstance Win32_OperatingSystem).Caption; $env:USERNAME; (Get-Process -Id $PID).SessionId' | tr '\n' ' ')"
 began=$(date +%s)
-check "it installs without a question" install_ /TILLONLY=off "/PLATFORM=$platform"
+check "it installs without a question" install_ /TILLONLY=off
 echo "      in $(($(date +%s)-began)) seconds"
 check "the till's server answers" within 60 status
 check "it has no key yet" unpaired
@@ -119,7 +119,7 @@ before=$(signs)
 check "it becomes only a till" "$quidtill" till-only on
 check "Windows signs in as the till" is "$(signs)" 1/quidtill
 check "its password is not in the open" is "$(reg_ "$logon" DefaultPassword)" ""
-check "the till's account is an ordinary one" is "$(ps_ '(Get-LocalGroupMember -SID S-1-5-32-544).Name -match "quidtill"')" ""
+check "the till's account is an ordinary one" is "$(ps_ '@((Get-LocalGroupMember -SID S-1-5-32-544).Name -match "quidtill").Count')" 0
 # A real sign-in of the till's account, over this computer's own remote desktop: its whole desktop is the till window.
 cat >"$tmp/signin.ps1" <<'P'
 $password = 'Check-' + [guid]::NewGuid().ToString('N')
@@ -139,7 +139,7 @@ check "signed in, the till window opens" within 120 theirs Quidtill.exe
 check "and there is no Windows desktop" not theirs explorer.exe
 sleep 10; picture only-a-till
 ps_ 'Get-CimInstance Win32_Process | Where-Object SessionId -gt 1 | Select-Object SessionId,Name | Format-Table -AutoSize | Out-String'
-ps_ "Stop-Process -Force -Name mstsc -ErrorAction SilentlyContinue; logoff ((((quser) -match 'quidtill') -replace '\s+',' ').Trim() -split ' ' | Where-Object { \$_ -match '^\d+\$' } | Select-Object -First 1)" 2>&1 | tail -5
+ps_ "quser; Stop-Process -Force -Name mstsc -ErrorAction SilentlyContinue; Get-CimInstance Win32_Process -Filter \"Name='winlogon.exe'\" | Where-Object SessionId -gt 2 | ForEach-Object { logoff \$_.SessionId }" 2>&1 | tail -5
 sleep 8
 check "and back to Windows as it was" "$quidtill" till-only off
 check "with the sign-in it had" is "$(signs)" "$before"
@@ -149,7 +149,7 @@ check "it can be removed" uninstall_
 check "all of it is gone" within 60 not test -e "$own/quidtill.exe"
 check "the service too" not sc.exe query Quidtill
 check "but not the shop's sales" test -e "$kept/db/PG_VERSION"
-check "it can come back" install_ /TILLONLY=on "/PLATFORM=$platform"
+check "it can come back" install_ /TILLONLY=on
 check "with the same sales" within 60 status
 
 for name in service server database; do echo "--- $name.log"; tail -40 "$kept/logs/$name.log"; done

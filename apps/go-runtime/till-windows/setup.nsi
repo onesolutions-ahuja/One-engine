@@ -31,7 +31,7 @@ VIAddVersionKey LegalCopyright "Une Solutions"
 Page custom askUse keepUse
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Quidtill is ready"
-!define MUI_FINISHPAGE_TEXT "The till opens in a moment. The first time it shows a code: type it in Named Devices."
+!define MUI_FINISHPAGE_TEXT "Quidtill opens in a moment. The first time it shows a code: type it in Named Devices."
 !define MUI_FINISHPAGE_TEXT_REBOOT "Restart the computer: it then opens as a till. The first time it shows a code: type it in Named Devices."
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -82,16 +82,16 @@ Function askUse
   ${If} $First != yes
     Abort ; an update asks nothing
   ${EndIf}
-  !insertmacro MUI_HEADER_TEXT "Quidtill" "What is this computer for?"
+  !insertmacro MUI_HEADER_TEXT "Quidtill" "Which one do you want?"
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateRadioButton} 0 10u 100% 12u "Only a till (best for a shop counter)"
+  ${NSD_CreateRadioButton} 0 10u 100% 12u "Till (for a shop counter)"
   Pop $Choice
-  ${NSD_CreateLabel} 12u 24u -12u 34u "It opens as a till when it is turned on, with no Windows screen and no password. For Windows itself: Ctrl+Alt+Del, Sign out, and choose your own account."
+  ${NSD_CreateLabel} 12u 24u -12u 34u "This computer becomes only a till: it opens Quidtill when it is turned on, with no Windows screen and no password. For Windows itself: Ctrl+Alt+Del, Sign out, and choose your own account."
   Pop $0
-  ${NSD_CreateRadioButton} 0 68u 100% 12u "A till, and other things too"
+  ${NSD_CreateRadioButton} 0 68u 100% 12u "Normal PC app"
   Pop $1
-  ${NSD_CreateLabel} 12u 82u -12u 34u "Windows stays as it is. Quidtill opens when you sign in, and has an icon on the desktop. To close it: Device settings, Go to Windows."
+  ${NSD_CreateLabel} 12u 82u -12u 34u "Quidtill opens in a window from its icon on the desktop, like any other program. Nothing else on this computer changes."
   Pop $0
   ${If} $TillOnly == off
     ${NSD_Check} $1

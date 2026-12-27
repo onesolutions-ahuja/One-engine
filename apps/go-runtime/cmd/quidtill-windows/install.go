@@ -56,13 +56,15 @@ func install(arguments []string) error {
 		}
 	}
 	say("2/4 The till's window")
+	first := setting("TillOnly") == ""
 	if *only != "keep" || setting("TillOnly") == "" {
 		if err := setTillOnly(*only == "on"); err != nil {
 			return err
 		}
 	}
-	// Open again as the person who is there; the installer itself runs as an administrator.
-	if setting("TillOnly") != "1" || kioskHere() {
+	// The service opens it, as the person who is there: this runs as an administrator.
+	// After an update it opens only if it was open (stopAll).
+	if first && !tillOnly() {
 		_ = os.WriteFile(state("control", "open"), []byte("yes"), 0o600)
 	}
 	say("3/4 The till's service")
@@ -168,6 +170,9 @@ func putService() error {
 
 // stopAll: before new files are put in, and before all goes.
 func stopAll() error {
+	if windowOpen() {
+		_ = os.WriteFile(state("control", "open"), []byte("yes"), 0o600)
+	}
 	if manager, err := mgr.Connect(); err == nil {
 		if own, err := manager.OpenService(serviceName); err == nil {
 			_, _ = own.Control(svc.Stop)
@@ -184,6 +189,8 @@ func stopAll() error {
 func uninstall() error {
 	_ = setTillOnly(false)
 	_ = stopAll()
+	_ = os.Remove(state("control", "open"))
+	_ = registry.DeleteKey(registry.LOCAL_MACHINE, keyPath)
 	if manager, err := mgr.Connect(); err == nil {
 		if own, err := manager.OpenService(serviceName); err == nil {
 			_ = own.Delete()

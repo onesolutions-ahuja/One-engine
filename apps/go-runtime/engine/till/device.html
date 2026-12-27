@@ -137,10 +137,10 @@ const pages={
  power:['Restart, shut down',async()=>{
   const {leave}=await call('about');
   const order=(part,title,words,yes)=>()=>question(title,words,yes,()=>{say(words,0);call(part,{}).catch(error=>say(error.message,8000));},'danger');
-  return [leave&&row('Go to Windows','Closes Quidtill. Open it again with its picture on the desktop.',tap('Go to Windows',()=>question('Close Quidtill?','Sales not sent yet are kept and sent as usual.','Close it',()=>window.open('/till-leave')))),
+  return [leave&&row('Close Quidtill','Open it again with its picture on the desktop.',tap('Close',()=>question('Close Quidtill?','Sales not sent yet are kept and sent as usual.','Close it',()=>window.open('/till-leave')))),
    row('Open the till again','Try this first when the till is slow or stuck.',tap('Open again',order('restart-till','Open the till again?','The till closes and opens again. Finish the open sale first.','Open again'))),
-   row('Restart','Takes about a minute.',tap('Restart',order('restart','Restart the till?','The till restarts. Finish the open sale first.','Restart'))),
-   row('Shut down','Press the till’s power button to start it again.',tap('Shut down',order('shutdown','Shut the till down?','The till switches off. Sales not sent yet are kept and go when it is on again.','Shut down')))].filter(Boolean);
+   !leave&&row('Restart','Takes about a minute.',tap('Restart',order('restart','Restart the till?','The till restarts. Finish the open sale first.','Restart'))),
+   !leave&&row('Shut down','Press the till’s power button to start it again.',tap('Shut down',order('shutdown','Shut the till down?','The till switches off. Sales not sent yet are kept and go when it is on again.','Shut down')))].filter(Boolean);
  }]};
 const zoneless=el('button');
 document.querySelector('nav').onclick=event=>{const name=event.target.dataset?.page;if(name)show(name);};

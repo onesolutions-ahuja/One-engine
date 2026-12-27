@@ -132,9 +132,6 @@ func setTillOnly(on bool) error {
 				say("  the account %s stays: %v", kioskUser, err)
 			}
 		}
-		if err := run.SetStringValue("Quidtill", opens); err != nil { // beside the desktop, at sign-in
-			return err
-		}
 		return keepSetting("TillOnly", "0")
 	}
 	random := make([]byte, 16)

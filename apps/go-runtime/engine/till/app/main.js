@@ -3,7 +3,7 @@
 // screen. Printers, drawers and scales on USB, serial or Bluetooth are allowed
 // for the app without asking. The settings come from /etc/quidtill/till.env.
 'use strict';
-const {app, BrowserWindow, session, powerSaveBlocker, screen} = require('electron');
+const {app, BrowserWindow, Menu, session, powerSaveBlocker, screen} = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -22,9 +22,10 @@ const own = 'http://127.0.0.1:' + port;
 const appPage = (name) => own + '/' + String(name || env.TILL_APP || 'quidtill').toLowerCase() + '_go/';
 const pairPage = own + '/till-pair';
 const settingsPage = own + '/till-device';
-// Windows, on a computer that is more than a till: Device settings can close Quidtill.
+// The normal PC app (Windows): a window like any other program's, on a computer that is
+// used for other things too. Everything below that takes the screen over is for a till only.
 const leavePage = own + '/till-leave';
-const mayLeave = process.platform === 'win32' && process.env.QUIDTILL_LEAVE === '1';
+const asApp = process.platform === 'win32' && process.env.QUIDTILL_LEAVE === '1';
 // Which till window this is. The till's program brings its own window files:
 // after an update the files here change, and the window opens again when it is quiet.
 const stamp = () => {
@@ -53,7 +54,7 @@ const handle = `(() => {
   window.__tillRemote(false);
 })()`;
 
-app.commandLine.appendSwitch('kiosk-printing'); // print straight to the printer, no dialog
+if (!asApp) app.commandLine.appendSwitch('kiosk-printing'); // print straight to the printer, no dialog
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-pinch');
 app.commandLine.appendSwitch('touch-events', 'enabled');
@@ -76,6 +77,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 let ending = false;
 app.on('before-quit', () => { ending = true; });
 const stays = (win) => win.on('close', (event) => { if (!ending && process.platform === 'win32') event.preventDefault(); });
+const leave = () => { ending = true; app.exit(7); }; // closed by the person: it is not opened again
 
 const mine = (url) => { try { return new URL(url).origin === own; } catch { return false; } };
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -84,8 +86,14 @@ const status = async () => {
   catch { return null; }
 };
 
+// A window of this size, or as large as the screen lets it be.
+const appWindow = (wide, high) => {
+  const {workArea} = screen.getPrimaryDisplay();
+  return {width: Math.min(wide, workArea.width), height: Math.min(high, workArea.height), center: true, title: 'Quidtill'};
+};
+
 async function open() {
-  powerSaveBlocker.start('prevent-display-sleep');
+  if (!asApp) powerSaveBlocker.start('prevent-display-sleep');
   const devices = session.defaultSession;
   // The app's own pages may use the till's hardware; nothing else may.
   devices.setPermissionCheckHandler((_contents, _permission, origin) => mine(origin));
@@ -107,10 +115,11 @@ async function open() {
   // The main screen is the one the system calls primary; the customer display goes on another.
   const primary = screen.getPrimaryDisplay();
   const window = new BrowserWindow({
-    ...primary.bounds, frame: false, autoHideMenuBar: true, backgroundColor: '#ffffff', show: false,
+    ...(asApp ? appWindow(1280, 860) : {...primary.bounds, frame: false, autoHideMenuBar: true}), backgroundColor: '#ffffff', show: false,
     webPreferences: {contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false},
   });
-  stays(window);
+  if (asApp) window.on('close', () => { if (!ending) leave(); });
+  else stays(window);
   window.webContents.on('select-bluetooth-device', (event, list, choose) => {
     event.preventDefault();
     if (list.length) choose(list[0].deviceId);
@@ -122,10 +131,21 @@ async function open() {
     win.setFullScreen(true);
     win.setKiosk(true);
   };
-  window.once('ready-to-show', () => { window.show(); fill(window, primary); });
+  window.once('ready-to-show', () => { window.show(); if (!asApp) fill(window, primary); });
+  if (asApp) {
+    app.on('second-instance', () => { if (window.isMinimized()) window.restore(); window.show(); window.focus(); }); // its icon again
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      {label: 'Quidtill', submenu: [
+        {label: 'Device settings', click: () => openSettings()},
+        {label: 'Customer screen', click: () => openCustomer?.()},
+        {type: 'separator'}, {label: 'Close', click: leave}]},
+      {label: 'Edit', submenu: [{role: 'undo'}, {role: 'redo'}, {type: 'separator'}, {role: 'cut'}, {role: 'copy'}, {role: 'paste'}, {role: 'selectAll'}]},
+      {label: 'View', submenu: [{label: 'Open the page again', accelerator: 'F5', click: () => window.webContents.reload()}, {role: 'togglefullscreen'}]}]));
+  }
   // Only the app: a link elsewhere does nothing, and no other windows open.
   window.webContents.on('will-navigate', (event, url) => { if (!mine(url)) event.preventDefault(); });
   window.webContents.setWindowOpenHandler(({url}) => { if (url === settingsPage) openSettings(); return {action: 'deny'}; });
+  let openCustomer = null; // once the app itself is there
   // The app's first page again, which asks for the PIN: never straight back into an open screen.
   let home = own;
   window.webContents.on('render-process-gone', () => { window.loadURL(home).catch(() => {}); });
@@ -135,18 +155,18 @@ async function open() {
     if (settings && !settings.isDestroyed()) { settings.focus(); return; }
     const display = screen.getPrimaryDisplay();
     settings = new BrowserWindow({
-      ...display.bounds, frame: false, autoHideMenuBar: true, backgroundColor: '#f3f4f6', show: false,
+      ...(asApp ? {...appWindow(1000, 740), parent: window} : {...display.bounds, frame: false}), autoHideMenuBar: true, backgroundColor: '#f3f4f6', show: false,
       webPreferences: {contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false},
     });
     settings.webContents.on('will-navigate', (event, url) => { if (url !== settingsPage) event.preventDefault(); });
     settings.webContents.setWindowOpenHandler(({url}) => {
-      if (url === leavePage && mayLeave) { ending = true; app.exit(7); } // quidtill-windows does not open it again
+      if (url === leavePage && asApp) leave();
       return {action: 'deny'};
     });
     settings.webContents.on('render-process-gone', () => settings.destroy());
     settings.webContents.on('did-fail-load', () => settings.destroy()); // never a blank screen over the till
-    settings.webContents.on('dom-ready', () => { settings.webContents.executeJavaScript(keyboard).catch(() => {}); });
-    settings.once('ready-to-show', () => { settings.show(); fill(settings, display); settings.focus(); });
+    if (!asApp) settings.webContents.on('dom-ready', () => { settings.webContents.executeJavaScript(keyboard).catch(() => {}); });
+    settings.once('ready-to-show', () => { settings.show(); if (!asApp) fill(settings, display); settings.focus(); });
     settings.once('closed', () => { settings = null; if (!window.isDestroyed()) window.focus(); });
     settings.loadURL(settingsPage).catch(() => {});
   };
@@ -154,7 +174,7 @@ async function open() {
   window.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
   window.webContents.on('dom-ready', () => {
     try {
-      window.webContents.executeJavaScript(keyboard).catch(() => {});
+      if (!asApp) window.webContents.executeJavaScript(keyboard).catch(() => {}); // a PC has a keyboard
       if (window.webContents.getURL() !== pairPage) window.webContents.executeJavaScript(handle).catch(() => {});
     } catch { /* the page went away */ }
   });
@@ -189,27 +209,29 @@ async function open() {
   // code the first time; the app pairs it (PAIRDISPLAY), as any customer screen.
   const displayPage = appPage(now.app) + 'display';
   let customer = null;
-  const openCustomer = () => {
+  openCustomer = () => {
+    if (asApp && customer && !customer.isDestroyed()) { customer.focus(); return; }
     const main = screen.getPrimaryDisplay();
-    const other = screen.getAllDisplays().find((display) => display.id !== main.id);
+    const other = asApp ? main : screen.getAllDisplays().find((display) => display.id !== main.id);
     if (!other || (customer && !customer.isDestroyed())) return;
     customer = new BrowserWindow({
-      ...other.bounds, frame: false, autoHideMenuBar: true, backgroundColor: '#ffffff', focusable: false, show: false,
+      ...(asApp ? appWindow(900, 640) : {...other.bounds, frame: false, focusable: false}), autoHideMenuBar: true, backgroundColor: '#ffffff', show: false,
       webPreferences: {contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false},
     });
     customer.webContents.on('will-navigate', (event, url) => { if (!mine(url)) event.preventDefault(); });
     customer.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
     customer.webContents.on('render-process-gone', () => customer.reload());
     customer.once('ready-to-show', () => {
+      if (asApp) { customer.show(); return; }
       customer.showInactive();
       fill(customer, other);
       window.focus(); // the cashier's screen keeps the keyboard and the touches
     });
     customer.loadURL(displayPage).catch(() => {});
   };
-  openCustomer();
-  screen.on('display-added', openCustomer);
-  screen.on('display-removed', () => { if (customer && !customer.isDestroyed() && screen.getAllDisplays().length < 2) customer.close(); });
+  // A PC's second screen is the person's own: there it opens only from the menu.
+  if (!asApp) { openCustomer(); screen.on('display-added', openCustomer); }
+  if (!asApp) screen.on('display-removed', () => { if (customer && !customer.isDestroyed() && screen.getAllDisplays().length < 2) customer.close(); });
 
   // Internet on or off, as the till's server knows it (offline permissions use it),
   // and a newly switched version of the app, taken when nobody is touching the screen.

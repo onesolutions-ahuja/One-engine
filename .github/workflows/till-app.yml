@@ -97,6 +97,7 @@ jobs:
       - name: Install it like a till
         env:
           CI: 'true'
+          PICTURES_IN_LOG: ${{ github.event_name == 'workflow_dispatch' && 'yes' || '' }}
         run: apps/go-runtime/till-windows/check.sh out/Quidtill-Setup.exe pictures
       - uses: actions/upload-artifact@v4
         if: always()

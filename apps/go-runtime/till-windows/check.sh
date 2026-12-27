@@ -25,7 +25,7 @@ is(){ [ "$1" = "$2" ] || { echo "it is: $1"; return 1; }; }
 install_(){ MSYS2_ARG_CONV_EXCL='*' "$setup" /S "$@"; }
 uninstall_(){ MSYS2_ARG_CONV_EXCL='*' "$own/Uninstall.exe" /S; }
 png(){ file "$1" | grep 'PNG image'; }
-picture(){ if "$quidtill" photo >"$tmp/shot.png" 2>"$tmp/photo"; then cp "$tmp/shot.png" "$pictures/$1.png"; else cat "$tmp/photo"; fi; }
+picture(){ if "$quidtill" photo >"$tmp/shot.png" 2>"$tmp/photo"; then cp "$tmp/shot.png" "$pictures/$1.png"; [ -z "${PICTURES_IN_LOG:-}" ] || echo "PICTURE $1 $(base64 -w 0 "$tmp/shot.png")"; else cat "$tmp/photo"; fi; }
 # Never the real platform: the till shows it has no internet.
 export QUIDTILL_PLATFORM=http://127.0.0.1:9
 
@@ -56,8 +56,26 @@ check "a picture of the screen" png "$pictures/pairing.png"
 
 # A tap on "Device settings", as a person would: in thousandths of the screen.
 tap(){ local size; size=($(file "$pictures/pairing.png" | sed -E 's/.* ([0-9]+) x ([0-9]+).*/\1 \2/')); "$quidtill" tap "$((size[0]*$1/1000))" "$((size[1]*$2/1000))"; }
-check "a tap goes to the screen" tap 500 870
-sleep 4; picture settings
+# The names of all windows that show.
+cat >"$tmp/windows.ps1" <<'P'
+Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public delegate bool F(IntPtr w,IntPtr l);
+[DllImport("user32.dll")]public static extern bool EnumWindows(F f,IntPtr l);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr w);
+[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr w,StringBuilder s,int n);}'
+[W]::EnumWindows({param($w,$l) if([W]::IsWindowVisible($w)){$s=New-Object Text.StringBuilder 200;[void][W]::GetWindowText($w,$s,200);if($s.Length){$s.ToString()}};$true},0)
+P
+shows(){ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$tmp/windows.ps1")" | tr -d '\r' | tee /dev/stderr | grep -qx "$1"; }
+check "a tap goes to the screen" tap 500 838
+check "and opens Device settings" within 10 shows "Device settings"
+sleep 2; picture settings
+# The normal PC app: closed is closed, its icon opens it, and it does not start by itself.
+closes(){ ps_ "(Get-Process Quidtill | Where-Object MainWindowHandle -ne 0).CloseMainWindow()"; within 15 not running Quidtill && sleep 6 && not running Quidtill; }
+check "closing the window closes it" closes
+check "it does not open by itself at sign-in" is "$(reg_ 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' Quidtill)" ""
+check "and the till goes on behind it" status
+"$own/QuidtillService.exe" session & # its icon
+check "its icon opens it" within 30 running Quidtill
+again(){ "$own/QuidtillService.exe" session; is "$(ps_ "@(Get-Process QuidtillService | Where-Object SessionId -ne 0).Count")" 1; }
+check "a second time it only comes to the front" again
 
 # Help from afar. This computer's own copy knows a key made here, as if it came in the file.
 ssh-keygen -q -t ed25519 -N '' -C helper -f "$tmp/helper"

@@ -928,12 +928,12 @@ func printInt64(value any) int64 {
 // PDF: Files create, 512MiB tenant quota under advisory lock,
 // sha256, returns "asset:<uuid>".
 func (core *engineCore) storeMediaPDF(ctx context.Context, session Session, name string, content []byte) (string, error) {
-	return core.storeMediaPDFAs(ctx, session, "", name, content)
+	return core.storeMediaAs(ctx, session, "", name, "application/pdf", content)
 }
 
-// storeMediaPDFAs keeps the PDF under a given id (a till's own), or a new one.
-// The same id again changes nothing.
-func (core *engineCore) storeMediaPDFAs(ctx context.Context, session Session, id, name string, content []byte) (string, error) {
+// storeMediaAs keeps a PDF or a picture under a given id (a till's own), or a
+// new one. The same id again changes nothing.
+func (core *engineCore) storeMediaAs(ctx context.Context, session Session, id, name, contentType string, content []byte) (string, error) {
 	if err := core.services.Permissions.Require(ctx, session, "Files", PermissionCreate); err != nil {
 		return "", err
 	}
@@ -950,7 +950,11 @@ func (core *engineCore) storeMediaPDFAs(ctx context.Context, session Session, id
 	if name == "" {
 		return "", &Error{Code: CodeValidation, Message: "Invalid media asset name"}
 	}
-	if len(content) < 12 || len(content) > 5*1024*1024 ||
+	if contentType != "application/pdf" {
+		if err := checkPicture(contentType, content); err != nil {
+			return "", err
+		}
+	} else if len(content) < 12 || len(content) > 5*1024*1024 ||
 		!bytes.HasPrefix(content, []byte("%PDF-")) ||
 		!bytes.Contains(content[max(0, len(content)-2048):], []byte("%%EOF")) {
 		return "", &Error{Code: CodeValidation, Message: "Invalid PDF document content"}
@@ -969,7 +973,7 @@ func (core *engineCore) storeMediaPDFAs(ctx context.Context, session Session, id
 		core.memory.sequence++
 		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", core.memory.sequence)
 		core.memory.mediaAssets[session.tenantID+"/"+id] =
-			&printImage{contentType: "application/pdf", content: content}
+			&printImage{contentType: contentType, content: content}
 		return "asset:" + id, nil
 	}
 	var fileID string
@@ -993,9 +997,9 @@ FROM md_tenant_media_assets WHERE tenant_id = $1`, session.tenantID)
 		rows, err = querier.query(ctx, `
 INSERT INTO md_tenant_media_assets
   (id, tenant_id, name, content_type, byte_size, checksum, content, created_by)
-VALUES (COALESCE(NULLIF($7, '')::uuid, gen_random_uuid()), $1, $2, 'application/pdf', $3, $4, $5, $6)
+VALUES (COALESCE(NULLIF($7, '')::uuid, gen_random_uuid()), $1, $2, $8, $3, $4, $5, $6)
 ON CONFLICT DO NOTHING RETURNING id`,
-			session.tenantID, name, len(content), checksum, content, session.userID, id)
+			session.tenantID, name, len(content), checksum, content, session.userID, id, contentType)
 		if err != nil {
 			return err
 		}
@@ -1005,7 +1009,7 @@ ON CONFLICT DO NOTHING RETURNING id`,
 			fileID = id // already here
 		}
 		if core.till != nil && fileID != "" {
-			return core.till.keepNews(ctx, querier, tillNews{Kind: "file", User: session.userID, ID: fileID, Name: name})
+			return core.till.keepNews(ctx, querier, tillNews{Kind: "file", User: session.userID, ID: fileID, Name: name, ContentType: contentType})
 		}
 		return nil
 	})

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -1296,6 +1297,34 @@ type reportCatalogObject struct {
 	Fields  []reportCatalogField `json:"fields"`
 }
 
+// reportTypeWords are the main server's names of the field types (object-definition.ts).
+var reportTypeWords = map[string]string{
+	"text": "Text", "number": "Number", "boolean": "Checkbox", "date": "Date", "datetime": "Date/Time", "time": "Time",
+	"reference": "Lookup", "email": "Email", "phone": "Phone", "url": "URL", "image": "Image", "file": "File", "picklist": "Picklist",
+	"multipicklist": "Multi-Select Picklist", "textarea": "Text Area", "longtext": "Long Text Area",
+	"richtext": "Rich Text Area", "encryptedtext": "Text (Encrypted)", "currency": "Currency", "percent": "Percent", "formula": "Formula",
+	"geolocation": "Geolocation", "address": "Address", "rollup": "Roll-Up Summary", "autonumber": "AutoNumber",
+}
+
+func reportTypeWord(row map[string]any) string {
+	kind := rowString(row, "data_type")
+	word := reportTypeWords[kind]
+	switch {
+	case kind == "formula":
+		if of := rowString(row, "formula_return_type"); of != "" {
+			return "Formula(" + of + ")"
+		}
+		return "Formula(Text)"
+	case kind == "text" && rowInt(row, "max_length") > 0:
+		return fmt.Sprintf("Text(%d)", rowInt(row, "max_length"))
+	case listCasts[kind] == "numeric" && word != "" && row["precision"] != nil:
+		return fmt.Sprintf("%s(%d, %d)", word, rowInt(row, "precision"), rowInt(row, "scale"))
+	case word == "":
+		return kind
+	}
+	return word
+}
+
 // reportCatalogObjects lists every Object with its fields: Postgres
 // md_object_definitions/md_field_definitions (main definitions.list),
 // or the package schema in memory mode.
@@ -1305,13 +1334,13 @@ func (server *Server) reportCatalogObjects(ctx context.Context, session Session)
 		querier := server.core.querierFor(ctx)
 		objectRows, err := querier.query(ctx,
 			`SELECT api_name,label FROM md_object_definitions
-			 WHERE tenant_id=$1 AND deleted_at IS NULL ORDER BY lower(label),lower(api_name)`,
+			 WHERE tenant_id=$1 AND deleted_at IS NULL ORDER BY api_name`,
 			session.tenantID)
 		if err != nil {
 			return nil, err
 		}
 		fieldRows, err := querier.query(ctx,
-			`SELECT object_api,api_name,label,data_type,related_object FROM md_field_definitions
+			`SELECT object_api,api_name,label,data_type,related_object,max_length,precision,scale,formula_return_type FROM md_field_definitions
 			 WHERE tenant_id=$1 AND deleted_at IS NULL ORDER BY object_api,api_name`,
 			session.tenantID)
 		if err != nil {
@@ -1339,7 +1368,7 @@ func (server *Server) reportCatalogObjects(ctx context.Context, session Session)
 			}
 			objects[index].Fields = append(objects[index].Fields, reportCatalogField{
 				APIName: rowString(row, "api_name"), Label: label,
-				DataType: rowString(row, "data_type"), Lookup: rowString(row, "related_object"),
+				DataType: reportTypeWord(row), Lookup: rowString(row, "related_object"),
 			})
 		}
 		return objects, nil

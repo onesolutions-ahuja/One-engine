@@ -43,6 +43,16 @@ type listQuestion struct {
 	filters                  []listFilter
 	logic, scope             string
 	cursor                   *listCursor
+	totals                   *listTotals // the totals over these records instead of the records
+}
+
+// listTotals: SUM, COUNT, MIN and MAX over every record of a list, in all or
+// per group of one or more fields (RecordEngine.aggregate), for the reports.
+type listTotals struct {
+	columns []liveColumn
+	groups  []liveGroup
+	overall []any
+	rows    []liveTotalRow
 }
 
 // listField is one field a list may filter or sort by, as SQL.
@@ -820,6 +830,18 @@ WHERE s.tenant_id = $1 AND s.object_api = $2 AND COALESCE(o.allow_search, true) 
 	if len(where) > 0 {
 		filter = "(" + strings.Join(where, ") AND (") + ")"
 	}
+	if question.totals != nil {
+		return &QueryResult{}, core.listTotals(ctx, builder, native, rules, fields, readable, question.totals, func(selected, grouping string) string {
+			return fmt.Sprintf(`
+WITH authorized AS MATERIALIZED (
+  SELECT r.id FROM md_records r JOIN %q nr ON nr.tenant_id = r.tenant_id AND nr.id = r.id
+  WHERE r.tenant_id = %s AND r.object_api = %s AND r.is_deleted = false AND nr.is_deleted = false AND %s AND (%s)
+)
+SELECT %s FROM authorized a JOIN md_records r ON r.tenant_id = %s AND r.object_api = %s AND r.id = a.id
+JOIN %q nr ON nr.tenant_id = r.tenant_id AND nr.id = r.id %s`, native.tableName, tenant, objectParam, filter, access,
+				selected, tenant, objectParam, native.tableName, grouping)
+		})
+	}
 	from, offset := "", question.offset
 	if cursor := question.cursor; cursor != nil {
 		field := ""
@@ -992,6 +1014,146 @@ FROM md_list_view_filters f WHERE f.tenant_id = $1 AND f.view_id = $2 ORDER BY f
 	}
 	if question.logic == "" {
 		question.logic = rowString(view, "filter_logic")
+	}
+	return nil
+}
+
+// listTotals copies aggregateRows (record-engine.ts).
+func (core *engineCore) listTotals(ctx context.Context, builder *sqlBuilder, native *nativeObject, rules *objectRules,
+	fields map[string]*listField, readable map[string]bool, totals *listTotals, statement func(selected, grouping string) string) error {
+	may := func(name string) error {
+		if !readable[name] {
+			return &Error{Code: CodePermissionDenied, Message: "Permission error: you cannot read " + name}
+		}
+		return nil
+	}
+	valueOf := func(name string) (string, string, error) {
+		field := fields[name]
+		if field != nil && rules.fields[name] == nil {
+			return field.value, field.kind, nil // CreatedDate, LastModifiedDate
+		}
+		if field == nil {
+			return "", "", uiInvalid("Unknown field " + name)
+		}
+		if err := may(name); err != nil {
+			return "", "", err
+		}
+		if field.dataType == "formula" {
+			sql, simple := numericFormulaSQL(field.formula, fields)
+			if !simple || listCasts[strings.ToLower(field.returns)] != "numeric" {
+				return "", "", uiInvalid("Totals cannot use the formula field " + name)
+			}
+			for _, source := range formulaSources(field.formula) {
+				if rules.fields[source] != nil {
+					if err := may(source); err != nil {
+						return "", "", err
+					}
+				}
+			}
+			return sql, "number", nil
+		}
+		if field.value == "" {
+			return "", "", uiInvalid("Totals cannot use the field " + name)
+		}
+		switch {
+		case field.dataType == "rollup", listCasts[field.kind] == "numeric":
+			return native.typedExpression(name, "numeric"), "number", nil
+		case field.kind == "date":
+			return native.typedExpression(name, "date"), "date", nil
+		case field.kind == "datetime":
+			return native.typedExpression(name, "timestamptz"), "datetime", nil
+		}
+		return field.text, "text", nil
+	}
+	var selected, places []string
+	for index, group := range totals.groups {
+		sql := "r.id::text"
+		if group.bucket != "" {
+			value, kind, err := valueOf(group.field)
+			if err != nil {
+				return err
+			}
+			local := "(" + value + ")::timestamp"
+			if kind == "datetime" {
+				zone := group.timeZone
+				if zone == "" {
+					zone = "UTC"
+				}
+				local = "(" + value + ") AT TIME ZONE " + builder.bind(zone) + "::text"
+			} else if kind != "date" {
+				return uiInvalid("A date bucket needs a Date or Date/Time field: " + group.field + " is not")
+			}
+			sql = "to_char(date_trunc('" + group.bucket + "', " + local + "), 'YYYY-MM-DD')"
+		} else if group.field != "Id" {
+			field := fields[group.field]
+			if field == nil || rules.fields[group.field] == nil || field.text == "" || listUnusable[field.dataType] {
+				return uiInvalid("Invalid totals grouping")
+			}
+			if err := may(group.field); err != nil {
+				return err
+			}
+			sql = field.text
+		}
+		selected = append(selected, sql+" AS group_key"+strconv.Itoa(index))
+		places = append(places, strconv.Itoa(index+1))
+	}
+	numeric := make([]bool, len(totals.columns))
+	for index, column := range totals.columns {
+		name := " AS a" + strconv.Itoa(index)
+		if column.function == AggregateCount {
+			selected, numeric[index] = append(selected, "count(*)::text"+name), true
+			continue
+		}
+		value, kind, err := valueOf(column.field)
+		if err != nil {
+			return err
+		}
+		sql := map[AggregateFunction]string{AggregateSum: "sum", AggregateAverage: "avg", AggregateMin: "min", AggregateMax: "max"}[column.function]
+		least := column.function == AggregateMin || column.function == AggregateMax
+		switch {
+		case kind == "number":
+			numeric[index] = true
+			selected = append(selected, fmt.Sprintf("COALESCE(%s(%s), 0)::text%s", sql, value, name))
+		case !least:
+			return uiInvalid(map[bool]string{true: "SUMIFS", false: "AVERAGEIFS"}[column.function == AggregateSum] + " needs a number field: " + column.field + " is not")
+		case kind == "date":
+			selected = append(selected, fmt.Sprintf("COALESCE(%s(%s)::text, '')%s", sql, value, name))
+		case kind == "datetime":
+			selected = append(selected, fmt.Sprintf(`COALESCE(to_char(%s(%s) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '')%s`, sql, value, name))
+		default:
+			return uiInvalid(map[bool]string{true: "MINIFS", false: "MAXIFS"}[column.function == AggregateMin] + " needs a number or date field: " + column.field + " is not")
+		}
+	}
+	grouping := ""
+	if len(places) > 0 {
+		grouping = "GROUP BY " + strings.Join(places, ", ")
+	}
+	rows, err := core.querierFor(ctx).query(ctx, statement(strings.Join(selected, ", "), grouping), builder.args...)
+	if err != nil {
+		return err
+	}
+	read := func(row map[string]any) []any {
+		values := make([]any, len(totals.columns))
+		for index := range values {
+			text, _ := row["a"+strconv.Itoa(index)].(string)
+			if values[index] = text; numeric[index] {
+				number, _ := strconv.ParseFloat(text, 64)
+				values[index] = number
+			}
+		}
+		return values
+	}
+	if len(totals.groups) == 0 {
+		totals.overall = read(rows[0])
+		return nil
+	}
+	totals.overall = read(nil)
+	for _, row := range rows {
+		keys := make([]string, len(totals.groups))
+		for index := range keys {
+			keys[index] = toText(row["group_key"+strconv.Itoa(index)])
+		}
+		totals.rows = append(totals.rows, liveTotalRow{key: keys[0], keys: keys, values: read(row)})
 	}
 	return nil
 }

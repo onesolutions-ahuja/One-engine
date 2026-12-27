@@ -51,7 +51,12 @@ func reportTable(result *ReportResult) [][]reportCell {
 				}
 				continue
 			}
-			cells[index] = reportCell{text: jsString(value)}
+			text := jsString(value)
+			// A day is written as a day. (The main server writes "Sat Dec 19 2026 00:00:00 GMT+0000 …".)
+			if column.Type == "date" && strings.HasSuffix(text, "T00:00:00.000Z") {
+				text = text[:len("2006-01-02")]
+			}
+			cells[index] = reportCell{text: text}
 		}
 		table = append(table, cells)
 	}

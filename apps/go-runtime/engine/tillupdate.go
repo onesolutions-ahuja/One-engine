@@ -345,7 +345,9 @@ func (till *tillSync) update(ctx context.Context) error {
 		till.stateMu.Unlock()
 		_ = keepTillState(ctx, till.database, "till", answer.TillID)
 	}
-	waiting, switched := 0, false
+	// The program goes before the app: a new app may need what only the new program can do.
+	program := answer.Runtime != nil && wantsRuntime(*answer.Runtime)
+	waiting, switched, due := 0, false, map[string]int64{}
 	var firstErr error
 	keep := func(err error) {
 		if err != nil && firstErr == nil {
@@ -381,13 +383,12 @@ func (till *tillSync) update(ctx context.Context) error {
 			waiting++
 			continue
 		}
-		if err := writeCurrentPointer(appsDir, app.AppID, app.Version); err != nil {
-			keep(err)
+		if program && current != 0 {
+			due[app.AppID] = app.Version
+			waiting++
 			continue
 		}
-		log.Printf("till: %s now uses version %d", app.AppAPI, app.Version)
-		switched = true
-		pruneVersions(filepath.Join(appsDir, app.AppID, "versions"), app.Version)
+		switched = till.useVersions(map[string]int64{app.AppID: app.Version}) || switched
 	}
 	till.stateMu.Lock()
 	till.waitingVersions = waiting
@@ -396,8 +397,8 @@ func (till *tillSync) update(ctx context.Context) error {
 	if switched && till.reload != nil {
 		keep(till.reload())
 	}
-	if answer.Runtime != nil {
-		keep(till.updateRuntime(ctx, *answer.Runtime, answer.Apps, now))
+	if program {
+		keep(till.updateRuntime(ctx, *answer.Runtime, answer.Apps, now, due))
 	}
 	// Only now may the window open again: never while this program is about to stop.
 	till.stateMu.Lock()
@@ -595,18 +596,41 @@ func pruneVersions(versionsDir string, inUse int64) {
 	}
 }
 
+// useVersions: the apps run these versions from now on.
+func (till *tillSync) useVersions(versions map[string]int64) (switched bool) {
+	appsDir := filepath.Join(till.root, "tenants", till.tenantID(), "apps")
+	for app, version := range versions {
+		if _, err := os.Stat(filepath.Join(appsDir, app, "versions", strconv.FormatInt(version, 10))); err != nil {
+			continue // not (or no longer) here: the next check brings it
+		}
+		if err := writeCurrentPointer(appsDir, app, version); err != nil {
+			log.Printf("till: %v", err)
+			continue
+		}
+		log.Printf("till: app %s now uses version %d", app, version)
+		switched = true
+		pruneVersions(filepath.Join(appsDir, app, "versions"), version)
+	}
+	return switched
+}
+
+// wantsRuntime: the platform has a newer program for this till, and the
+// system here starts it again after it stops (systemd).
+func wantsRuntime(want tillRuntime) bool {
+	have, path := ownRuntime()
+	return path != "" && have.SHA256 != want.SHA256 && os.Getenv("INVOCATION_ID") != "" &&
+		(have.Built == 0 || want.Built > have.Built) // a till file may be ahead of the platform
+}
+
+// tillStartVersions: app versions the new program uses from its start (takeStartVersions).
+const tillStartVersions = "update:at-start"
+
 // updateRuntime: a new program is downloaded beside this one and put in its
 // place at the update time of the apps (the earliest that is on); then this
-// program stops and the system starts the new one. Only under systemd, which
-// starts it again.
-func (till *tillSync) updateRuntime(ctx context.Context, want tillRuntime, apps []tillAppVersion, now bool) error {
-	have, path := ownRuntime()
-	if path == "" || have.SHA256 == want.SHA256 || os.Getenv("INVOCATION_ID") == "" {
-		return nil
-	}
-	if have.Built > 0 && want.Built <= have.Built {
-		return nil // this till has a newer one (a till file ahead of the platform)
-	}
+// program stops and the system starts the new one, with the app versions that
+// are due.
+func (till *tillSync) updateRuntime(ctx context.Context, want tillRuntime, apps []tillAppVersion, now bool, versions map[string]int64) error {
+	_, path := ownRuntime()
 	next := path + ".new"
 	if sum, _, err := fileSHA256(next); err != nil || sum != want.SHA256 {
 		if err := till.fetchFile(ctx, map[string]any{"runtime": true, "os": runtime.GOOS, "arch": runtime.GOARCH}, next, want.SHA256); err != nil {
@@ -626,7 +650,7 @@ func (till *tillSync) updateRuntime(ctx context.Context, want tillRuntime, apps 
 			return err
 		}
 	}
-	due := now
+	due := now || len(versions) > 0
 	for _, app := range apps {
 		if app.AutoUpdate && dueSince(since, app.At, time.Now()) {
 			due = true
@@ -634,6 +658,9 @@ func (till *tillSync) updateRuntime(ctx context.Context, want tillRuntime, apps 
 	}
 	if !due {
 		return nil
+	}
+	if err := keepTillState(ctx, till.database, tillStartVersions, versions); err != nil {
+		return err
 	}
 	if err := os.Rename(next, path); err != nil {
 		return err

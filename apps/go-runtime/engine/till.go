@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -94,6 +95,7 @@ type tillSync struct {
 	freshening      sync.Map     // kept answers being asked again now
 	updateNow       bool         // someone at the till asked for the new version now
 	forward         http.Handler // calls that go on to the platform (tillproxy.go)
+	changed         atomic.Bool  // the set-up was changed through this till a moment ago (changeThere)
 	remoteTold      tillRemote   // what the platform has of this till's remote control
 	lockRead        time.Time    // when the app's sign-in time was last read (lockAfter)
 	lockSeconds     int64
@@ -141,6 +143,7 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 	if err := till.prepare(ctx); err != nil {
 		return err
 	}
+	till.takeStartVersions(ctx)
 	till.stampVersions()
 	server.till = till
 	server.core.ownTill = till.thisTill
@@ -625,10 +628,15 @@ func (till *tillSync) takeSetup(ctx context.Context) error {
 	if _, err := till.load(ctx, "setup", &known); err != nil {
 		return err
 	}
+	for _, table := range tillSetupTables {
+		if _, named := known[table.name]; table.asked && !named {
+			known[table.name] = ""
+		}
+	}
 	var answer struct {
 		Tables []setupAnswer `json:"tables"`
 	}
-	if err := till.ask(ctx, "setup", map[string]any{"known": known}, &answer); err != nil || len(answer.Tables) == 0 {
+	if err := till.ask(ctx, "setup", map[string]any{"known": known, "fresh": till.changed.Swap(false)}, &answer); err != nil || len(answer.Tables) == 0 {
 		return err
 	}
 	tables := map[string]setupTable{}
@@ -649,14 +657,16 @@ ON CONFLICT (%s) DO UPDATE SET next_value = GREATEST(%q.next_value, EXCLUDED.nex
 				known[table.Name] = table.Hash
 				continue
 			}
-			kept := ""
+			kept, conflict := "", ""
 			if table.Name == "md_tenant_media_assets" {
-				kept = " WHERE content_type <> 'application/pdf'" // the PDFs are this till's
+				// The PDFs are this till's, and so are pictures the platform does not have yet.
+				kept = " WHERE content_type <> 'application/pdf' AND id::text NOT IN (SELECT body->>'id' FROM till_tell WHERE kind = 'file')"
+				conflict = "id"
 			}
 			if _, err := tx.exec(ctx, fmt.Sprintf("DELETE FROM %q%s", table.Name, kept)); err != nil {
 				return err
 			}
-			if err := till.put(ctx, tx, table.Name, table.Rows, ""); err != nil {
+			if err := till.put(ctx, tx, table.Name, table.Rows, conflict); err != nil {
 				return err
 			}
 			known[table.Name] = table.Hash

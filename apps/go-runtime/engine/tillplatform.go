@@ -150,6 +150,7 @@ type tillNews struct {
 	ID             string    `json:"id,omitempty"`
 	Name           string    `json:"name,omitempty"`
 	Content        string    `json:"content,omitempty"`
+	ContentType    string    `json:"contentType,omitempty"` // of a picture; none: a PDF
 }
 
 var tillHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -330,7 +331,7 @@ WHERE md_session_staff.signed_in_at <= EXCLUDED.signed_in_at`,
 	return err
 }
 
-// tillFileIn: a PDF made on the till, kept under the same id.
+// tillFileIn: a PDF made on the till or a picture added there, kept under the same id.
 func (core *engineCore) tillFileIn(ctx context.Context, link tillLink, news tillNews) error {
 	content, err := base64.StdEncoding.DecodeString(news.Content)
 	if err != nil || !deviceIDPattern.MatchString(news.ID) {
@@ -340,14 +341,17 @@ func (core *engineCore) tillFileIn(ctx context.Context, link tillLink, news till
 	if err != nil {
 		return err
 	}
-	_, err = core.storeMediaPDFAs(ctx, session, news.ID, news.Name, content)
+	if news.ContentType == "" {
+		news.ContentType = "application/pdf"
+	}
+	_, err = core.storeMediaAs(ctx, session, news.ID, news.Name, news.ContentType, content)
 	return err
 }
 
 // ---- the till's side ----
 
 var (
-	errTillNeedsInternet = &Error{Code: CodeUnavailable, Message: "No internet: this needs the platform"}
+	errTillNeedsInternet = &Error{Code: CodeUnavailable, Message: goOnline}
 	errTillNeedsUpdate   = &Error{Code: CodeUnavailable, Message: "The platform needs its update before the till can do this"}
 )
 
@@ -407,7 +411,7 @@ func (till *tillSync) tell(ctx context.Context) error {
 		if err := json.Unmarshal([]byte(rowString(rows[0], "body")), &news); err != nil {
 			return err
 		}
-		if news.Kind == "file" { // the PDF itself is kept once, in the till's files
+		if news.Kind == "file" { // the file itself is kept once, in the till's files
 			file, err := till.database.query(ctx, `SELECT content FROM md_tenant_media_assets WHERE tenant_id = (SELECT id FROM md_tenants) AND id = $1`, news.ID)
 			if err != nil {
 				return err

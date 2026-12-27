@@ -553,7 +553,7 @@ func (till *tillSync) offline(writer http.ResponseWriter, request *http.Request)
 			return
 		}
 	}
-	message := "No internet: this needs the platform"
+	message := goOnline
 	if request.URL.Path == "/api/auth/app/sign-in" || request.URL.Path == "/api/auth/login" {
 		message = "No internet: signing in needs the platform once"
 	}

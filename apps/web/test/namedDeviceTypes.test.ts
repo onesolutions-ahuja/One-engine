@@ -66,3 +66,12 @@ test('a saved card reader finds its connector pairing operation',()=>{
  assert.equal(connectorHasOperation(callouts,'StripeConnector','GetPairing'),false);
  assert.equal(connectorHasOperation(callouts,'SquareConnector','GetPairing'),true);
 });
+
+test('a network printer needs its address or a printer link',()=>{
+ const printer=(patch:Partial<NamedDeviceDraft>)=>namedDeviceDraftError(draft({DeviceType:'Receipt Printer',Connection:'Network',DeviceId:'',Address:'',...patch}));
+ assert.match(printer({}),/address/);
+ for(const Address of ['192.168.1.50','192.168.1.50:9100',' printer.local '])assert.equal(printer({Address}),'',Address);
+ for(const Address of ['usb:04b8:0202','http://192.168.1.50','192.168.1.50:99999','a b'])assert.match(printer({Address}),/like 192/,Address);
+ assert.equal(printer({DeviceId:'k'.repeat(48)}),'');
+ assert.equal(namedDeviceSaveValues(draft({DeviceType:'Receipt Printer',Connection:'Network',Address:' 192.168.1.50 '})).Address,'192.168.1.50');
+});

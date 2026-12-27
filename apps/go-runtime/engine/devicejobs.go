@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -121,7 +120,7 @@ func (server *Server) runDevice(request *http.Request, session Session, body dev
 	if body.Find || answer.Connection != "Network" {
 		return answer, nil
 	}
-	if err := server.core.queueDeviceJob(ctx, session, toText(device["DeviceId"]), command, body.Text, body.Image); err != nil {
+	if err := server.core.deviceJob(ctx, session, device, command, body.Text, body.Image); err != nil {
 		return deviceAnswer{}, err
 	}
 	answer.Queued = true
@@ -140,9 +139,8 @@ func (core *engineCore) queueDeviceJob(ctx context.Context, session Session, key
 		content = text + "\n\n"
 	}
 	if image != "" {
-		raw, err := base64.StdEncoding.DecodeString(image)
-		if command != "PRINT" || err != nil || len(image) > 1_500_000 || !bytes.HasPrefix(raw, []byte("\x89PNG\r\n\x1a\n")) {
-			return &Error{Code: CodeValidation, Message: "Receipt image must be a PNG under 1 MB"}
+		if _, err := receiptImage(command, image); err != nil {
+			return err
 		}
 		content, media = image, "image/png"
 	}

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawn,type ChildProcess} from 'node:child_process';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {createServer as createHttp,request as httpRequest} from 'node:http';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -28,7 +28,7 @@ const until=async(what:string,check:()=>Promise<unknown>,ms=30_000)=>{
  }
 };
 
-test('a till works from its own database and syncs with the platform',{skip:!url||!go,timeout:600_000},async t=>{
+test('a till works from its own database and syncs with the platform',{skip:!url||!go,timeout:1_200_000},async t=>{
  const {Pool}=await import('pg');
  const {SqlPersistence}=await import('../src/system-files/sql-persistence.js');
  const {applySystemMigrations}=await import('../src/system-support/system-migrations.js');
@@ -40,7 +40,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
  const {TillPinService,StaffPinService}=await import('../src/system-support/till-pin-service.js');
  process.env.METADRIVE_CREDENTIAL_ENCRYPTION_KEY??=randomBytes(32).toString('base64');
 
- const work=mkdtempSync(join(tmpdir(),'till-sync-')),stamp=Date.now(),names=['till_cloud_'+stamp,'till_shop_'+stamp,'till_second_'+stamp,'till_third_'+stamp,'till_fourth_'+stamp,'till_fifth_'+stamp,'till_sixth_'+stamp];
+ const work=mkdtempSync(join(tmpdir(),'till-sync-')),stamp=Date.now(),names=['till_cloud_'+stamp,'till_shop_'+stamp,'till_second_'+stamp,'till_third_'+stamp,'till_fourth_'+stamp,'till_fifth_'+stamp,'till_sixth_'+stamp,'till_seventh_'+stamp];
  const admin=new Pool({connectionString:url}),processes:ChildProcess[]=[],pools:InstanceType<typeof Pool>[]=[];
  const address=(name:string)=>{const own=new URL(url!);own.pathname='/'+name;return own.toString();};
  for(const name of names)await admin.query('CREATE DATABASE '+name);
@@ -88,6 +88,8 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    return send(200,{access_token:access,refresh_token:body.refresh_token,token_type:'Bearer',expires_in:900,app:'quidtill',expires_after:'1w'},
     {'set-cookie':'md_app_quidtill='+body.refresh_token+'; HttpOnly; Path=/api/auth/app; Secure; SameSite=Lax'});
   }
+  const decided=/^\/api\/approvals\/([^/]+)\/decision$/.exec(request.url??'')?.[1];
+  if(decided&&mainDb){await mainDb.query('UPDATE md_approval_requests SET status=$2 WHERE id=$1',[decided,body.decision]);return send(200,{request:{id:decided,status:body.decision}});}
   send(404,{error:'Not found'});
  }).listen(0,'127.0.0.1');
  await once(main,'listening');
@@ -128,7 +130,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    Product:[field('Name','Text(80)'),field('Price','Currency(12,2)'),field('Stock','Number(8,0)'),field('Tags','Multi-Select Picklist',{picklistValues:['x','y','z']}),field('Made','Date')],
    Sale:[field('Name','Text(80)'),field('Total','Currency(12,2)'),field('At','Date/Time'),field('Code','Text(20)',{unique:true})],
    SaleLine:[field('Sale','Lookup(Sale)',{relatedObject:'Sale'}),field('Product','Lookup(Product)',{relatedObject:'Product'}),field('Qty','Number(8,0)')],
-   NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('Active','Checkbox'),field('DeviceId','Text(128)')],
+   NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('Active','Checkbox'),field('DeviceId','Text(128)'),field('Address','Text(80)')],
    StaffMember:[field('Name','Text(80)'),field('User','Text(80)'),field('Active','Checkbox'),field('PermissionSet','Text(80)')]};
   for(const [name,fields] of Object.entries(objects)){await definitions.create(tenant,name,name,fields as never);await activateNativeObject(db,tenant,name);}
   await definitions.create(other,'Product','Product',objects.Product as never);await activateNativeObject(db,other,'Product');
@@ -142,10 +144,12 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   // The helper's key pair, as ssh-keygen makes it.
   execFileSync('ssh-keygen',['-q','-t','ed25519','-N','','-C','helper','-f',join(work,'helper')]);
   const helperKey=readFileSync(join(work,'helper.pub'),'utf8').trim();
-  execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-ldflags',"-X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.testCallouts=on -X 'github.com/onesolutions-ahuja/One-engine/apps/go-runtime/tillline.testKeys="+helperKey+"'",'-o',program,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
+  // The platform's program, and one a till has from before it.
+  const older1=join(work,'go-runtime-older');
+  for(const [target,built] of [[program,200],[older1,100]] as const)execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-ldflags',"-X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.builtAt="+built+" -X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.testCallouts=on -X 'github.com/onesolutions-ahuja/One-engine/apps/go-runtime/tillline.testKeys="+helperKey+"'",'-o',target,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
   for(const name of ['till-line','tillhelp'])execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-o',join(work,name),'./cmd/'+name],{cwd:runtimeDir,stdio:'pipe'});
-  const start=async(database:string,env:Any={})=>{
-   const port=await freePort(),run=spawn(program,[],{env:{...process.env,GO_PUBLISH_ROOT:work,DATABASE_URL:address(database),PORT:String(port),...env},stdio:['ignore','pipe','pipe']});
+  const start=async(database:string,env:Any={},file=program)=>{
+   const port=await freePort(),run=spawn(file,[],{env:{...process.env,GO_PUBLISH_ROOT:work,DATABASE_URL:address(database),PORT:String(port),...env},stdio:['ignore','pipe','pipe']});
    processes.push(run);
    for(const stream of [run.stdout!,run.stderr!])stream.on('data',chunk=>{log+=database.slice(5,10)+' '+chunk;});
    const base='http://127.0.0.1:'+port;
@@ -373,6 +377,24 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal(using(),1);
    await setting(true,clock(1));
    await until('version 2 is used at the update time',async()=>using()===2,200_000);
+
+   // A new program and a new app: the program first, and the app's version from its first moment.
+   await setting(false,'03:00');
+   const root8=mkdtempSync(join(tmpdir(),'till-own-')),pointer8=join(root8,'tenants',tenant,'apps',appId,'current.json'),file8=join(root8,'go-runtime');
+   copyFileSync(older1,file8);
+   const eighth=await make('NamedDevice',{Name:'Till 8',DeviceType:'POS Terminal',Active:true}),env8={GO_PUBLISH_ROOT:root8,INVOCATION_ID:'1',TILL_PLATFORM:platform,TILL_TOKEN:await enroll(eighth)};
+   const using8=()=>existsSync(pointer8)?JSON.parse(readFileSync(pointer8,'utf8')).version:0;
+   const old8=await start(names[7]!,env8,file8);
+   await until('the till has version 2',async()=>using8()===2,60_000);
+   publish(work,3);
+   await until('version 3 waits',async()=>((await (await fetch(old8.base+'/api/go/till-sync/status')).json()) as Any).newVersions===1,120_000);
+   const gone8=once(old8.run,'exit');
+   assert.equal((await fetch(old8.base+'/till-local/update',{method:'POST',headers:{'x-till':'1'}})).status,200);
+   await gone8;
+   assert.equal(using8(),2,'the old program never runs the new app');
+   assert.deepEqual(readFileSync(file8),readFileSync(program),'the new program is in its place');
+   online=false;
+   try{await start(names[7]!,env8,file8);assert.equal(using8(),3,'the new program runs the new app, also with no internet');}finally{online=true;}
   });
   await t.test('Named Devices makes a one-time link that sets a till up',async()=>{
    const third=(await db.query("SELECT r.id FROM md_records r WHERE r.tenant_id=$1 AND r.object_api='NamedDevice' ORDER BY r.created_at DESC LIMIT 1",[tenant])).rows[0].id as string;
@@ -640,7 +662,102 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const jobs=async(pool:{query(sql:string):Promise<{rows:Any[]}>})=>Number((await pool.query('SELECT count(*) AS n FROM md_device_print_jobs')).rows[0].n);
    assert.equal(await jobs(db as never),1);assert.equal(await jobs(last.pool),0);
    online=false;
-   try{const none=await print();assert.equal(none.status,503);assert.match(none.body.error,/internet/i);}finally{online=true;}
+   try{const none=await print();assert.equal(none.status,503);assert.match(none.body.error,/Go online/);}finally{online=true;}
+
+   // A printer with an address on the shop's network is printed to straight away, with or without internet.
+   const {escPos,escPosRaster,rasterBits}=await import('../src/expression-engine/ActionDevices.js');
+   const heard:Buffer[]=[],paper=createServer(socket=>{const parts:Buffer[]=[];socket.on('data',data=>parts.push(data));socket.on('end',()=>{heard.push(Buffer.concat(parts));socket.end();});}).listen(0,'127.0.0.1');
+   await once(paper,'listening');
+   const wifi='w'.repeat(32),at='127.0.0.1:'+(paper.address() as {port:number}).port;
+   const wifiId=await make('NamedDevice',{Name:'Wi-Fi',DeviceType:'Receipt Printer',Active:true,DeviceId:wifi,Address:at});
+   await until('the printer reaches the till',async()=>(await values(last.pool,'NamedDevice',wifiId))?.Address===at);
+   const {default:sharp}=await import('sharp');
+   const wide=40,high=300,pixels=Buffer.from(Array.from({length:wide*high*4},(_,i)=>i%4===3?(i>>4)%3?255:90:(i*7919>>3)%256));
+   const png=await sharp(pixels,{raw:{width:wide,height:high,channels:4}}).png().toBuffer(),before=await jobs(db as never);
+   online=false;
+   try{
+    const wants:Array<[Any,Uint8Array]>=[[{command:'Print',text:'Tea £2 €1 ☕\r\nx'},escPos('PRINT','Tea £2 €1 ☕\r\nx')],[{command:'Open'},escPos('OPEN')],[{command:'Cut'},escPos('CUT')],
+     [{command:'Print',image:png.toString('base64')},escPosRaster(rasterBits(pixels,wide,high),wide/8,high)]];
+    for(const [body,want] of wants){
+     assert.deepEqual(await last.call('POST','/action-formulas/device-job',{key:wifi,...body}),{status:200,body:{queued:true}});
+     await until('it is printed',async()=>heard.length>0);
+     assert.deepEqual(heard.shift(),Buffer.from(want),JSON.stringify(body).slice(0,60));
+    }
+    paper.close();await once(paper,'close');
+    const off=await last.call('POST','/action-formulas/device-job',{key:wifi,command:'Print',text:'x'});
+    assert.equal(off.status,400);assert.match(off.body.error,/The printer Wi-Fi did not answer at 127\.0\.0\.1/);
+   }finally{online=true;paper.close();}
+   assert.equal(await jobs(db as never),before,'nothing is left on the platform');
+  });
+  await t.test('reports, pictures and approvals: the till first, then the platform, else only that part says "Go online"',async()=>{
+   mainDb=db as never;
+   const {AppReportService}=await import('../src/system-support/app-reports.js');
+   const reports=new AppReportService(db);
+   await reports.save(tenant,'quidtill','Prices',{label:'Prices',kind:'summary',blocks:[{object:'Product',label:'',dateField:'',groupBy:'Name',filters:[],
+    columns:[{field:'Price',summary:'SUM',label:'Price'}]}]},owner.id);
+   const {TenantMediaService}=await import('../src/system-files/tenant-media-service.js');
+   const {default:sharp}=await import('sharp');
+   const picture=async(colour:string)=>sharp({create:{width:20,height:10,channels:3,background:colour}}).png().toBuffer();
+   const red=await picture('red'),blue=await picture('blue'),media=new TenantMediaService(db,rbac);
+   const saved=await media.upload(tenant,owner.id,{name:'red.png',contentType:'image/png',contentBase64:red.toString('base64')});
+   const ask1=async(name:string)=>(await db.query<{id:string}>(`INSERT INTO md_approval_requests(tenant_id,object_api,object_label,record_id,record_name,flow_api_name,submitted_by,approver_id)
+     VALUES($1,'Product','Product',$2,$3,'Check',$4,$4) RETURNING id`,[tenant,tea,name,owner.id])).rows[0]!.id;
+   const first=await ask1('Tea'),second=await ask1('More tea');
+   const web=createHttp((request,answer)=>{
+    if(request.url==='/logo.png'){answer.writeHead(200,{'content-type':'image/png'});answer.end(red);return;}
+    if(request.url==='/page'){answer.writeHead(200,{'content-type':'text/html'});answer.end('<p>no</p>');return;}
+    answer.writeHead(404);answer.end();
+   }).listen(0,'127.0.0.1');
+   await once(web,'listening');
+   const site='http://127.0.0.1:'+(web.address() as {port:number}).port;
+   const get=async(path:string,as=shop.token)=>{const answer=await fetch(shop.base+path,{headers:{authorization:'Bearer '+as}});return {status:answer.status,type:answer.headers.get('content-type'),offline:answer.headers.get('x-till-offline'),bytes:Buffer.from(await answer.arrayBuffer())};};
+   const here=(method:string,path:string,body?:unknown,as=shop.token)=>ask(shop.base,as,method,path,body);
+   const linked=(path:string)=>get('/till-picture?u='+encodeURIComponent(site+path));
+   await until('the till has them',async()=>Number((await shop.pool.query('SELECT (SELECT count(*) FROM md_app_reports)+(SELECT count(*) FROM md_tenant_media_assets)+(SELECT count(*) FROM md_approval_requests) AS n')).rows[0].n)===4);
+   assert.deepEqual((await linked('/logo.png')).bytes,red);
+   const asked=mainCalls.length;
+   online=false;
+   let added='';
+   try{
+    const list=await here('GET','/api/metadata/apps/quidtill/reports');
+    assert.deepEqual(list.body.reports.map((item:Any)=>item.name),['Prices']);
+    const run=await here('POST','/api/metadata/apps/quidtill/reports/Prices/run',{inputs:{},timeZone:'Europe/London'});
+    assert.equal(run.status,200,JSON.stringify(run.body));
+    const prices=(await shop.call('GET','/records/Product?limit=100')).body.records.reduce((sum:number,record:Any)=>sum+Number(record.Price??0),0);
+    assert.ok(Object.values(run.body.result.totals).some(total=>Math.abs(Number(total)-prices)<0.001),JSON.stringify(run.body.result));
+    assert.equal((await here('PUT','/api/metadata/apps/quidtill/reports/Prices',{})).status,503);
+    // Opened before or not: the picture is in the till's database.
+    const shown=await get('/api/media-assets/'+saved.id+'/raw?w=128');
+    assert.deepEqual(shown,{status:200,type:'image/png',offline:null,bytes:red});
+    assert.equal((await get('/api/media-assets/'+saved.id+'/raw',await signIn(shop.pool,cashier.id))).status,403);
+    // Nowhere to be had: that picture says so, and nothing else on the page breaks.
+    const none=await get('/api/media-assets/'+randomUUID()+'/raw');
+    assert.equal(none.status,200);assert.equal(none.type,'image/png');assert.equal(none.offline,'1');
+    // A picture from a web link, shown before; and one that was not.
+    web.close();web.closeAllConnections();
+    assert.deepEqual((await linked('/logo.png')).bytes,red);
+    assert.equal((await linked('/other.png')).offline,'1');
+    // A picture added with no internet.
+    const up=await here('POST','/api/media-assets',{name:'blue.png',contentType:'image/png',contentBase64:blue.toString('base64')});
+    assert.equal(up.status,201,JSON.stringify(up.body));added=up.body.id;
+    assert.deepEqual((await get('/api/media-assets/'+added+'/raw')).bytes,blue);
+    assert.equal((await here('POST','/api/media-assets',{name:'x.png',contentType:'image/png',contentBase64:Buffer.from('<svg/>').toString('base64')})).status,400);
+    const inbox=await here('GET','/api/approvals/inbox');
+    assert.deepEqual(inbox.body.requests.map((item:Any)=>item.id).sort(),[first,second].sort());
+    const refused=await here('POST','/api/approvals/'+first+'/decision',{decision:'Approved'});
+    assert.equal(refused.status,503);assert.match(refused.body.error,/Go online/);
+    assert.equal((await here('GET','/api/metadata/currencies')).body.corporateCurrency,'USD');
+    assert.equal((await here('GET','/api/metadata/field-access/Product')).body.fields.Name.edit,true);
+   }finally{online=true;}
+   assert.equal(mainCalls.length,asked,'the main server was not asked');
+   await until('the picture is on the platform',async()=>Number((await db.query('SELECT count(*) AS n FROM md_tenant_media_assets WHERE id=$1 AND content=$2',[added,blue])).rows[0]!.n)===1);
+   await shop.synced('and stays on the till');
+   assert.deepEqual((await get('/api/media-assets/'+added+'/raw')).bytes,blue);
+   // Decided on the platform; the till's list is right when the page asks again.
+   assert.equal((await here('POST','/api/approvals/'+first+'/decision',{decision:'Approved'})).status,200);
+   assert.deepEqual((await here('GET','/api/approvals/inbox')).body.requests.map((item:Any)=>item.id),[second]);
+   // The platform says a picture is not there: that is the answer.
+   assert.equal((await get('/api/media-assets/'+randomUUID()+'/raw')).status,404);
   });
   await t.test('remote help: the number and password reach Named Devices, for a manager only',async()=>{
    const file=join(work,'remote.json');writeFileSync(file,JSON.stringify({id:'123456789',password:'abcdefgh23'}));

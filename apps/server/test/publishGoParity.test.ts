@@ -126,6 +126,8 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     field('SeriesNo','Auto Number',{autoNumberFormat:'{Colour}-{0}'}),field('Place','Geolocation'),field('Home','Address'),field('Secret','Text (Encrypted)'),
     field('Pic','Image'),field('Doc','File'),field('Double','Formula(Number)',{formula:{expression:'BLANKVALUE(Num,0) * 2',returnType:'Number'}})],
    KindsLine:[field('Name','Text(80)'),field('Kinds','Master-Detail(Kinds)',{relatedObject:'Kinds'}),field('Qty','Number(8,2)')],
+   StockLine:[field('Name','Text(80)'),field('Item','Lookup(Item)',{relatedObject:'Item'}),field('Expected','Number(8,2)'),field('Counted','Number(8,2)'),field('Day','Date'),field('At','Date/Time'),
+    field('Variance','Formula(Number)',{formula:{expression:'Counted - Expected',returnType:'Number'}})],
    NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('DeviceId','Text(128)'),field('Connection','Text(40)'),field('Active','Checkbox')],
   };
   // People and rights are system objects of every company.
@@ -961,6 +963,46 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
      .map((group:Any)=>[group.key,round(group.value)]).sort((x:Any,y:Any)=>String(x[0]).localeCompare(String(y[0])));
     assert.deepEqual(sorted(b),sorted(a),JSON.stringify([body,a.body,b.body]));
    }
+  });
+  await t.test('reports: lists, tables, totals, grids, dates, formulas and files are the same on both',async()=>{
+   for(const [Name,item,Expected,Counted,Day,At] of [['Mon','Tea',10,8,'2026-12-21','2026-12-21T10:00:00.000Z'],['Tue','Tea',5,5,'2026-12-22','2026-12-22T00:30:00.000Z'],
+    ['Wed','Cake',4,6.5,'2026-12-23','2026-12-23T12:00:00.000Z'],['Not counted','Coffee',7,null,'2026-11-30','2026-11-30T23:30:00.000Z'],['Lost','50% off_pie',null,2,null,null],
+    ['Loose',null,1,0,'2026-06-30','2026-06-30T23:30:00.000Z']] as const)
+    await records.create(tenant,owner,'StockLine',{Name,Item:item?ids[item]:null,Expected,Counted,Day,At} as never);
+   const line=(more:Any)=>({object:'StockLine',label:'',dateField:'',groupBy:'',filters:[],columns:[{field:'Variance',summary:'SUM'},{field:'',summary:'COUNT'}],...more});
+   const reports:Record<string,Any>={
+    Lines:{kind:'table',sortBy:'Name',blocks:[line({dateField:'Day',columns:[{field:'Name'},{field:'Item.Name'},{field:'Item.Price'},{field:'Counted'},{field:'Variance'},{field:'At'}]})]},
+    Short:{kind:'table',blocks:[line({filters:[{field:'Variance',operator:'lt',value:'0'}],columns:[{field:'Name'},{field:'Variance'}]})]},
+    ByItem:{blocks:[line({groupBy:'Item.Name',columns:[{field:'Variance',summary:'SUM'},{field:'Expected',summary:'AVG'},{field:'Day',summary:'MAX'},{field:'At',summary:'MIN'},{field:'',summary:'COUNT'}]})]},
+    ByWeek:{bucket:'week',blocks:[line({dateField:'At',groupBy:'At'})]},
+    Grid:{acrossBucket:'month',blocks:[line({groupBy:'Item.Kind',groupBy2:'Item.Name',across:'Day'})]},
+    GridPlain:{subtotals:false,showTotals:false,blocks:[line({groupBy:'Item.Name',across:'Name'})]},
+    Over:{blocks:[line({filters:[{field:'Variance',operator:'gt',value:'0'}]})]},
+    Two:{blocks:[line({groupBy:'Item.Name'}),{object:'Item',label:'Items',groupBy:'Name',columns:[{field:'Price',summary:'SUM'}],filters:[{field:'Kind',operator:'eq',value:'Drink',input:'Kind'}]}]},
+    Wrong:{blocks:[line({columns:[{field:'Name',summary:'SUM'}]})]}};
+   const twice=(method:string,path:string,body?:unknown,as=token)=>Promise.all([ask(mainBase,method,'/api/metadata/apps/'+APP+path,body,as),ask(goBase,method,'/api/go/apps/'+APP+path,body,as)]);
+   // The Go server's own calls say {error:{message}}; a till gives them on in the main server's words.
+   const words=(answer:{status:number;body:Any})=>({status:answer.status,body:answer.body?.error?.message?{error:answer.body.error.message}:answer.body});
+   const {AppReportService}=await import('../src/system-support/app-reports.js');
+   const service=new AppReportService(db),as=async(what:string,answer:Promise<Array<{status:number;body:Any}>>)=>{const [node,go]=await answer;assert.deepEqual(words(go!),words(node!),what);return node!;};
+   for(const [name,report] of Object.entries(reports))await service.save(tenant,APP,name,{label:name,...report},owner);
+   assert.equal((await as('the list',twice('GET','/reports'))).body.reports.length,Object.keys(reports).length);
+   for(const path of ['/report-folders','/report-principals','/report-catalog','/reports/NoSuch'])await as(path,twice('GET',path));
+   for(const name of Object.keys(reports)){
+    const opened=await as(name,twice('GET','/reports/'+name));await as(name+' access',twice('GET','/reports/'+name+'/access'));
+    for(const inputs of [{},{DatePreset:'this_year'},{From:'2026-12-01',To:'2026-12-22'},{Kind:'Food'}]){
+     const run=await as(name+JSON.stringify(inputs),twice('POST','/reports/'+name+'/run',{inputs,timeZone:'Europe/London'}));
+     assert.equal(run.status,name==='Wrong'?400:200,JSON.stringify(run.body));
+    }
+    await as(name+' preview',twice('POST','/report-preview',{report:opened.body.report,name,inputs:{},timeZone:'Europe/London'}));
+    await as(name+' for the viewer',twice('POST','/reports/'+name+'/run',{inputs:{}},viewer));
+    // Two differences meant: a day in a file is a day, not "Mon Dec 21 2026 00:00:00 GMT+0000 …", and nothing is not "NaN".
+    const [node,go]=await twice('POST','/reports/'+name+'/export',{inputs:{},timeZone:'Europe/London',format:'csv'});
+    const days=(answer:Any)=>answer.body.base64&&Buffer.from(answer.body.base64,'base64').toString().replace(/(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\w{3} \d\d \d{4}) 00:00:00 GMT\+0000 \([^)]*\)/g,(_,day)=>new Date(day+' UTC').toISOString().slice(0,10)).replaceAll('NaN','');
+    assert.equal(days(go),days(node),name+' file');
+   }
+   // What was worked out by hand: a line with a blank has no variance.
+   assert.equal((await twice('POST','/reports/ByItem/run',{inputs:{}}))[1]!.body.result.totals.b0_c0,-0.5);
   });
   await t.test('a condition on a field this person may not read is refused, on both',async()=>{
    const hidden=encodeURIComponent('[{"field":"Price","operator":"gt","value":"3"}]');

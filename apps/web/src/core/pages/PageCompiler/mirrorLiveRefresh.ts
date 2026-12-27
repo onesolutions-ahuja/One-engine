@@ -140,11 +140,14 @@ export function startMirrorLiveRefresh(sources:readonly CompiledDataSource[],cod
  // Live: the followed device changed sale or tab (SCREEN on the till, often on every tap):
  // only ask which sale and tab; a new sale reloads everything (resetSession), the rows of
  // the same sale come by the live stream. The stream came back: read everything again.
- let following=false;
+ let following=false,again=false;
  const follow=async()=>{
-  if(stopped||following)return;
+  if(stopped)return;
+  // Told again while asking: that answer may be from before (a sale and its tab come one after the other).
+  if(following){again=true;return;}
   following=true;
   try{await target.followSale?.().catch(reportedAs('Display could not follow the sale'));}finally{following=false;}
+  if(again){again=false;void follow();}
  };
  const unsubscribeLive=target.subscribeLive?.(kind=>{if(kind==='screen'&&target.followSale)void follow();else tick();});
  return ()=>{stopped=true;if(retry)clearTimeout(retry);clock.clearInterval(timer);unlisten();unsubscribe?.();unsubscribeLive?.();};

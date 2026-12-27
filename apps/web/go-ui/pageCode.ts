@@ -110,6 +110,18 @@ async function onMain(path:string,body:Values&{buildId?:string},init:RequestInit
  return post(path,{...body,buildId:(await made.json() as {buildId?:string}).buildId});
 }
 
+const REFRESHED='md.go.refreshed',ONCE_IN_MS=60_000;
+/** The app was published again and its server no longer has this page's code: the page opens again
+ * by itself, on the same address and sale. Nobody is asked to do it. False: it just did. */
+function refreshed():boolean{
+ try{
+  if(Date.now()-Number(window.sessionStorage.getItem(REFRESHED)??0)<ONCE_IN_MS)return false;
+  window.sessionStorage.setItem(REFRESHED,String(Date.now()));
+ }catch{return false;}
+ window.location.reload();
+ return true;
+}
+
 /** /page-code/sets and /page-code/execute of this app. */
 export async function codeCall(path:string,init:RequestInit,fetch:Fetch):Promise<Response>{
  const post=(address:string,value:unknown)=>fetch(GO+address,{...init,body:JSON.stringify(value)});
@@ -123,8 +135,9 @@ export async function codeCall(path:string,init:RequestInit,fetch:Fetch):Promise
  const sets=wantedSets(code,request,without),setsPath=path.replace(/\/[^/]+$/,'/sets');
  const answer=await post(path,{...body,sets});
  if(!answer.ok)return answer;
- const result=await answer.clone().json() as {ok?:boolean;main?:boolean;error?:string;needs?:unknown;
+ const result=await answer.clone().json() as {ok?:boolean;main?:boolean;stale?:boolean;error?:string;needs?:unknown;
   changes?:unknown[];state?:Values;sets?:unknown};
+ if(result.stale&&refreshed())return new Promise<Response>(()=>{});
  if(result.main)return onMain(path,body,init,fetch);
  if(!path.endsWith('/execute'))return answer;
  if(!result.ok&&!result.needs&&result.error)reportPageError({message:result.error,action:String(body.key??'')});

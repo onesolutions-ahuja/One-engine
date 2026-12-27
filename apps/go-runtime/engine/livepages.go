@@ -256,12 +256,47 @@ func (server *Server) livePageBuild(writer http.ResponseWriter, request *http.Re
 // liveCode finds a page's code in this version, or in the one before it: a
 // page that was open during a publish keeps working.
 func (pkg *tenantPackage) liveCode(id string) (*tenantPackage, *liveCode) {
-	for _, one := range []*tenantPackage{pkg, pkg.before} {
+	for _, one := range []*tenantPackage{pkg, pkg.before, pkg.older.Load()} {
 		if one != nil && one.live != nil && one.live.Builds[id] != nil {
 			return one, one.live.Builds[id]
 		}
 	}
+	if older := pkg.olderWith(id); older != nil {
+		return older, older.live.Builds[id]
+	}
 	return nil, nil
+}
+
+// olderWith reads the version this code came from again, when it is still on
+// disk. A till's program starts anew with an update, and then knew nothing of
+// the page open on its screen: every button there said to reload.
+func (pkg *tenantPackage) olderWith(id string) *tenantPackage {
+	if !liveBuildPattern.MatchString(id) || pkg.dir == "" {
+		return nil
+	}
+	found, _ := filepath.Glob(filepath.Join(filepath.Dir(pkg.dir), "*", "live", "code", id+".js"))
+	if len(found) == 0 {
+		return nil
+	}
+	pkg.olderMu.Lock()
+	defer pkg.olderMu.Unlock()
+	if older := pkg.older.Load(); older != nil && older.live != nil && older.live.Builds[id] != nil {
+		return older
+	}
+	for _, file := range slices.Backward(found) {
+		dir := filepath.Dir(filepath.Dir(filepath.Dir(file)))
+		version, err := strconv.ParseInt(filepath.Base(dir), 10, 64)
+		if err != nil || version >= pkg.app.Version {
+			continue
+		}
+		older, err := loadPackage(dir, pkg.app.TenantID, pkg.app.AppID, version)
+		if err != nil || older.live == nil || older.live.Builds[id] == nil {
+			continue
+		}
+		pkg.older.Store(older)
+		return older
+	}
+	return nil
 }
 
 func (server *Server) livePageScript(request *http.Request, session Session) (any, error) {

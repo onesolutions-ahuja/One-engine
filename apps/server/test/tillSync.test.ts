@@ -412,7 +412,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
 
    // A new program and a new app: the program first, and the app's version from its first moment.
    await setting(false,'03:00');
-   const root8=mkdtempSync(join(tmpdir(),'till-own-')),pointer8=join(root8,'tenants',tenant,'apps',appId,'current.json'),file8=join(root8,'go-runtime');
+   const root8=mkdtempSync(join(tmpdir(),'till-own-')),pointer8=join(root8,'tenants',tenant,'apps',appId,'current.json'),file8=join(root8,'go-runtime'+exe);
    copyFileSync(older1,file8);
    const eighth=await make('NamedDevice',{Name:'Till 8',DeviceType:'POS Terminal',Active:true}),env8={GO_PUBLISH_ROOT:root8,INVOCATION_ID:'1',TILL_PLATFORM:platform,TILL_TOKEN:await enroll(eighth)};
    const using8=()=>existsSync(pointer8)?JSON.parse(readFileSync(pointer8,'utf8')).version:0;

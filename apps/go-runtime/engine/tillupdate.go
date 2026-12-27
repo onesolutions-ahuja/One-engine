@@ -479,7 +479,7 @@ func writeCurrentPointer(appsDir, appID string, version int64) error {
 	if err := os.WriteFile(temporary, []byte(fmt.Sprintf(`{"version":%d}`, version)), 0o644); err != nil {
 		return err
 	}
-	return os.Rename(temporary, path)
+	return renameFile(temporary, path)
 }
 
 // download: the version's files into dir. A file the old version has with
@@ -516,7 +516,7 @@ func (till *tillSync) download(ctx context.Context, app tillAppVersion, dir, old
 			return err
 		}
 	}
-	return os.Rename(part, dir)
+	return renameFile(part, dir)
 }
 
 func copyFile(from, to string) error {
@@ -573,7 +573,7 @@ func (till *tillSync) fetchFile(ctx context.Context, body any, target, want stri
 		os.Remove(temporary)
 		return err
 	}
-	return os.Rename(temporary, target)
+	return renameFile(temporary, target)
 }
 
 // pruneVersions keeps the newest few versions, and always the one in use.

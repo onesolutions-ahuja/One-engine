@@ -138,19 +138,33 @@ func windowsHelpConnected() bool {
 	return err == nil && strings.TrimSpace(string(content)) == "yes"
 }
 
+// renameFile: os.Rename, but on Windows a file that somebody just reads (this
+// program itself, or the virus scanner) cannot be moved that moment: it waits a little.
+func renameFile(from, to string) error {
+	err := os.Rename(from, to)
+	for try := 0; err != nil && tillOnWindows && try < 40; try++ {
+		if _, missing := os.Stat(from); missing != nil {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
+		err = os.Rename(from, to)
+	}
+	return err
+}
+
 // putProgram puts the new program in the place of this one. Windows does not
 // let go of a program that runs, but it may be given another name.
 func putProgram(next, path string) error {
 	if !tillOnWindows {
-		return os.Rename(next, path)
+		return renameFile(next, path)
 	}
 	old := path + ".old"
 	_ = os.Remove(old)
-	if err := os.Rename(path, old); err != nil {
+	if err := renameFile(path, old); err != nil {
 		return err
 	}
-	if err := os.Rename(next, path); err != nil {
-		_ = os.Rename(old, path)
+	if err := renameFile(next, path); err != nil {
+		_ = renameFile(old, path)
 		return err
 	}
 	return nil

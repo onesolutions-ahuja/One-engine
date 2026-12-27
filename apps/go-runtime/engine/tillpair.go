@@ -327,7 +327,7 @@ func (pairing *tillPairing) keep(key TillKey) error {
 	if err := os.WriteFile(temporary, content, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(temporary, pairing.keyFile)
+	return renameFile(temporary, pairing.keyFile)
 }
 
 func (pairing *tillPairing) ask(ctx context.Context, path string, body, answer any) error {

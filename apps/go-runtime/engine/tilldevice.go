@@ -654,7 +654,7 @@ func PutTillWindow() {
 			continue
 		}
 		if err := os.WriteFile(path+".part", wanted, 0o644); err == nil {
-			err = os.Rename(path+".part", path)
+			err = renameFile(path+".part", path)
 		}
 		if err != nil {
 			log.Printf("till: window file %s: %v", name, err)

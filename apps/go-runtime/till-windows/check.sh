@@ -61,7 +61,9 @@ cat >"$tmp/windows.ps1" <<'P'
 Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class W{public delegate bool F(IntPtr w,IntPtr l);
 [DllImport("user32.dll")]public static extern bool EnumWindows(F f,IntPtr l);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr w);
 [DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr w,StringBuilder s,int n);}'
-[W]::EnumWindows({param($w,$l) if([W]::IsWindowVisible($w)){$s=New-Object Text.StringBuilder 200;[void][W]::GetWindowText($w,$s,200);if($s.Length){$s.ToString()}};$true},0)
+$names=New-Object Collections.ArrayList
+[void][W]::EnumWindows({param($w,$l) if([W]::IsWindowVisible($w)){$s=New-Object Text.StringBuilder 200;[void][W]::GetWindowText($w,$s,200);if($s.Length){[void]$names.Add($s.ToString())}};$true},0)
+$names
 P
 shows(){ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$tmp/windows.ps1")" | tr -d '\r' | tee /dev/stderr | grep -qx "$1"; }
 check "a tap goes to the screen" tap 500 838

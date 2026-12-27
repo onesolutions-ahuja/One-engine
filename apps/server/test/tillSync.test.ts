@@ -46,9 +46,10 @@ test('a till works from its own database and syncs with the platform',{skip:!url
  for(const name of names)await admin.query('CREATE DATABASE '+name);
  const db=new SqlPersistence(address(names[0]!));
  // The shop's internet: switched off, every call to the platform breaks.
- let online=true,cloudPort=0,lose=false,older=false;
+ let online=true,cloudPort=0,lose=false,older=false,whole=false;
  // The main server's part of the platform (/api, not /api/go): the few calls the test needs.
  let mainDb:{query(sql:string,values?:unknown[]):Promise<{rows:Any[]}>}|undefined;
+ let mainTenant='';
  const mainCalls:string[]=[],mainOrigins:string[]=[];
  const main=createHttp(async(request,answer)=>{
   mainCalls.push(request.method+' '+request.url);mainOrigins.push(String(request.headers.origin??''));
@@ -61,7 +62,9 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const found=(await mainDb.query(`SELECT s.user_id,s.family_id,w.staff_name FROM md_sessions s LEFT JOIN md_session_staff w ON w.tenant_id=s.tenant_id AND w.family_id=s.family_id
      WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()`,[createHash('sha256').update(String(request.headers.authorization).slice(7)).digest('hex')])).rows[0];
    if(!found)return send(401,{error:'Invalid session'});
-   if(request.url==='/api/auth/me')return send(200,{user:{id:found.user_id,staffName:found.staff_name??''}});
+   if(request.url==='/api/auth/me')return send(200,{user:{id:found.user_id,staffName:found.staff_name??'',...(whole?{tenantId:mainTenant,staffId:'',
+    permissions:['flows:run','security:manage'],fieldAccess:{'Product.Name':{read:true,edit:true},'Product.Price':{read:true,edit:true}},recordTypeAccess:{},
+    customPermissions:['Till_Refund','Till_Void','Product.Create','Product.Read'],offlineBlocked:{}}:{})}});
    await mainDb.query('UPDATE md_sessions SET revoked_at=now() WHERE family_id=$1',[found.family_id]);
    answer.writeHead(204);answer.end();return;
   }
@@ -126,7 +129,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    Sale:[field('Name','Text(80)'),field('Total','Currency(12,2)'),field('At','Date/Time'),field('Code','Text(20)',{unique:true})],
    SaleLine:[field('Sale','Lookup(Sale)',{relatedObject:'Sale'}),field('Product','Lookup(Product)',{relatedObject:'Product'}),field('Qty','Number(8,0)')],
    NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('Active','Checkbox'),field('DeviceId','Text(128)')],
-   StaffMember:[field('Name','Text(80)'),field('User','Text(80)'),field('Active','Checkbox')]};
+   StaffMember:[field('Name','Text(80)'),field('User','Text(80)'),field('Active','Checkbox'),field('PermissionSet','Text(80)')]};
   for(const [name,fields] of Object.entries(objects)){await definitions.create(tenant,name,name,fields as never);await activateNativeObject(db,tenant,name);}
   await definitions.create(other,'Product','Product',objects.Product as never);await activateNativeObject(db,other,'Product');
   const make=(object:string,values:Any)=>records.create(tenant,owner.id,object,values as never);
@@ -229,6 +232,13 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    await until('right pushed',async()=>Number((await shop.pool.query("SELECT count(*) AS n FROM md_permission_rules WHERE resource='Product.Price' AND permission_set_id=$1",[cashier.set])).rows[0].n)===1,10_000);
    assert.ok(Date.now()-from<2500,'right pushed in '+(Date.now()-from)+' ms');
    void as;
+  });
+  await t.test('App Studio\'s sign-in time of the app reaches the till, which locks by it',async()=>{
+   const locks=async()=>(await (await fetch(shop.base+'/api/go/till-sync/status')).json() as Any).lockAfterSeconds;
+   for(const [choice,seconds] of [['5m',300],['never',0],['1w',604800]] as const){
+    await db.query("INSERT INTO md_app_sign_in_settings(tenant_id,app_api,expires_after) VALUES($1,'quidtill',$2) ON CONFLICT(tenant_id,app_api) DO UPDATE SET expires_after=EXCLUDED.expires_after",[tenant,choice]);
+    await until('the till locks after '+choice,async()=>await locks()===seconds,90_000);
+   }
   });
   await t.test('with no internet the till reads, sells and refuses as before',async()=>{
    online=false;
@@ -548,6 +558,29 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const ended=await renew('md_refresh='+refresh);
    assert.equal(ended.status,200);
    await until('it ends on the till',async()=>(await renew('md_refresh='+refresh)).status===401);
+   // Somebody never seen on this till enters a PIN with no internet: the till says itself who they are,
+   // with the sign-in's rights narrowed to what their own Permission Set allows.
+   const bea=await make('StaffMember',{Name:'Bea',User:owner.id,Active:true});
+   await new StaffPinService(db).set(tenant,bea,'2468');
+   const set=String((await db.query("INSERT INTO md_permission_sets(tenant_id,api_name) VALUES($1,'Bea_Set') RETURNING id",[tenant])).rows[0]!.id);
+   for(const [resource,action] of [['CustomPermission:Till_Void','read'],['Product','read'],['Product.Name','read']])
+    await db.query("INSERT INTO md_permission_rules(tenant_id,permission_set_id,resource,action,effect) VALUES($1,$2,$3,$4,'allow')",[tenant,set,resource,action]);
+   await records.update(tenant,owner.id,'StaffMember',bea,{PermissionSet:set} as never);
+   await until('Bea and her set are on the till',async()=>(await shop.pool.query('SELECT md_staff_permission_set($1,$2)::text AS s FROM md_staff_pins WHERE staff_member_id=$2',[tenant,bea])).rows[0]?.s===set
+    &&Number((await shop.pool.query('SELECT count(*) AS n FROM md_permission_rules WHERE permission_set_id=$1',[set])).rows[0].n)===3);
+   whole=true;mainTenant=tenant;
+   const base=randomBytes(32).toString('base64url'),baseFamily=randomUUID();
+   await db.query("INSERT INTO md_sessions(tenant_id,user_id,token_hash,expires_at,mfa_verified,family_id) VALUES($1,$2,$3,now()+interval '15 minutes',true,$4)",[tenant,owner.id,sha(base),baseFamily]);
+   await shop.pool.query("DELETE FROM till_answers WHERE key LIKE '/api/auth/me%'");
+   assert.equal((await me(base)).body.user.staffId,'');
+   online=false;
+   assert.equal((await shop.call('POST','/me/staff-signin',{userId:bea,secret:'2468'},base)).body.staff?.name,'Bea');
+   const seen=(await me(base)).body.user;
+   assert.deepEqual([seen.staffId,seen.staffName],[bea,'Bea']);
+   assert.deepEqual(seen.customPermissions,['Till_Void','Product.Read']);
+   assert.deepEqual(seen.permissions,['flows:run']);
+   assert.deepEqual(seen.fieldAccess,{'Product.Name':{read:true,edit:false},'Product.Price':{read:false,edit:false}});
+   online=true;whole=false;
    // A till ahead of its platform: what it cannot tell waits, and the sales still go.
    online=true;older=true;
    assert.equal((await shop.call('POST','/me/staff-signin',{userId:ann,secret:'7315'},access)).status,200);

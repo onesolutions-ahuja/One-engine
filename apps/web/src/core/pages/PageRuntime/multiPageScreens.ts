@@ -70,22 +70,33 @@ const NO_TABS:ScreenTabRequests={};
 /** Not a MultiPage name (it starts with a space): counts how often the page was opened again. */
 export const OPENED_AGAIN=' again';
 /** The tabs SCREEN asked a running page to show: starts from the address and follows showMultiPageTab. */
-export function useScreenTabs(pageApiName:string|undefined):ScreenTabRequests{
+/** `openTab` ('MultiPage:n'): the tab a popup built before it is asked for waits on. */
+export function useScreenTabs(pageApiName:string|undefined,openTab=''):ScreenTabRequests{
+ const gate=useTabGate();
+ // Built out of sight: a tab somebody asks for belongs to the page that opens.
+ const startTabs=(page:string):ScreenTabRequests=>{
+  if(!gate?.paused)return requestedTabs(page);
+  const [name,tab]=openTab.split(':'),number=tabNumber(tab);
+  return name&&number!==null?{[name.toLowerCase()]:{tab:number,n:next()}}:{};
+ };
  // Read the asked-for tab before the first paint: a popup opened on tab n never shows tab 1 first.
- const [first]=useState(()=>({page:pageApiName,tabs:pageApiName?requestedTabs(pageApiName):{}}));
+ const [first]=useState(()=>({page:pageApiName,tabs:pageApiName?startTabs(pageApiName):{}}));
  // Kept with the page they were asked of: while the page changes, the last page's tabs never count
  // for the new one. Two pages can have a MultiPage of the same name (sign-in and the till page:
  // the till then opened on a tab nobody asked for, when its page was already here).
  const [asked,setAsked]=useState<{page:string|undefined;tabs:ScreenTabRequests}>(first);
  // A page kept out of sight (KeptAppPages) is not open: SCREEN goes to it like to any other page,
  // and it opens on the tab asked for, else on its first one, as a page built anew does.
- const gate=useTabGate();
  useEffect(()=>gate?.subscribe(()=>{
-  if(!gate.paused&&pageApiName)setAsked({page:pageApiName,tabs:{...requestedTabs(pageApiName),[OPENED_AGAIN]:{tab:0,n:next()}}});
- }),[gate,pageApiName]);
+  if(gate.paused||!pageApiName)return;
+  const now=requestedTabs(pageApiName);
+  // A popup that waited on this very tab: nothing to draw again.
+  if(openTab)setAsked(old=>Object.keys(now).every(name=>old.tabs[name]?.tab===now[name].tab)?old:{page:pageApiName,tabs:now});
+  else setAsked({page:pageApiName,tabs:{...now,[OPENED_AGAIN]:{tab:0,n:next()}}});
+ }),[gate,pageApiName,openTab]);
  useEffect(()=>{
   if(!pageApiName)return;
-  if(pageApiName!==first.page)setAsked({page:pageApiName,tabs:requestedTabs(pageApiName)});
+  if(pageApiName!==first.page)setAsked({page:pageApiName,tabs:startTabs(pageApiName)});
   const name=pageApiName.toLowerCase();
   const take=(detail:{page?:unknown;multiPage?:unknown;tab?:unknown;mirror?:unknown}|null|undefined)=>{
    if(String(detail?.page??'').toLowerCase()!==name||typeof detail?.multiPage!=='string')return false;

@@ -278,8 +278,8 @@ export function renderSetupShell(ctx: any) {
           {route.kind === 'route-alias' && <section className="setup-card" role="status">
             {routeAliasError ? <p role="alert">{routeAliasError}</p> : <p>Resolving route alias…</p>}
           </section>}
-          {(route.kind === 'app-home' || route.kind === 'app-page') && <KeptAppPages route={route} onStandaloneModeChange={setStandalonePageMode} flows={flows} onNavigate={navigateRoute} onLaunchFlow={runFlow}
-            render={(shown, {onStandaloneModeChange, availableFlows, onNavigate, onLaunchFlow}) => <LightningAppRuntime key={shown.kind} appId={shown.appId} {...(shown.kind === 'app-page' ? {pageApiName:shown.pageApiName} : {})} objects={objects} apps={apps} pages={pages} reports={reports}
+          {(route.kind === 'app-home' || route.kind === 'app-page') && <KeptAppPages route={route} pages={pages} onStandaloneModeChange={setStandalonePageMode} flows={flows} onNavigate={navigateRoute} onLaunchFlow={runFlow}
+            render={(shown, {onStandaloneModeChange, availableFlows, onNavigate, onLaunchFlow, person, ahead, onBuilt}) => <LightningAppRuntime key={shown.kind} person={person} ahead={ahead} onBuilt={onBuilt} appId={shown.appId} {...(shown.kind === 'app-page' ? {pageApiName:shown.pageApiName} : {})} objects={objects} apps={apps} pages={pages} reports={reports}
             libraryComponents={libraryComponents} availableFlows={availableFlows}
             formFactor={runtimeFormFactor} profileId={currentProfileId} pageDefinitionCache={pageDefinitionCache.current} onNavigate={onNavigate}
             onLaunchFlow={onLaunchFlow} onStandaloneModeChange={onStandaloneModeChange} />} />}
@@ -753,8 +753,9 @@ onNavigateDeveloper={(target: string) => navigateRoute({kind:'setup',workspace:t
           </React.Fragment>}
         </main>
       </div>
-      <WorkspaceFormulaScreen key={JSON.stringify(route)} canvasOf={name=>pages.find(item=>item.apiName===name)} render={({appId,screen,frameDevice})=><LightningAppRuntime
-        appId={appId} pageApiName={screen.page} instanceKey={screen.instance} inScreenPage={screen.inScreen||Boolean(screen.print)}
+      <WorkspaceFormulaScreen place={JSON.stringify(route)} canvasOf={name=>pages.find(item=>item.apiName===name)}
+        appId={route.kind==='app-home'||route.kind==='app-page'?route.appId:''} render={({appId,screen,frameDevice,waiting,onBuilt})=><LightningAppRuntime
+        appId={appId} pageApiName={screen.page} instanceKey={screen.instance} ahead={waiting} waiting={waiting} openTab={screen.tab} onBuilt={onBuilt} inScreenPage={screen.inScreen||Boolean(screen.print)}
         printPreview={screen.print?screen:undefined} inScreenContext={{sessionId:screen.sessionId,values:{recordId:screen.recordId}}}
         objects={objects} apps={apps} pages={pages} reports={reports} libraryComponents={libraryComponents}
         availableFlows={flows} formFactor={frameDevice==='Phone'||frameDevice==='Tablet'?frameDevice:runtimeFormFactor} profileId={currentProfileId} pageDefinitionCache={pageDefinitionCache.current}

@@ -1,0 +1,55 @@
+/**
+ * An app published with Publish GO keeps its screens ready: pages and popups are built out of sight
+ * when nobody uses the screen, and only shown when they are opened. Which ones, and which copy a
+ * person gets, is decided here; KeptAppPages and WorkspaceFormulaScreen draw them.
+ */
+type Go={keepsReady?:boolean;whenQuiet?:(run:()=>void|Promise<unknown>,when?:{order?:number;quietMs?:number})=>()=>void};
+const go=()=>typeof window==='undefined'?undefined:(window as {__go?:Go}).__go;
+export const keepsReady=():boolean=>go()?.keepsReady===true;
+export const whenQuiet:NonNullable<Go['whenQuiet']>=(run,when)=>go()?.whenQuiet?.(run,when)??(()=>undefined);
+
+/** One built page. `who`: the person it is open for, or, not opened yet, was built for. */
+export type KeptPage<Route>={id:number;name:string;route:Route;who:string;opened:boolean};
+const added=<Route>(pages:readonly KeptPage<Route>[],page:Omit<KeptPage<Route>,'id'>)=>
+ [...pages,{...page,id:pages.reduce((top,item)=>Math.max(top,item.id),0)+1}];
+/**
+ * The pages with `name` open for `who`: the one this person had open, else one built and never
+ * opened, else a new one. A page somebody else worked on is not kept. The same list when nothing
+ * changes.
+ */
+export function openKept<Route>(pages:readonly KeptPage<Route>[],name:string,route:Route,who:string):readonly KeptPage<Route>[]{
+ const mine=pages.filter(item=>!item.opened||item.who===who);
+ if(mine.some(item=>item.opened&&item.name===name))return mine.length===pages.length?pages:mine;
+ const ready=mine.find(item=>item.name===name);
+ return ready?mine.map(item=>item===ready?{...item,route,who,opened:true}:item):added(mine,{name,route,who,opened:true});
+}
+/** A page built before it is asked for. */
+export const buildAhead=<Route>(pages:readonly KeptPage<Route>[],name:string,route:Route,who:string):readonly KeptPage<Route>[]=>
+ pages.some(item=>item.name===name&&!item.opened)?pages:added(pages,{name,route,who,opened:false});
+
+export type PopupTarget={page:string;/** 'MultiPage:n' */tab?:string};
+export const popupName=(target:PopupTarget):string=>target.page.toLowerCase()+'|'+(target.tab??'').toLowerCase();
+/** The popups a page's formulas open: SCREEN(page, popup[, record][, MultiPage, n]). `text`: the page as JSON. */
+export function popupsIn(text:string):PopupTarget[]{
+ const found=new Map<string,PopupTarget>();
+ for(const match of text.replace(/\\[nrt]/g,' ').matchAll(/\bSCREEN\(\s*([A-Za-z][A-Za-z0-9_]*)\s*,\s*popup\b([^()"\\]*)\)/gi)){
+  const tab=/,\s*([A-Za-z][A-Za-z0-9_]*)\s*,\s*(\d{1,4})\s*$/.exec(match[2]);
+  const target={page:match[1],...(tab?{tab:tab[1]+':'+Number(tab[2])}:{})};
+  found.set(popupName(target),target);
+ }
+ return [...found.values()];
+}
+/** The popups of the pages built so far, in the order they were met. */
+const popups=new Map<string,PopupTarget>();
+const listeners=new Set<()=>void>();
+export function notePopups(targets:readonly PopupTarget[]):void{
+ const before=popups.size;
+ for(const target of targets)if(!popups.has(popupName(target)))popups.set(popupName(target),target);
+ if(popups.size!==before)listeners.forEach(listener=>listener());
+}
+export const notedPopups=():readonly PopupTarget[]=>[...popups.values()];
+export function onNotedPopups(listener:()=>void):()=>void{listeners.add(listener);return ()=>{listeners.delete(listener);};}
+
+/** App Studio's "Sign-in expires after" passed without a touch: the app goes to its first page
+ * (its own lock or sign-in) and starts it anew. */
+export const APP_LOCK_EVENT='metadrive:app-lock';

@@ -3,41 +3,89 @@ import {createPortal} from 'react-dom';
 import {lockedScreen,samePopup,type PopupScreen} from './screenFormula';
 import {FormulaScreenDialog} from './FormulaScreenDialog';
 import {watchPopupSaves,type PopupSaves} from './popupSaves';
+import {TabPage} from './keptTabs';
 import {isLiveConnected} from '../PageCompiler/liveChanges';
+import {keepsReady,notedPopups,onNotedPopups,popupName,whenQuiet} from './readyScreens';
 
-type Request={appId:string;screen:PopupScreen};
+type Request={appId:string;screen:PopupScreen;
+ /** Built before it is asked for, out of sight: the next SCREEN(page, popup, …, tab) shows it. */
+ waiting?:boolean};
 /** Device of the Builder Preview screen the popup opened in ('Phone'/'Tablet'), if any. */
-type RenderRequest=Request&{frameDevice?:string};
+type RenderRequest=Request&{frameDevice?:string;onBuilt?:()=>void};
 /** Size of the popup's page canvas, so a popup is as wide as the page it shows (not 85% of the screen). */
-type CanvasOf=(page:string)=>{canvasWidth?:number;canvasHeight?:number}|undefined;
-export default function WorkspaceFormulaScreen({render,canvasOf}:{render:(request:RenderRequest)=>React.ReactNode;canvasOf?:CanvasOf}){
+type CanvasOf=(page:string)=>{canvasWidth?:number;canvasHeight?:number;pageType?:string;status?:string}|undefined;
+/** Popups kept ready at most. */
+const READY_POPUPS=40;
+/** `place`: the page they are over; going to another page closes them. */
+export default function WorkspaceFormulaScreen({render,canvasOf,place='',appId=''}:{render:(request:RenderRequest)=>React.ReactNode;canvasOf?:CanvasOf;place?:string;appId?:string}){
  // A till locked with SCREEN(page, fullscreen) stays locked after a refresh.
- const [requests,setRequests]=React.useState<Request[]>(()=>{const lock=lockedScreen();return lock?[lock]:[];});
- const shown=React.useRef<Request[]>(requests);
+ const start=()=>{const lock=lockedScreen();return lock?[lock]:[];};
+ const [requests,setRequests]=React.useState<Request[]>(start);
  /** What each open popup saved (popupSaves.ts). */
  const saves=React.useRef(new Map<string,PopupSaves>());
+ const stopSaves=()=>{for(const watched of saves.current.values())watched.stop();saves.current.clear();};
+ const [over,setOver]=React.useState(place);
+ let all=requests;
+ if(over!==place){
+  all=[...start(),...requests.filter(item=>item.waiting)];
+  setOver(place);setRequests(all);
+ }
+ const shown=React.useRef<Request[]>(all);
+ const built=React.useRef(new Map<string,()=>void>());
+ const builtDone=(instance:string)=>{built.current.get(instance)?.();built.current.delete(instance);};
+ // Taps between two draws see each other's popups: every change is made here first, then drawn
+ // (a popup being built is drawn later than a tap that came after it).
+ const change=React.useRef((next:(now:Request[])=>Request[])=>{shown.current=next(shown.current);setRequests(next);}).current;
+ const placed=React.useRef(place);
+ React.useLayoutEffect(()=>{if(placed.current!==place){placed.current=place;shown.current=all;stopSaves();}});
  React.useEffect(()=>{
   const open=(event:Event)=>{
    const detail=(event as CustomEvent<Request>).detail;
    event.preventDefault();
-   if(shown.current.some(item=>samePopup(item.screen,detail.screen)))return;
-   shown.current=[...shown.current,detail];
+   const now=shown.current;
+   if(now.some(item=>!item.waiting&&samePopup(item.screen,detail.screen)))return;
+   const ready=detail.screen.print||detail.screen.locked?undefined
+    :now.find(item=>item.waiting&&item.appId===detail.appId&&popupName(item.screen)===popupName(detail.screen));
+   const request:Request=ready?{...detail,screen:{...detail.screen,instance:ready.screen.instance}}:detail;
+   if(ready)builtDone(ready.screen.instance);
    // Watched from before the popup draws, so its page-load saves are counted too.
-   if(detail.screen.parentKey&&!detail.screen.print)saves.current.set(detail.screen.instance,watchPopupSaves(detail.screen.instance));
-   setRequests(current=>[...current,detail]);
+   if(request.screen.parentKey&&!request.screen.print)saves.current.set(request.screen.instance,watchPopupSaves(request.screen.instance));
+   change(current=>[...current.filter(item=>item.screen.instance!==request.screen.instance),request]);
   };
   window.addEventListener('metadrive:workspace-formula-screen',open);
   return ()=>{
    window.removeEventListener('metadrive:workspace-formula-screen',open);
-   for(const watched of saves.current.values())watched.stop();
-   saves.current.clear();
+   stopSaves();
   };
  },[]);
- return <>{requests.map(request=>{
-  const {screen}=request;
+ // Kept ready (Publish GO): the popups this app's pages open, each on its tab, one at a time.
+ const [keeps]=React.useState(keepsReady);
+ const noted=React.useSyncExternalStore(onNotedPopups,()=>notedPopups().length,()=>0);
+ const next=keeps&&appId&&noted?notedPopups().slice(0,READY_POPUPS).find(target=>{
+  const page=canvasOf?.(target.page);
+  return page?.pageType==='In-Screen Page'&&page.status==='Active'
+   &&!requests.some(item=>item.waiting&&item.appId===appId&&popupName(item.screen)===popupName(target));
+ }):undefined;
+ const nextName=next&&popupName(next);
+ /** Opened before: wanted again soon. */
+ const used=React.useRef(new Set<string>());
+ React.useEffect(()=>{
+  if(!next||!nextName)return;
+  const again=used.current.has(nextName);
+  used.current.add(nextName);
+  return whenQuiet(()=>new Promise<void>(done=>{
+   const instance=crypto.randomUUID();
+   built.current.set(instance,done);
+   React.startTransition(()=>change(current=>[...current,{appId,waiting:true,
+    screen:{...next,instance,recordId:'',sessionId:crypto.randomUUID(),inScreen:true}}]));
+  }),{order:again?1:3,quietMs:again?500:2500});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[nextName,appId]);
+ return <>{all.map(request=>{
+  const {screen,waiting=false}=request;
   const close=()=>{
-   shown.current=shown.current.filter(item=>item!==request);
-   setRequests(current=>current.filter(item=>item!==request));
+   if(waiting)return;
+   change(current=>current.filter(item=>item.screen.instance!==screen.instance));
    if(!screen.parentKey||screen.print)return;
    // The popup saved records under its own page session: the page that opened it (cart totals,
    // lists) reads again what the popup changed, and nothing when it changed nothing.
@@ -52,9 +100,11 @@ export default function WorkspaceFormulaScreen({render,canvasOf}:{render:(reques
   // Builder Preview of a Phone/Tablet layout: open inside the device screen.
   const host=typeof document!=='undefined'
    ?document.querySelector<HTMLElement>('[data-formula-screen-host]'):null;
-  return createPortal(<FormulaScreenDialog screen={screen} onClose={close} canvas={canvasOf?.(screen.page)}
+  const content=<React.Suspense fallback={null}>{render({...request,frameDevice:host?.dataset.device,
+   ...(waiting?{onBuilt:()=>builtDone(screen.instance)}:{})})}</React.Suspense>;
+  return createPortal(<FormulaScreenDialog screen={screen} waiting={waiting} onClose={close} canvas={canvasOf?.(screen.page)}
     frameDevice={host?.dataset.device}>
-    <React.Suspense fallback={null}>{render({...request,frameDevice:host?.dataset.device})}</React.Suspense>
+    {keeps&&!screen.print?<TabPage data-page-hidden={waiting?'true':undefined}>{content}</TabPage>:content}
    </FormulaScreenDialog>,host??document.body,screen.instance);
  })}</>;
 }

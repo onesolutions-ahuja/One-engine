@@ -1,4 +1,5 @@
 import {createContext,useContext,useEffect,useLayoutEffect,useMemo,useRef,type CSSProperties,type ReactNode} from 'react';
+import {CompiledRuntimeContext} from '../PageCompiler/compiledRuntimeContext';
 
 /**
  * Tabs of a Smart MultiPage stay as they are when another tab opens, like the sheets of a
@@ -14,9 +15,9 @@ const TabGateContext=createContext<TabGate|null>(null);
 export const useTabGate=()=>useContext(TabGateContext);
 
 type OwnGate=TabGate&{hide(hidden:boolean):void;follow():()=>void};
-export function createTabGate(parent:TabGate|null):OwnGate{
+export function createTabGate(parent:TabGate|null,startsHidden=false):OwnGate{
  const listeners=new Set<()=>void>();
- let hidden=false,paused=Boolean(parent?.paused);
+ let hidden=startsHidden,paused=hidden||Boolean(parent?.paused);
  const settle=()=>{
   const next=hidden||Boolean(parent?.paused);
   if(next===paused)return;
@@ -52,20 +53,25 @@ export function gatedSubscribe(gate:TabGate|null,subscribe:(listener:()=>void)=>
 export function TabPage({children,'data-page-hidden':hiddenMark,...names}:{children?:ReactNode;'data-page-hidden'?:string;[name:`data-page-${string}`]:string|undefined}){
  const hidden=hiddenMark==='true';
  const parent=useTabGate();
- const gate=useMemo(()=>createTabGate(parent),[parent]);
+ // Built out of sight: what is on it knows from its first draw that nobody looks.
+ const startsHidden=useRef(hidden);
+ const gate=useMemo(()=>createTabGate(parent,startsHidden.current),[parent]);
  // Hidden: the same elements as before, so React has nothing to do under here.
  const kept=useRef(children);
  if(!hidden)kept.current=children;
+ // The page moved on (another sale, another person): this tab is drawn with it when it opens.
+ const runtime=useContext(CompiledRuntimeContext),drawnWith=useRef(runtime);
+ if(!hidden||drawnWith.current===null)drawnWith.current=runtime;
  // Before the browser paints: the tab opens with what changed while it was hidden.
  useLayoutEffect(()=>{gate.hide(hidden);},[gate,hidden]);
  useEffect(()=>gate.follow(),[gate]);
  const style:CSSProperties={display:hidden?'none':'contents'};
- return <TabGateContext.Provider value={gate}><div {...names} style={style}>{kept.current}</div></TabGateContext.Provider>;
+ return <TabGateContext.Provider value={gate}><CompiledRuntimeContext.Provider value={drawnWith.current}>
+  <div {...names} style={style}>{kept.current}</div></CompiledRuntimeContext.Provider></TabGateContext.Provider>;
 }
 
-/** Parts that stand still by themselves while hidden. A tab with anything else on it (a scanner,
- * a camera, a map, a report builder…) is built again when it opens, as before. */
-const STILL=new Set(['smart_label','smart_button','smart_container','smart_text','smart_textbox','smart_tabs','smart_table','smart_chart','smart_image',
- 'smart_multipage','smart_card_grid','smart_cart','smart_icon','smart_selector','smart_ticket_board','smart_search','smart_lookup','smart_dock','smart_qr',
- 'smart_numpad','smart_toggle','smart_navigation','smart_badge','smart_divider']);
-export const standsStill=(type:string)=>type.startsWith('Custom:')&&STILL.has(type.slice('Custom:'.length));
+/** Every Smart component stands still by itself while hidden, a new one too, except these: they use
+ * a camera, play, or pair screens. A tab with one of them, or with a component of the tenant's own
+ * making, is built again when it opens, as before. */
+const LIVES_ON=new Set(['smart_scanner','smart_video','smart_paired_screens']);
+export const standsStill=(type:string)=>type.startsWith('Custom:smart_')&&!LIVES_ON.has(type.slice('Custom:'.length));

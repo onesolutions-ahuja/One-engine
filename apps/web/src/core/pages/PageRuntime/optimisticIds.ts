@@ -14,3 +14,23 @@ export function noteSavedAs(savedId:string,provisionalId:string):void{
 }
 /** The provisional Id this saved row was first shown with in this window, if any. */
 export const firstShownAs=(id:string):string|undefined=>shownAs.get(id);
+
+/**
+ * The saved Id of each row a tap made, once its save is answered. Shared by every screen of this
+ * window: Pay, tapped before the sale itself was saved, opens with the provisional Id and goes on
+ * with the saved one, instead of opening a second time over itself.
+ */
+const saved=new Map<string,string>();
+const listeners=new Set<(from:string,to:string)=>void>();
+const KEPT=500;
+export const savedIdOf=(id:string):string=>saved.get(id)??id;
+export function rememberSavedId(from:string,to:string):void{
+ if(!isOptimisticId(from)||from===to)return;
+ saved.set(from,to);
+ if(saved.size>KEPT)saved.delete(saved.keys().next().value as string);
+ for(const listener of [...listeners])listener(from,to);
+}
+export function onSavedId(listener:(from:string,to:string)=>void):()=>void{listeners.add(listener);return ()=>{listeners.delete(listener);};}
+/** A request's text with the saved Ids known by now. */
+export const withSavedIds=(text:string):string=>text.includes(provisionalRange)
+ ?text.replace(new RegExp(provisionalRange+'[0-9a-f]{12}','g'),savedIdOf):text;

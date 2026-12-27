@@ -2,6 +2,7 @@ const idPattern=/^(?:asset:)?([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-
 const types=new Set(["image/png","image/jpeg","image/webp","image/gif"]);
 /** Widths the server makes smaller copies at (server media-resize.ts). */
 const widths=[64,128,256,384,512,768,1024,1600];
+const HIDDEN_WIDTH=256;
 /** Drawn CSS width x screen density (capped at 1600), rounded UP to an allowed width.
  *  undefined = the original picture (nothing measured). */
 export function tenantImageWidth(cssWidth,pixelRatio=1){
@@ -17,13 +18,22 @@ export function useTenantImageWidth(){
   const [node,setNode]=React.useState(null);
   const [width,setWidth]=React.useState(null);
   const box=node?.parentElement??null;
+  const guessed=React.useRef(false);
   React.useEffect(()=>{
     if(!node)return;
     if(!box||typeof box.getBoundingClientRect!=="function"){setWidth(prev=>prev===null?undefined:prev);return;}
     const measure=()=>{
       const ratio=typeof window!=="undefined"&&window.devicePixelRatio||1;
+      // Built out of sight (a page or popup kept ready): nothing to measure yet, but the picture is
+      // to be there when it opens. A usual size now, its own once it is on screen.
+      if(typeof box.getClientRects==="function"&&!box.getClientRects().length){
+        setWidth(prev=>{if(prev!==null)return prev;guessed.current=true;return HIDDEN_WIDTH;});
+        return;
+      }
       const next=tenantImageWidth(box.getBoundingClientRect().width,ratio);
-      setWidth(prev=>prev===null?next:next&&prev&&next>prev?next:prev);
+      const first=guessed.current;
+      guessed.current=false;
+      setWidth(prev=>prev===null||first&&next?next:next&&prev&&next>prev?next:prev);
     };
     measure();
     if(typeof ResizeObserver!=="function")return;

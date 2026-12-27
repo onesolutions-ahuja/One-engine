@@ -151,20 +151,26 @@ func (till *tillSync) changeThere(writer http.ResponseWriter, request *http.Requ
 	held := newHeldAnswer()
 	till.forward.ServeHTTP(held, request)
 	if held.status > 0 && held.status < 300 {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
-			defer stop()
-			till.changed.Store(true)
-			_ = till.Round(ctx)
-		}()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second): // it comes behind the scenes
-		}
+		till.takeNow(5 * time.Second)
 	}
 	held.send(writer)
+}
+
+// takeNow fetches what is new on the platform, and waits for it this long; it
+// goes on behind the scenes.
+func (till *tillSync) takeNow(wait time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		till.changed.Store(true)
+		_ = till.Round(ctx)
+	}()
+	select {
+	case <-done:
+	case <-time.After(wait):
+	}
 }
 
 // ---- answers of the main server, from this till's copy ----
@@ -174,6 +180,10 @@ func (server *Server) approvalInbox(request *http.Request, session Session) (any
 	ctx := request.Context()
 	if err := server.services.Permissions.Require(ctx, session, "ApprovalRequest", PermissionRead); err != nil {
 		return nil, err
+	}
+	// Nothing tells the till of a new request: with internet it looks first, for a moment.
+	if server.till != nil && server.till.isOnline() {
+		server.till.takeNow(tillAnswerWait)
 	}
 	rows, err := server.core.querierFor(ctx).query(ctx, `
 SELECT id::text, group_id::text, object_api, object_label, record_id::text, record_name, flow_api_name, submitted_by::text,

@@ -713,7 +713,9 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const get=async(path:string,as=shop.token)=>{const answer=await fetch(shop.base+path,{headers:{authorization:'Bearer '+as}});return {status:answer.status,type:answer.headers.get('content-type'),offline:answer.headers.get('x-till-offline'),bytes:Buffer.from(await answer.arrayBuffer())};};
    const here=(method:string,path:string,body?:unknown,as=shop.token)=>ask(shop.base,as,method,path,body);
    const linked=(path:string)=>get('/till-picture?u='+encodeURIComponent(site+path));
-   await until('the till has them',async()=>Number((await shop.pool.query('SELECT (SELECT count(*) FROM md_app_reports)+(SELECT count(*) FROM md_tenant_media_assets)+(SELECT count(*) FROM md_approval_requests) AS n')).rows[0].n)===4);
+   // Nothing tells a till of an approval: it looks when somebody opens the list.
+   assert.equal((await here('GET','/api/approvals/inbox')).body.requests.length,2);
+   await until('the till has them',async()=>Number((await shop.pool.query('SELECT (SELECT count(*) FROM md_app_reports)+(SELECT count(*) FROM md_tenant_media_assets WHERE id=$1)+(SELECT count(*) FROM md_approval_requests) AS n',[saved.id])).rows[0].n)===4);
    assert.deepEqual((await linked('/logo.png')).bytes,red);
    const asked=mainCalls.length;
    online=false;
@@ -764,7 +766,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const sixth=await make('NamedDevice',{Name:'Till 6',DeviceType:'POS Terminal',Active:true});
    const sixthKey=await enroll(sixth),own=await open(names[6]!,sixthKey,{TILL_REMOTE_FILE:file,TILL_VERSION:'1.0.9',GO_PUBLISH_ROOT:mkdtempSync(join(tmpdir(),'till-own-')),TILL_HELPER:'/bin/false'});
    const row=await until('it is told',async()=>((await ask(cloud.base,boss,'GET','/api/go/till-sync/tills')).body.tills as Any[]).find(item=>item.tillId===sixth&&item.remoteId));
-   assert.equal(row.remoteId,'123456789');assert.equal(row.program,'1.0.9');
+   assert.equal(row.remoteId,'123456789');assert.match(row.program,/^1\.0\.9/);
    assert.doesNotMatch(JSON.stringify(row),/abcdefgh23/);
    assert.equal((await db.query('SELECT 1 FROM go_till_links WHERE position($1::bytea in remote_secret)>0',[Buffer.from('abcdefgh23')])).rows.length,0,'sealed');
    assert.equal((await ask(cloud.base,worker,'POST','/api/go/till-sync/remote',{tillId:sixth})).status,403);

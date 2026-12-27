@@ -103,6 +103,14 @@ func doctor() {
 		response.Body.Close()
 	}
 	check(err == nil, "platform answers", "platform does not answer (the till still sells)")
+	switch {
+	case ownTailscale():
+		fmt.Println("  -     the shop's own Tailscale is kept (the help line works)")
+	case netState() == "Running":
+		fmt.Println("  ok    on the private network")
+	default:
+		fmt.Println("  -     not on the private network (the help line still works)")
+	}
 	check(clockRight(ctx), "clock is right", "clock is wrong, or there is no internet (a wrong clock breaks sign-in)")
 	check(now == nil || now["blocked"] != true, "not blocked", "this till is blocked in Named Devices")
 	free, total := disk()
@@ -110,7 +118,7 @@ func doctor() {
 }
 
 func logs() {
-	for _, name := range []string{"service.log", "server.log", "database.log"} {
+	for _, name := range []string{"service.log", "server.log", "database.log", "network.log"} {
 		content, err := os.ReadFile(state("logs", name))
 		if err != nil {
 			continue

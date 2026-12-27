@@ -37,6 +37,7 @@ quidtill logs           last lines of the till's programs
 quidtill restart        reopen the till
 quidtill reboot         restart the computer
 quidtill photo          a picture of the screen, to standard output
+quidtill view           the screen, live, on 127.0.0.1:5900 (for help from afar)
 quidtill tap <x> <y>    a tap on the screen, at a place in that picture
 quidtill take-update    put in a new Quidtill-Setup.exe, from standard input
 quidtill till-only on   this computer is only a till (off: Windows as usual)
@@ -158,7 +159,7 @@ func main() {
 	case "take-update":
 		err = takeUpdate(os.Stdin)
 	case "view":
-		err = fmt.Errorf("on Windows there is no live view: use photo and tap")
+		err = view()
 	default:
 		fmt.Println(usage)
 		if what != "" && !strings.Contains(what, "help") {

@@ -39,8 +39,9 @@ tillhelp open <till>              a terminal on it, with all rights
 tillhelp run <till> <command>     one command on it
 tillhelp restart <till>           open the till again (a sale may be open)
 tillhelp reboot <till>            restart the computer
-tillhelp update <till> <file.deb> put a new till file on it
+tillhelp update <till> <file>     put a new till file on it (Linux: quidtill.deb, Windows: Quidtill-Setup.exe)
 
+The till may be Linux or Windows: all of this is the same. In a terminal, and with run, Windows understands PowerShell.
 <till> is its name, or company/name when two have the same.
 With a help code (Named Devices, Get help) in TILLHELP_CODE only that till is there, for a day, and no key is needed.
 Else the key is ~/.ssh/quidtill (or TILLHELP_KEY). The platform is https://unesolutions.co.uk (or TILLHELP_PLATFORM).`

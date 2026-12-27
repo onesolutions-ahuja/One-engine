@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -118,6 +119,10 @@ func helpLine(line net.Conn, settings *ssh.ServerConfig) {
 	defer helping(-1)
 	go ssh.DiscardRequests(requests)
 	for asked := range channels {
+		if asked.ChannelType() == "direct-tcpip" { // `tillhelp view`: the live screen, and nothing else here
+			go lookThrough(asked)
+			continue
+		}
 		if asked.ChannelType() != "session" {
 			_ = asked.Reject(ssh.UnknownChannelType, "only commands")
 			continue
@@ -130,12 +135,58 @@ func helpLine(line net.Conn, settings *ssh.ServerConfig) {
 	}
 }
 
+func lookThrough(asked ssh.NewChannel) {
+	var where struct {
+		Host     string
+		Port     uint32
+		From     string
+		FromPort uint32
+	}
+	if ssh.Unmarshal(asked.ExtraData(), &where) != nil || net.JoinHostPort(where.Host, strconv.Itoa(int(where.Port))) != viewAddress {
+		_ = asked.Reject(ssh.Prohibited, "only the live screen")
+		return
+	}
+	screen, err := net.DialTimeout("tcp", viewAddress, 5*time.Second)
+	if err != nil {
+		_ = asked.Reject(ssh.ConnectionFailed, "the live screen is not ready")
+		return
+	}
+	defer screen.Close()
+	channel, orders, err := asked.Accept()
+	if err != nil {
+		return
+	}
+	defer channel.Close()
+	go ssh.DiscardRequests(orders)
+	go func() {
+		_, _ = io.Copy(screen, channel)
+		screen.Close()
+	}()
+	_, _ = io.Copy(channel, screen)
+}
+
 func helpSession(channel ssh.Channel, orders <-chan *ssh.Request) {
 	defer channel.Close()
+	var terminal *terminalSize
+	sizes, gone := make(chan terminalSize, 8), make(chan struct{})
+	defer func() { // what comes after the command began
+		go ssh.DiscardRequests(orders)
+	}()
 	for order := range orders {
 		switch order.Type {
-		case "env", "pty-req", "window-change":
-			_ = order.Reply(order.Type == "env", nil) // no terminal: plain lines in and out
+		case "env":
+			_ = order.Reply(true, nil)
+		case "pty-req":
+			var what struct {
+				Kind string
+				Size terminalSize
+				More string
+			}
+			err := ssh.Unmarshal(order.Payload, &what)
+			if err == nil {
+				terminal = &what.Size
+			}
+			_ = order.Reply(err == nil, nil)
 		case "exec", "shell":
 			var what struct{ Command string }
 			if order.Type == "exec" && ssh.Unmarshal(order.Payload, &what) != nil {
@@ -143,8 +194,33 @@ func helpSession(channel ssh.Channel, orders <-chan *ssh.Request) {
 				return
 			}
 			_ = order.Reply(true, nil)
-			code := helpCommand(what.Command, channel)
-			_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{uint32(code)}))
+			if terminal == nil {
+				finished(channel, helpCommand(what.Command, channel))
+				return
+			}
+			go func() {
+				for order := range orders {
+					var size terminalSize
+					if order.Type == "window-change" && ssh.Unmarshal(order.Payload, &size) == nil {
+						select {
+						case sizes <- size:
+						default:
+						}
+					}
+					if order.WantReply {
+						_ = order.Reply(false, nil)
+					}
+				}
+				close(gone)
+			}()
+			code := 0
+			for _, line := range terminalLines(what.Command) {
+				var err error
+				if code, err = inTerminal(line, *terminal, sizes, gone, channel); err != nil {
+					_, _ = io.WriteString(channel, err.Error()+"\r\n")
+				}
+			}
+			finished(channel, code)
 			return
 		default:
 			_ = order.Reply(false, nil)
@@ -152,20 +228,53 @@ func helpSession(channel ssh.Channel, orders <-chan *ssh.Request) {
 	}
 }
 
+func finished(channel ssh.Channel, code int) {
+	_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{uint32(code)}))
+}
+
 var ownCommands = regexp.MustCompile(`^\s*sudo( -n)? quidtill( [a-z0-9-]+)+\s*(;\s*sudo( -n)? quidtill( [a-z0-9-]+)+\s*)*$`)
+
+// asLinux: PowerShell where `sudo` means what it does there.
+const asLinux = "function sudo{$c,$r=$args;if($c -eq '-n'){$c,$r=$r};& $c @r};"
+
+// ownWords: the till's own commands in a line; nil when it is something else.
+func ownWords(command string) [][]string {
+	if !ownCommands.MatchString(command) {
+		return nil
+	}
+	found := [][]string{}
+	for _, one := range strings.Split(command, ";") {
+		words := strings.Fields(one)
+		for words[0] != "quidtill" {
+			words = words[1:]
+		}
+		found = append(found, words[1:])
+	}
+	return found
+}
+
+func terminalLines(command string) []string {
+	if own := ownWords(command); own != nil {
+		lines := []string{}
+		for _, words := range own {
+			lines = append(lines, syscall.EscapeArg(filepath.Join(programs(), "quidtill.exe"))+" "+strings.Join(words, " "))
+		}
+		return lines
+	}
+	shell := "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass "
+	if command == "" {
+		shell += "-NoExit "
+	}
+	return []string{shell + "-Command " + syscall.EscapeArg(asLinux+command)}
+}
 
 // helpCommand: the till's own commands as they are (a photo is not text);
 // anything else is for PowerShell, where `sudo` and `quidtill` mean the same as on Linux.
 func helpCommand(command string, channel ssh.Channel) int {
-	own := filepath.Join(programs(), "quidtill.exe")
-	if ownCommands.MatchString(command) {
+	if own := ownWords(command); own != nil {
 		code := 0
-		for _, one := range strings.Split(command, ";") {
-			words := strings.Fields(one)
-			for words[0] != "quidtill" {
-				words = words[1:]
-			}
-			code = helpRun(exec.Command(own, words[1:]...), channel)
+		for _, words := range own {
+			code = helpRun(exec.Command(filepath.Join(programs(), "quidtill.exe"), words...), channel)
 		}
 		return code
 	}
@@ -173,15 +282,25 @@ func helpCommand(command string, channel ssh.Channel) int {
 	if command == "" {
 		arguments = append(arguments, "-") // lines as they come
 	} else {
-		arguments = append(arguments, "function sudo{$c,$r=$args;if($c -eq '-n'){$c,$r=$r};& $c @r};"+command)
+		arguments = append(arguments, asLinux+command)
 	}
 	return helpRun(exec.Command("powershell.exe", arguments...), channel)
+}
+
+func helpEnvironment() []string {
+	env := []string{}
+	for _, one := range os.Environ() {
+		if !strings.HasPrefix(strings.ToUpper(one), "PATH=") {
+			env = append(env, one)
+		}
+	}
+	return append(env, "PATH="+programs()+";"+os.Getenv("PATH"))
 }
 
 func helpRun(run *exec.Cmd, channel ssh.Channel) int {
 	run.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	run.Dir = programs()
-	run.Env = append(os.Environ(), "PATH="+programs()+";"+os.Getenv("PATH"))
+	run.Env = helpEnvironment()
 	run.Stdout, run.Stderr = channel, channel.Stderr()
 	input, err := run.StdinPipe()
 	if err == nil {

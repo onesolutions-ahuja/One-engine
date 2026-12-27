@@ -95,6 +95,48 @@ check "and when it has ended it opens nothing" is "$(KEY=$tmp/coded help whoami 
 mv "$kept/key/till.key" "$tmp/till.key"
 help sudo quidtill photo </dev/null >"$tmp/photo.png"
 check "help sees the screen" png "$tmp/photo.png"
+# And live, with the same ssh line as `tillhelp view`: a small viewer reads the whole screen and looks for the logo's yellow.
+cat >"$tmp/viewer.js" <<'JS'
+const {connect} = require('node:net'), {createInflate} = require('node:zlib'), port = +process.argv[2];
+const line = connect(port, '127.0.0.1'), waits = []; let held = Buffer.alloc(0);
+const turn = () => { while (waits.length && held.length >= waits[0].n) { const {n, done} = waits.shift(); done(held.subarray(0, n)); held = held.subarray(n); } };
+line.on('data', (data) => { held = Buffer.concat([held, data]); turn(); });
+line.on('error', (error) => { console.error(error.message); process.exit(1); });
+line.on('close', () => { console.error('closed'); process.exit(1); });
+const read = (n) => new Promise((done) => { waits.push({n, done}); turn(); });
+setTimeout(() => { console.error('too slow'); process.exit(1); }, 40000);
+(async () => {
+  await read(12); line.write('RFB 003.008\n'); await read(2); line.write(Buffer.from([1])); await read(4); line.write(Buffer.from([1]));
+  const head = await read(24), wide = head.readUInt16BE(0), high = head.readUInt16BE(2); await read(head.readUInt32BE(20));
+  line.write(Buffer.from([2, 0, 0, 1, 0, 0, 0, 16]));
+  const ask = Buffer.alloc(10); ask[0] = 3; ask.writeUInt16BE(wide, 6); ask.writeUInt16BE(high, 8); line.write(ask);
+  const count = (await read(4)).readUInt16BE(2), unpack = createInflate(), parts = [], out = []; let bytes = 0;
+  unpack.on('data', (data) => out.push(data));
+  for (let at = 0; at < count; at++) {
+    const part = await read(16), size = part.readUInt32BE(12); bytes += size;
+    parts.push(part.readUInt16BE(4) * part.readUInt16BE(6));
+    await new Promise(async (done) => unpack.write(await read(size), done));
+  }
+  await new Promise((done) => setTimeout(done, 500));
+  const all = Buffer.concat(out); let at = 0, dots = 0, yellow = 0;
+  const seen = (from, times) => { dots += times; if (all[from + 2] > 240 && all[from + 1] > 180 && all[from + 1] < 215 && all[from] < 80) yellow += times; };
+  for (const size of parts) { if (all[at++] === 1) { seen(at, size); at += 3; } else for (let dot = 0; dot < size; dot++, at += 3) seen(at, 1); }
+  console.log(wide + 'x' + high + ', ' + bytes + ' bytes, yellow ' + yellow);
+  process.exit(dots === wide * high && at === all.length && yellow > dots / 200 ? 0 : 1);
+})();
+JS
+tunnel(){ ssh -i "$tmp/helper" -p "$(sshport)" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ExitOnForwardFailure=yes "$@"; }
+tunnel -tt -L 127.0.0.1:5901:127.0.0.1:5900 tillhelp@127.0.0.1 "sudo quidtill view" >"$tmp/view" 2>&1 </dev/null & viewing=$!
+check "live too" bash -c "for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q ready '$tmp/view' && break; sleep 1; done; node '$(cygpath -w "$tmp/viewer.js")' 5901 | tee /dev/stderr | grep yellow"
+within 10 not kill -0 "$viewing" 2>/dev/null
+check "and it ends when nobody looks" not kill -0 "$viewing"
+tunnel -N -L 127.0.0.1:5902:127.0.0.1:8090 tillhelp@127.0.0.1 >/dev/null 2>&1 & other=$!
+sleep 2; check "only the screen comes through it" not curl -fsS -m 5 http://127.0.0.1:5902/healthz
+kill "$other" 2>/dev/null
+check "a real terminal" bash -c "$(declare -f tunnel sshport); tmp='$tmp' kept='$kept'; tunnel -tt tillhelp@127.0.0.1 'whoami; [Console]::WindowWidth' </dev/null | tee /dev/stderr | grep 'nt authority.system'"
+check "help comes in where the private network brings it" is "$(sshport)" 2222
+netstate(){ MSYS2_ARG_CONV_EXCL='*' "$own/net/tailscale.exe" '--socket=\\.\pipe\ProtectedPrefix\Administrators\Quidtill\tailscaled' status --json | jq -e '.BackendState=="NeedsLogin"'; }
+check "the private network runs, and waits to be linked" within 30 netstate
 
 # Everything the till is made of crashes.
 ps_ "Stop-Process -Force -Name go-runtime,postgres,Quidtill,QuidtillService -ErrorAction SilentlyContinue"

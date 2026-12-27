@@ -69,6 +69,8 @@ func here(rest []string) error {
 			return err
 		}
 		return out.Flush()
+	case "view":
+		return showScreen(os.Stdin, os.Stdout)
 	case "tap":
 		if len(rest) != 3 {
 			return errors.New("where?")
@@ -120,41 +122,13 @@ func tap(x, y int) error {
 }
 
 func screenPicture() (image.Image, error) {
-	left, top, wide, high := metric(76), metric(77), metric(78), metric(79) // all screens together
-	if wide <= 0 || high <= 0 {
-		return nil, errors.New("there is no screen")
+	seen, err := look()
+	if err != nil {
+		return nil, err
 	}
-	screen, _, _ := getDC.Call(0)
-	if screen == 0 {
-		return nil, errors.New("the screen cannot be seen now")
-	}
-	defer releaseDC.Call(0, screen)
-	memory, _, _ := compatibleDC.Call(screen)
-	defer deleteDC.Call(memory)
-	header := struct { // BITMAPINFOHEADER
-		size                   uint32
-		wide, high             int32
-		planes, bits           uint16
-		compression, imageSize uint32
-		perX, perY             int32
-		used, important        uint32
-		_                      uint32
-	}{size: 40, wide: int32(wide), high: -int32(high), planes: 1, bits: 32}
-	var dots unsafe.Pointer
-	bitmap, _, _ := dibSection.Call(memory, uintptr(unsafe.Pointer(&header)), 0, uintptr(unsafe.Pointer(&dots)), 0, 0)
-	if bitmap == 0 || dots == nil {
-		return nil, errors.New("no memory for the picture")
-	}
-	defer deleteObject.Call(bitmap)
-	_, _, _ = selectObject.Call(memory, bitmap)
-	const copyAll = 0x00cc0020 | 0x40000000 // SRCCOPY, layered windows too
-	if ok, _, _ := bitBlt.Call(memory, 0, 0, uintptr(wide), uintptr(high), screen, uintptr(left), uintptr(top), copyAll); ok == 0 {
-		return nil, errors.New("the screen cannot be seen now (is Windows asking for a password?)")
-	}
-	picture := image.NewNRGBA(image.Rect(0, 0, wide, high))
-	from := unsafe.Slice((*byte)(dots), wide*high*4)
-	for at := 0; at < len(from); at += 4 {
-		picture.Pix[at], picture.Pix[at+1], picture.Pix[at+2], picture.Pix[at+3] = from[at+2], from[at+1], from[at], 255
+	picture := image.NewNRGBA(image.Rect(0, 0, seen.wide, seen.high))
+	for at := 0; at < len(seen.dots); at += 4 {
+		picture.Pix[at], picture.Pix[at+1], picture.Pix[at+2], picture.Pix[at+3] = seen.dots[at+2], seen.dots[at+1], seen.dots[at], 255
 	}
 	return picture, nil
 }

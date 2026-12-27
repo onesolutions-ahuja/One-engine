@@ -27,6 +27,7 @@ type service struct {
 	key    string // Device settings: only the till's own server has it
 	server *kept
 	base   *kept
+	net    *kept // nil: the shop has its own
 }
 
 func (own *service) Execute(_ []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
@@ -48,6 +49,9 @@ func (own *service) Execute(_ []string, requests <-chan svc.ChangeRequest, chang
 			stop()
 			own.server.stop()
 			own.base.stop()
+			if own.net != nil {
+				own.net.stop()
+			}
 			return false, 0
 		}
 	}
@@ -104,14 +108,25 @@ func (own *service) start(ctx context.Context) error {
 	go own.base.keep(ctx)
 	go own.server.keep(ctx)
 
-	ssh, err := net.Listen("tcp", "127.0.0.1:0")
+	// 2222 as on Linux: there the private network brings the helper.
+	ssh, err := net.Listen("tcp", "127.0.0.1:2222")
 	if err != nil {
-		return err
+		if ssh, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			return err
+		}
 	}
 	_ = os.WriteFile(state("control", "ssh"), []byte(ssh.Addr().String()), 0o600)
 	till := tillline.Till{Platform: strings.TrimRight(setting("Platform"), "/"), KeyFile: state("key", "till.key"), SSH: ssh.Addr().String()}
 	go letHelpIn(ctx, ssh, till)
 	go till.Answer(ctx)
+	if ownTailscale() {
+		log.Printf("private network: this computer is on one of its own already (Tailscale): it is kept")
+	} else if own.net, err = privateNetwork(); err != nil {
+		log.Printf("private network: %v", err)
+	} else {
+		go own.net.keep(ctx)
+		go joinNetwork(ctx)
+	}
 	go own.openWindow(ctx)
 	return nil
 }
@@ -123,7 +138,7 @@ func (own *service) openWindow(ctx context.Context) {
 	}
 	_ = os.Remove(state("control", "open"))
 	for try := 0; try < 20 && ctx.Err() == nil; try++ {
-		if _, err := inTheirSession(nil, `winsta0\default`, "session"); err == nil {
+		if _, err := inTheirSession(nil, false, `winsta0\default`, "session"); err == nil {
 			return
 		} else if try == 19 {
 			log.Printf("window: %v", err)

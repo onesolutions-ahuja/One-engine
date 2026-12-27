@@ -3,6 +3,11 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"compress/zlib"
+	"encoding/binary"
+	"io"
 	"strings"
 	"testing"
 	"unsafe"
@@ -55,6 +60,87 @@ func TestOwnCommands(t *testing.T) {
 		"sudo -n quidtill tap 10 20": true, "sudo quidtill photo | more": false, "Get-Process": false, "quidtill photo & del x": false} {
 		if ownCommands.MatchString(command) != own {
 			t.Errorf("%q", command)
+		}
+	}
+}
+
+// What a VNC viewer reads is the screen as it was, in each way of sending it.
+func TestLiveScreen(t *testing.T) {
+	seen := &screenshot{wide: 150, high: 70, dots: make([]byte, 150*70*4)}
+	for at := 0; at < 150*70; at++ {
+		if at%150 >= block { // the first piece stays one colour
+			copy(seen.dots[at*4:], []byte{byte(at), byte(at >> 3), byte(at >> 6)})
+		}
+	}
+	little := ownFormat
+	big := dotFormat{Bits: 32, Depth: 24, Big: 1, True: 1, Most: ownFormat.Most, Shift: ownFormat.Shift}
+	for name, one := range map[string]struct {
+		format dotFormat
+		zrle   bool
+		size   int
+	}{"packed": {little, true, 3}, "packed, other way round": {big, true, 3}, "raw": {little, false, 4}} {
+		var line bytes.Buffer
+		show := &viewing{out: bufio.NewWriter(&line), format: one.format, zrle: one.zrle}
+		show.packer = zlib.NewWriter(&show.packed)
+		all := []byte{} // the packed parts, one after the other
+		got := make([]byte, len(seen.dots))
+		var pieces []part
+		read := func() {
+			head := line.Next(4)
+			for count := int(binary.BigEndian.Uint16(head[2:])); count > 0; count-- {
+				piece := line.Next(12)
+				where := part{int(binary.BigEndian.Uint16(piece)), int(binary.BigEndian.Uint16(piece[2:])), int(binary.BigEndian.Uint16(piece[4:])), int(binary.BigEndian.Uint16(piece[6:]))}
+				if one.zrle {
+					pieces = append(pieces, where)
+					all = append(all, line.Next(int(binary.BigEndian.Uint32(line.Next(4))))...)
+					continue
+				}
+				for y := 0; y < where.high; y++ {
+					copy(got[((where.y+y)*seen.wide+where.x)*4:], line.Next(where.wide*4))
+				}
+			}
+		}
+		if answered, err := show.send(seen); !answered || err != nil {
+			t.Fatal(name, answered, err)
+		}
+		read()
+		if answered, _ := show.send(seen); answered {
+			t.Fatal(name, "nothing changed, and it was sent again")
+		}
+		next := &screenshot{wide: seen.wide, high: seen.high, dots: bytes.Clone(seen.dots)}
+		next.dots[(69*150+149)*4] = 200
+		if answered, _ := show.send(next); !answered || binary.BigEndian.Uint16(line.Bytes()[2:]) != 1 {
+			t.Fatal(name, "one dot changed: one piece")
+		}
+		read()
+		if one.zrle {
+			unpacked, err := zlib.NewReader(bytes.NewReader(all))
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			for _, where := range pieces {
+				kind := make([]byte, 1)
+				_, _ = io.ReadFull(unpacked, kind)
+				dot := make([]byte, 3)
+				for at := 0; at < where.wide*where.high; at++ {
+					if kind[0] == 0 || at == 0 {
+						if _, err := io.ReadFull(unpacked, dot); err != nil {
+							t.Fatal(name, err)
+						}
+					}
+					to := got[((where.y+at/where.wide)*seen.wide+where.x+at%where.wide)*4:]
+					copy(to, dot)
+					if one.format.Big != 0 {
+						to[0], to[1], to[2] = dot[2], dot[1], dot[0]
+					}
+				}
+			}
+			if pieces[0].wide != block || unsafe.Sizeof(keyInput{}) != 40 {
+				t.Fatal(name, pieces[0], unsafe.Sizeof(keyInput{}))
+			}
+		}
+		if !bytes.Equal(got, next.dots) {
+			t.Errorf("%s: the viewer sees another picture", name)
 		}
 	}
 }

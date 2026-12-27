@@ -119,6 +119,7 @@ Section
     Pop $0
     RMDir /r "$INSTDIR\pg"
     RMDir /r "$INSTDIR\till"
+    RMDir /r "$INSTDIR\net"
   ${EndIf}
   SetOutPath "$INSTDIR"
   File /r "${ROOT}\*.*"
@@ -161,6 +162,7 @@ Section Uninstall
   Delete "$DESKTOP\Quidtill.lnk"
   RMDir /r "$INSTDIR\pg"
   RMDir /r "$INSTDIR\till"
+  RMDir /r "$INSTDIR\net"
   Delete "$INSTDIR\quidtill.exe"
   Delete "$INSTDIR\QuidtillService.exe"
   Delete "$INSTDIR\quidtill.ico"

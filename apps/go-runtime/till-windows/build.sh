@@ -34,6 +34,14 @@ export CGO_ENABLED=0 GOOS=windows GOARCH=amd64
  go build -trimpath -ldflags "-s -w" -o "$root/quidtill.exe" ./cmd/quidtill-windows
  go build -trimpath -ldflags "-s -w -H windowsgui" -o "$root/QuidtillService.exe" ./cmd/quidtill-windows)
 
+# Help from afar: the private network, from its makers' own code (Go checks it against the public list of checksums).
+. "$runtime/till-deb/tailscale.version"
+mkdir -p "$root/net"
+for name in tailscaled tailscale; do
+  (cd "$work" && GOTOOLCHAIN=auto GOBIN=$(cygpath -w "$root/net") go install -trimpath \
+    -ldflags "-s -w -X tailscale.com/version.shortStamp=$TAILSCALE_VERSION -X tailscale.com/version.longStamp=$TAILSCALE_VERSION" "tailscale.com/cmd/$name@v$TAILSCALE_VERSION")
+done
+
 # The till's window.
 curl -fsSL --retry 3 -o "$work/electron.zip" "https://github.com/electron/electron/releases/download/v$electron/electron-v$electron-win32-x64.zip"
 curl -fsSL --retry 3 -o "$work/sums" "https://github.com/electron/electron/releases/download/v$electron/SHASUMS256.txt"

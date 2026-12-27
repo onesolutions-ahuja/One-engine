@@ -326,7 +326,7 @@ func atTheScreen() (windows.Token, uint32, error) {
 }
 
 // inTheirSession runs this program as the person at the screen.
-func inTheirSession(out *os.File, desktop string, arguments ...string) (*program, error) {
+func inTheirSession(out *os.File, in bool, desktop string, arguments ...string) (*program, error) {
 	token, _, err := atTheScreen()
 	if err != nil {
 		return nil, err
@@ -347,7 +347,7 @@ func inTheirSession(out *os.File, desktop string, arguments ...string) (*program
 		at = unsafe.Add(at, 2*(len(windows.StringToUTF16(one))))
 	}
 	return start{token: token, desktop: desktop, path: filepath.Join(programs(), "QuidtillService.exe"), args: arguments,
-		env: env, dir: programs(), out: out}.run()
+		env: env, dir: programs(), stdin: in, out: out}.run()
 }
 
 // askTheirSession: the same, and what it answers.
@@ -357,7 +357,7 @@ func askTheirSession(within time.Duration, arguments ...string) ([]byte, error) 
 		return nil, err
 	}
 	defer from.Close()
-	made, err := inTheirSession(to, `winsta0\default`, append([]string{"here"}, arguments...)...)
+	made, err := inTheirSession(to, false, `winsta0\default`, append([]string{"here"}, arguments...)...)
 	to.Close()
 	if err != nil {
 		return nil, err

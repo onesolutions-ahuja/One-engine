@@ -159,6 +159,16 @@ func (server *Server) StartTill(ctx context.Context, config TillConfig) error {
 // in Object Manager says nothing on the line).
 const tillSafety = time.Minute
 
+// testClock is set by the tests' build only (-ldflags -X): what waits a minute waits a few seconds.
+var testClock string
+
+func tillEvery(usual time.Duration) time.Duration {
+	if testClock != "" {
+		return min(usual, 5*time.Second)
+	}
+	return usual
+}
+
 // run: a round, then wait for the platform to say something changed, or for
 // a save on this till; then a round again. With no internet, it tries again
 // after a few seconds, longer and longer up to 8.
@@ -183,7 +193,7 @@ func (till *tillSync) run(ctx context.Context) {
 			continue
 		}
 		said, backoff = "", till.config.Every
-		waitCtx, stop := context.WithTimeout(ctx, tillSafety)
+		waitCtx, stop := context.WithTimeout(ctx, tillEvery(tillSafety))
 		told := make(chan int64, 1)
 		go func() {
 			var answer struct {
@@ -283,7 +293,7 @@ func (till *tillSync) prepare(ctx context.Context) error {
 // PIN: App Studio's sign-in time of the app, from the till's own copy. 0: never.
 func (till *tillSync) lockAfter(ctx context.Context) int64 {
 	till.stateMu.Lock()
-	seconds, fresh := till.lockSeconds, time.Since(till.lockRead) < 15*time.Second
+	seconds, fresh := till.lockSeconds, time.Since(till.lockRead) < tillEvery(15*time.Second)
 	till.stateMu.Unlock()
 	if fresh {
 		return seconds
@@ -448,6 +458,9 @@ func (till *tillSync) takeSchema(ctx context.Context) error {
 		return till.readColumns(ctx)
 	}
 	err := till.database.transaction(ctx, func(tx querier) error {
+		if err := saleFirst(ctx, tx); err != nil {
+			return err
+		}
 		// A function may name a table made further on, and the other way round.
 		if _, err := tx.exec(ctx, "SET LOCAL check_function_bodies = off"); err != nil {
 			return err
@@ -577,16 +590,27 @@ WHERE c.relkind = 'r' AND c.relnamespace = current_schema()::regnamespace AND c.
 	return err
 }
 
+// saleFirst: a sale always goes first. When the two want the same records or
+// tables, this gives way and is done again a second later. Its wait is shorter
+// than the second after which Postgres would end one of the two: that could be the sale.
+func saleFirst(ctx context.Context, tx querier) error {
+	for _, setting := range []string{"deadlock_timeout = '50ms'", "lock_timeout = '500ms'"} {
+		if _, err := tx.exec(ctx, "SET LOCAL "+setting); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // copying runs with this database's own rules off: the rows are already what
 // the rules made of them.
 func (till *tillSync) copying(ctx context.Context, run func(tx querier) error) error {
 	return till.database.transaction(ctx, func(tx querier) error {
-		// A sale always goes first: when the two want the same records, this gives way at
-		// once and is done again a second later.
-		for _, setting := range []string{"session_replication_role = replica", "deadlock_timeout = '50ms'", "lock_timeout = '2s'"} {
-			if _, err := tx.exec(ctx, "SET LOCAL "+setting); err != nil {
-				return err
-			}
+		if _, err := tx.exec(ctx, "SET LOCAL session_replication_role = replica"); err != nil {
+			return err
+		}
+		if err := saleFirst(ctx, tx); err != nil {
+			return err
 		}
 		return run(tx)
 	})

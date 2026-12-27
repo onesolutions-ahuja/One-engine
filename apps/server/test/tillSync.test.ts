@@ -40,7 +40,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
  const {TillPinService,StaffPinService}=await import('../src/system-support/till-pin-service.js');
  process.env.METADRIVE_CREDENTIAL_ENCRYPTION_KEY??=randomBytes(32).toString('base64');
 
- const work=mkdtempSync(join(tmpdir(),'till-sync-')),stamp=Date.now(),names=['till_cloud_'+stamp,'till_shop_'+stamp,'till_second_'+stamp,'till_third_'+stamp,'till_fourth_'+stamp,'till_fifth_'+stamp,'till_sixth_'+stamp,'till_seventh_'+stamp];
+ const work=mkdtempSync(join(tmpdir(),'till-sync-')),stamp=Date.now(),names=['till_cloud_'+stamp,'till_shop_'+stamp,'till_second_'+stamp,'till_third_'+stamp,'till_fourth_'+stamp,'till_fifth_'+stamp,'till_sixth_'+stamp,'till_seventh_'+stamp,'till_eighth_'+stamp];
  const admin=new Pool({connectionString:url}),processes:ChildProcess[]=[],pools:InstanceType<typeof Pool>[]=[];
  const address=(name:string)=>{const own=new URL(url!);own.pathname='/'+name;return own.toString();};
  for(const name of names)await admin.query('CREATE DATABASE '+name);
@@ -146,7 +146,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   const helperKey=readFileSync(join(work,'helper.pub'),'utf8').trim();
   // The platform's program, and one a till has from before it.
   const older1=join(work,'go-runtime-older');
-  for(const [target,built] of [[program,200],[older1,100]] as const)execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-ldflags',"-X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.builtAt="+built+" -X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.testCallouts=on -X 'github.com/onesolutions-ahuja/One-engine/apps/go-runtime/tillline.testKeys="+helperKey+"'",'-o',target,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
+  for(const [target,built] of [[program,200],[older1,100]] as const)execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-ldflags',"-X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.builtAt="+built+" -X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.testCallouts=on -X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.testClock=quick -X 'github.com/onesolutions-ahuja/One-engine/apps/go-runtime/tillline.testKeys="+helperKey+"'",'-o',target,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
   for(const name of ['till-line','tillhelp'])execFileSync('go',['build',...(process.env.GO_TEST_MODFILE?['-modfile='+process.env.GO_TEST_MODFILE]:[]),'-o',join(work,name),'./cmd/'+name],{cwd:runtimeDir,stdio:'pipe'});
   const start=async(database:string,env:Any={},file=program)=>{
    const port=await freePort(),run=spawn(file,[],{env:{...process.env,GO_PUBLISH_ROOT:work,DATABASE_URL:address(database),PORT:String(port),...env},stdio:['ignore','pipe','pipe']});
@@ -315,17 +315,47 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   });
   await t.test('sales made while it syncs are never lost or counted twice',async()=>{
    const before=(await values(db.pool as never,'Product',tea))!.Stock as number;
-   let made=0;
+   let made=0;const refused:string[]=[];
    for(let round=0;round<12;round++){
     await Promise.all(Array.from({length:4},async(_,n)=>{
      const answer=await shop.call('POST','/records/Sale',{Name:'Rush '+round+'/'+n,Total:n});
-     if(answer.status<300)made++;
+     if(answer.status<300)made++;else refused.push(round+'/'+n+' '+answer.status+' '+JSON.stringify(answer.body));
     }));
     if(round%3===0)online=!online;
    }
+   // The platform's tables change meanwhile (an update there): the till changes its own, and the sales go first.
+   online=true;
+   for(const name of ['more_a','more_b']){
+    await db.query('ALTER TABLE md_tenants ADD COLUMN '+name+' text');
+    await db.query('UPDATE md_tenants SET '+name+"='x'"); // the till needs the new column for it at once
+    const there=async()=>(await shop.pool.query("SELECT 1 FROM pg_attribute WHERE attrelid='md_tenants'::regclass AND attname=$1",[name])).rows.length>0;
+    for(const end=Date.now()+20_000;;){
+     await Promise.all(Array.from({length:4},async()=>{
+      const answer=await shop.call('POST','/records/Sale',{Name:'Rush '+name});
+      if(answer.status>=300)refused.push(name+' '+answer.status+' '+JSON.stringify(answer.body));
+     }));
+     if(await there())break;
+     // A till that sells without a pause waits; it catches its breath like a shop does.
+     if(Date.now()>end-17_000)await new Promise(done=>setTimeout(done,200));
+     assert.ok(Date.now()<end,'the till never took '+name);
+    }
+   }
+   assert.deepEqual(refused,[]);
+   // The worst moment, made by hand: the till waits for the table a sale is in, and the sale then needs one the till holds.
+   const saleTable=(await shop.pool.query("SELECT table_name FROM md_native_objects WHERE object_api='Sale'")).rows[0].table_name as string,slow=await shop.pool.connect();
+   try{
+    await slow.query('BEGIN');await slow.query('LOCK TABLE '+saleTable+' IN ROW EXCLUSIVE MODE');
+    await db.query('ALTER TABLE md_tenants ADD COLUMN more_c text');await db.query("UPDATE md_tenants SET more_c='x'");
+    await until('the till waits for the sale',async()=>(await shop.pool.query('SELECT 1 FROM pg_locks WHERE NOT granted AND relation=$1::regclass',[saleTable])).rows.length>0);
+    await new Promise(done=>setTimeout(done,1200));
+    await slow.query('LOCK TABLE md_field_exact_index_entries IN ROW EXCLUSIVE MODE');
+    await slow.query('COMMIT');
+   }finally{slow.release();}
+   await until('then the till has its tables',async()=>(await shop.pool.query("SELECT 1 FROM pg_attribute WHERE attrelid='md_tenants'::regclass AND attname='more_c'")).rows.length>0);
+   await shop.synced('after the change');
    online=true;
    await shop.synced('rush');await shop.synced('rush');
-   assert.equal(made,48);
+   assert.equal(made,48,refused.join('\n')+'\n'+log.slice(-3000));
    const count=async(pool:{query(sql:string,v?:unknown[]):Promise<{rows:Any[]}>})=>Number((await pool.query("SELECT count(*) AS n FROM md_records WHERE tenant_id=$1 AND object_api='Sale'",[tenant])).rows[0]!.n);
    assert.equal(await count(db.pool as never)>=48,true);
    assert.equal((await values(db.pool as never,'Product',tea))!.Stock,before);
@@ -691,6 +721,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   });
   await t.test('reports, pictures and approvals: the till first, then the platform, else only that part says "Go online"',async()=>{
    mainDb=db as never;
+   const shop=await open(names[8]!,await enroll(await make('NamedDevice',{Name:'Till 9',DeviceType:'POS Terminal',Active:true})));
    const {AppReportService}=await import('../src/system-support/app-reports.js');
    const reports=new AppReportService(db);
    await reports.save(tenant,'quidtill','Prices',{label:'Prices',kind:'summary',blocks:[{object:'Product',label:'',dateField:'',groupBy:'Name',filters:[],
@@ -714,7 +745,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const here=(method:string,path:string,body?:unknown,as=shop.token)=>ask(shop.base,as,method,path,body);
    const linked=(path:string)=>get('/till-picture?u='+encodeURIComponent(site+path));
    // Nothing tells a till of an approval: it looks when somebody opens the list.
-   assert.equal((await here('GET','/api/approvals/inbox')).body.requests.length,2);
+   await until('the approvals are listed',async()=>(await here('GET','/api/approvals/inbox')).body.requests.length===2);
    await until('the till has them',async()=>Number((await shop.pool.query('SELECT (SELECT count(*) FROM md_app_reports)+(SELECT count(*) FROM md_tenant_media_assets WHERE id=$1)+(SELECT count(*) FROM md_approval_requests) AS n',[saved.id])).rows[0].n)===4);
    assert.deepEqual((await linked('/logo.png')).bytes,red);
    const asked=mainCalls.length;

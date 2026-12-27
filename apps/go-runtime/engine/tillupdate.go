@@ -297,9 +297,9 @@ func (till *tillSync) updateLoop(ctx context.Context) {
 		} else if err == nil {
 			said = ""
 		}
-		wait := tillUpdateEvery
+		wait := tillEvery(tillUpdateEvery)
 		if till.pending() {
-			wait = 30 * time.Second // a version waits for its time
+			wait = tillEvery(30 * time.Second) // a version waits for its time
 		}
 		select {
 		case <-ctx.Done():

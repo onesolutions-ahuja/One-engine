@@ -5,6 +5,7 @@
  * So the UI always sees the address it knows, and the browser stays on the GO app.
  */
 import {appRoutePath} from '../src/core/workspace/Navigation/appRouting';
+import {whenQuiet} from './quiet';
 
 /** The real address: the build rewrites the spelled-out form, also in this file. */
 const real=window.location;
@@ -47,8 +48,10 @@ window.open=(address,target,features)=>open(address?goAddress(address):address,t
 declare global{interface Window{__go:{readonly path:string;
  /** Where this app's own files are. */
  readonly files:string;
- /** Every tab of a page is built, out of sight, once the app has opened (Smart MultiPage). */
- readonly keepsReady:true;assign(address:string|URL):void;replace(address:string|URL):void;address(address:string|URL):string}}}
-window.__go={get path(){return livePath();},files:base+'/',keepsReady:true,address:goAddress,
+ /** Every page, tab and popup of the app is built, out of sight, once it has opened. */
+ readonly keepsReady:true;
+ /** Work for when nobody uses the screen (quiet.ts). */
+ readonly whenQuiet:typeof whenQuiet;assign(address:string|URL):void;replace(address:string|URL):void;address(address:string|URL):string}}}
+window.__go={get path(){return livePath();},files:base+'/',keepsReady:true,whenQuiet,address:goAddress,
  assign:address=>real.assign(leave(address)),
  replace:address=>real.replace(leave(address))};

@@ -95,6 +95,8 @@ type tillSync struct {
 	updateNow       bool         // someone at the till asked for the new version now
 	forward         http.Handler // calls that go on to the platform (tillproxy.go)
 	remoteTold      tillRemote   // what the platform has of this till's remote control
+	lockRead        time.Time    // when the app's sign-in time was last read (lockAfter)
+	lockSeconds     int64
 }
 
 // TillStatus is what the till's own screen may show.
@@ -116,6 +118,9 @@ type TillStatus struct {
 	Error      string     `json:"error,omitempty"`
 	Remote     bool       `json:"remote"`           // someone sees this screen from elsewhere now
 	Window     string     `json:"window,omitempty"` // the till window that belongs to this program
+	// LockAfterSeconds: App Studio's "Sign-in expires after" of this app. Untouched
+	// that long, the app asks for the PIN again; 0 is never.
+	LockAfterSeconds int64 `json:"lockAfterSeconds"`
 }
 
 // StartTill keeps this server's database the same as the platform's, for as
@@ -221,7 +226,7 @@ func (till *tillSync) listenHere(ctx context.Context, wake chan<- struct{}) {
 	}
 }
 
-func (server *Server) handleTillStatus(writer http.ResponseWriter, _ *http.Request) {
+func (server *Server) handleTillStatus(writer http.ResponseWriter, request *http.Request) {
 	if server.till == nil && server.pairing != nil {
 		writeJSON(writer, http.StatusOK, server.pairing.status())
 		return
@@ -232,6 +237,7 @@ func (server *Server) handleTillStatus(writer http.ResponseWriter, _ *http.Reque
 	}
 	status := server.till.status()
 	status.Remote = remoteConnected()
+	status.LockAfterSeconds = server.till.lockAfter(request.Context())
 	writeJSON(writer, http.StatusOK, status)
 }
 
@@ -268,6 +274,41 @@ func (till *tillSync) prepare(ctx context.Context) error {
 		till.tillRecord = record
 	}
 	return nil
+}
+
+// lockAfter: how long this till's app may stand untouched before it asks for the
+// PIN: App Studio's sign-in time of the app, from the till's own copy. 0: never.
+func (till *tillSync) lockAfter(ctx context.Context) int64 {
+	till.stateMu.Lock()
+	seconds, fresh := till.lockSeconds, time.Since(till.lockRead) < 15*time.Second
+	till.stateMu.Unlock()
+	if fresh {
+		return seconds
+	}
+	app := till.config.App
+	if app == "" {
+		app = "quidtill"
+	}
+	tenant := till.tenantID()
+	if tenant == "" {
+		return seconds
+	}
+	rows, err := till.database.query(ctx, `SELECT expires_after FROM md_app_sign_in_settings WHERE tenant_id = $1 AND lower(app_api) = lower($2)`, tenant, app)
+	if err != nil {
+		return seconds // as it was
+	}
+	expires := "1d" // the platform's own default
+	if len(rows) > 0 {
+		expires = rowString(rows[0], "expires_after")
+	}
+	seconds = appSignInSeconds[expires]
+	if expires == "never" {
+		seconds = 0
+	}
+	till.stateMu.Lock()
+	till.lockSeconds, till.lockRead = seconds, time.Now()
+	till.stateMu.Unlock()
+	return seconds
 }
 
 // thisTill: the Named Device this till is; "" until the platform has said.

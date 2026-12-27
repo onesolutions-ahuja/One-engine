@@ -21,7 +21,7 @@ import {isConnected} from '../../../../../server/src/expression-engine/FormulaCo
 import {getTenantBrand} from '../../../component-libraries/shared/TenantBrand.js';
 import {USER_FIELDS,type PageReference} from '../../../../../server/src/expression-engine/PageReferences.js';
 import {hasExcelWildcardCriteria} from '../../../../../server/src/expression-engine/FormulaWildcard.js';
-import {isOptimisticId,optimisticIdPrefix} from '../PageRuntime/optimisticIds';
+import {isOptimisticId,optimisticIdPrefix,rememberSavedId,savedIdOf,withSavedIds} from '../PageRuntime/optimisticIds';
 import {startTap} from './pageTimings';
 import {noteOwnBatch} from './liveChanges';
 import {assertOnlineFor} from '../../security/offlineAccess';
@@ -219,10 +219,11 @@ const savesBehind=new Set<Promise<void>>();
 export const saveBehindPopup=():Promise<void>|null=>savesBehind.size?Promise.all([...savesBehind]).then(()=>undefined):null;
 /** Requests that start once `before` is over. */
 export const requestAfter=(before:Promise<void>|null,request:Request):Request=>{
- if(!before)return request;
+ const known:Request=(path,init)=>request(withSavedIds(path),typeof init?.body==='string'?{...init,body:withSavedIds(init.body)}:init);
+ if(!before)return known;
  let over=false;
  void before.then(()=>{over=true;});
- return async(path,init)=>{if(!over)await before;return request(path,init);};
+ return async(path,init)=>{if(!over)await before;return known(path,init);};
 };
 
 export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
@@ -238,8 +239,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  /** Taps answered and saved so far (a failed tap asks: did another one save since I was made?). */
  let savedTaps=0;
  /** Provisional Id -> saved Id, once a tap's new row is saved (a later tap may still name it). */
- const savedIds=new Map<string,string>();
- const savedId=(id:string)=>savedIds.get(id)??id;
+ const savedId=savedIdOf;
  const mapValue=(value:unknown)=>typeof value==='string'?savedId(value):value;
  const listeners=new Set<()=>void>();
  let version=0;
@@ -757,10 +757,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   for(const object of new Set(predicted.map(change=>change.objectApiName))){
    const mine=creates(predicted,object),real=creates(saved,object);
    if(mine.length!==real.length)continue;
-   mine.forEach((id,index)=>{
-    savedIds.set(id,real[index]);
-    if(savedIds.size>200)savedIds.delete(savedIds.keys().next().value as string);
-   });
+   mine.forEach((id,index)=>rememberSavedId(id,real[index]));
   }
  };
  const post=<T>(path:string,body:unknown)=>host.request<T>(host.endpoint+path,{method:'POST',body:JSON.stringify(body)});
@@ -915,6 +912,13 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    ]);
   },
   /** Saved rows pushed live: update the held rows in place (totals over them redraw at once). */
+  /** This screen was opened for a row that has its saved Id now: the rows it holds say so too,
+   * until its own read brings them (a total over them never goes through 0). */
+  rowSavedAs(from:string,to:string){
+   const own=(row:Row)=>Object.values(row).includes(from)?Object.fromEntries(Object.entries(row).map(([key,value])=>[key,value===from?to:value])):row;
+   for(const [key,held] of [...sets])if(held.rows.some(row=>own(row)!==row))sets.set(key,{...held,rows:held.rows.map(own)});
+   changed();
+  },
   applyLiveRows(object:string,rows:ReadonlyArray<Row>,gone:readonly string[]=[]){
    const name=object.toLowerCase();
    const removed=new Set(gone);
@@ -1091,13 +1095,24 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     const behind=new Promise<void>(resolve=>{saved=resolve;});
     savesBehind.add(behind);void behind.then(()=>savesBehind.delete(behind));
    }
+   let drawPrediction=()=>{};
    if(predicted){
     // Only what reads the rows this tap changes draws again (a tap used to redraw the whole page).
     applyOverlay(tap);
-    if(tap.overlay.size)changed(tap.overlay.keys());
-    io.show({changes:tap.changes,state:{...tap.stateChanges},optimistic:batch});
+    drawPrediction=()=>{
+     drawPrediction=()=>{};
+     if(tap.overlay.size)changed(tap.overlay.keys());
+     io.show({changes:tap.changes,state:{...tap.stateChanges},optimistic:batch});
+    };
+    // The popup first, the page under it right after: the popup is what the tap asked for.
+    if(early.length&&early.every(effect=>effect.args.some(arg=>String(arg).trim().toLowerCase()==='popup'))){
+     void io.effects(early).catch(reportedAs('Popup did not open'));
+     afterDrawing(()=>drawPrediction());
+    }else{
+     drawPrediction();
+     if(early.length)void io.effects(early).catch(reportedAs('Screen did not open'));
+    }
     timing.shown(true);
-    if(early.length)void io.effects(early).catch(reportedAs('Popup did not open'));
    }
    release();
    let result:ServerResult;
@@ -1114,6 +1129,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     if(result.needs)throw Error('Too many device steps in one action');
    }
    catch(error){result={ok:false,error:error instanceof Error?error.message:'The save failed',changes:[],state:{},effects:[],sets:{}};}
+   drawPrediction();
    answered();
    saved();
    if(!result.ok){
@@ -1133,7 +1149,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    // Only a POPUP the prediction opened is closed (CLOSESCREEN closes the top popup): a layer
    // or page switch is never undone with it, which would close the wrong screen.
    if(predicted&&early.length){
-    const dropped=early.filter(effect=>!result.effects.some(item=>sameEffect(item,effect)));
+    const dropped=early.filter(effect=>!result.effects.some(item=>sameEffect(item,nowSaved(effect))));
     if(dropped.length){
      note(key,'server-differs');
      const popups=dropped.filter(effect=>effect.args.some(arg=>String(arg).trim().toLowerCase()==='popup'));
@@ -1168,11 +1184,19 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    // Skip the popups already opened from the prediction (same screen, same arguments).
    const opened=[...early];
    await io.effects(result.effects.filter(effect=>{
-    const index=opened.findIndex(item=>sameEffect(item,effect));
+    const index=opened.findIndex(item=>sameEffect(nowSaved(item),effect));
     if(index<0)return true;
     opened.splice(index,1);return false;
    }));
   }
+ };
+ /** Once what was just asked for is on screen (at once where nothing is drawn: tests). */
+const afterDrawing=(run:()=>void)=>{
+  if(typeof requestAnimationFrame!=='function'){run();return;}
+  let over=false;
+  const once=()=>{if(!over){over=true;run();}};
+  requestAnimationFrame(()=>setTimeout(once,0));
+  setTimeout(once,400); // a window nobody sees draws no frames
  };
  /** One missed lookup: which component and event, and the first read the held rows could not
  * answer (unheld:<Object>, server-differs, ...). Kept for window.__unePageCode.misses. */
@@ -1187,6 +1211,8 @@ function note(key:string,reason:string,object?:string,criteria?:unknown){
  return api;
 }
 export type PageCodeRuntime=ReturnType<typeof createPageCodeRuntime>;
+/** A step made before its row was saved, as the server names that row. */
+const nowSaved=(effect:Effect):Effect=>({...effect,args:effect.args.map(arg=>typeof arg==='string'?savedIdOf(arg):arg)});
 /** The same screen step from the prediction and from the server (2 and "2" are the same). */
 export function sameEffect(a:Effect,b:Effect):boolean{
  if(a.name!==b.name||a.args.length!==b.args.length)return false;

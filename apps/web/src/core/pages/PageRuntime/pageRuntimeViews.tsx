@@ -5,6 +5,8 @@ import {nestedCanvasStyle} from '../TemplatePageRuntime/pageComponentLayout';
 import {declarativeSource} from '../../../../../server/src/expression-engine/PageReferences.js';
 import {readLocal,writeLocal} from '../PageCompiler/localCopy';
 import {useScreenTabs} from './multiPageScreens';
+import {useTabGate} from './keptTabs';
+import {keepsReady,notePopups,popupsIn} from './readyScreens';
 import {withParentTabs} from './multiPageParents';
 import {adjustNumberRecord,type AdjustNumberBinding} from '../PageRuntime/adjustNumberRecord';
 import {runtimeComponentLabel} from './smartComponentLabel';
@@ -38,7 +40,7 @@ import { queueOfflineRecord, listOfflineRecords, markOfflineRecord, removeOfflin
   synchronizeOfflineRecords, type OfflineQueueOwner, type OfflineRecordItem, type OfflineRecordWrite } from '../../metadata/Cache/offlineRecordQueue';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   Activity,
   ArrowDown,
@@ -112,7 +114,7 @@ import {usePageComponentRelatedScope} from '../PageRuntime/usePageSessionRelated
 import {filterRelatedRecords} from './filterRelatedRecords.mjs';
 import {resolveMentionProperties,referencedMentionPaths,resolveComponentMentionRows} from '../../../component-libraries/shared/primitives/SmartFieldInput/smartFieldMentions';
 import { explicitMentionRecordId, useRelationshipMentionContext } from '../../records/RecordFormDialog/useRelationshipMentionContext';
-import { childrenOf, canNest, componentLayoutProps, hasPageComponentAppearance, pageAppearanceTarget, pageAppearanceStyleKeys, isLayoutContainer, rawLayoutParentId, reparentComponent, resolvePageComponentStyle, type LayoutDevice } from '../TemplatePageRuntime/pageComponentLayout';
+import { childrenOf, canNest, componentLayoutProps, neverEdited, hasPageComponentAppearance, pageAppearanceTarget, pageAppearanceStyleKeys, isLayoutContainer, rawLayoutParentId, reparentComponent, resolvePageComponentStyle, type LayoutDevice } from '../TemplatePageRuntime/pageComponentLayout';
 import {GlobalRecordSearch} from '../../../component-libraries/shared/primitives/GlobalRecordSearch/GlobalRecordSearch';
 import '../TemplatePageRuntime/pageComponentAppearance.css';
 import {RecordObjectPicker} from '../../../component-libraries/shared/primitives/RecordObjectPicker/RecordObjectPicker';
@@ -919,13 +921,17 @@ function MetadataBoundPageComponent({
     properties.liveFlowRefreshEvents,properties.liveFlowRefreshIntervalMs]);
   // Page Load (Code Editor (Page) > Load): each time this page opens.
   const pageLoaded = useRef(false);
+  const openGate = useTabGate();
+  const [openNow, setOpenNow] = useState(!openGate?.paused);
+  // Built out of sight: Page Load and Start wait until the page opens.
+  useEffect(() => openNow ? undefined : openGate?.subscribe(() => { if (!openGate.paused) setOpenNow(true); }), [openGate, openNow]);
   useEffect(() => {
-    if (disableActions || !actionFlows.pageLoad || pageLoaded.current) return;
+    if (!openNow || disableActions || !actionFlows.pageLoad || pageLoaded.current) return;
     pageLoaded.current = true;
     void onAction({ event: 'pageLoad', value: {} }).catch(() => { pageLoaded.current = false; });
-  }, [disableActions]);
+  }, [disableActions, openNow]);
   useEffect(() => {
-    if (disableActions || !actionFlows.start || initializedSessions.current.has(sessionId)) return;
+    if (!openNow || disableActions || !actionFlows.start || initializedSessions.current.has(sessionId)) return;
     initializedSessions.current.add(sessionId);
     void onAction({ event: 'start', value: {} }).catch(() => {
       initializedSessions.current.delete(sessionId);
@@ -1099,6 +1105,12 @@ function prefetchLinkedPages(page:LightningPageMetadata,pages:readonly Lightning
   };
   next();
 }
+/** A tab's parts are worked out when the tab is drawn, not with every draw of its page. */
+function DrawnWhenShown({draw}:{draw:()=>ReactNode}){return <>{draw()}</>;}
+const sameValues=(a:Record<string,unknown>,b:Record<string,unknown>)=>{
+  const names=Object.keys(a);
+  return names.length===Object.keys(b).length&&names.every(name=>Object.is(a[name],b[name]));
+};
 /** A short wait shows nothing; only a wait that is noticeable says "Loading". */
 function DelayedPageLoading(){
   const [visible,setVisible]=useState(false);
@@ -1150,7 +1162,12 @@ function LightningAppRuntime({
   previewPage,
   previewLayoutDevice,
   compiledPage:compiledPageProp,
-  compiledScript:compiledScriptProp
+  compiledScript:compiledScriptProp,
+  person,
+  ahead=false,
+  waiting=false,
+  openTab,
+  onBuilt
 }: {
   appId: string;
   pageApiName?: string;
@@ -1181,6 +1198,15 @@ function LightningAppRuntime({
   compiledPage?: CompiledPage;
   /** The server-built page file (Preview of a saved page): its plan and actions run. */
   compiledScript?: LoadedPageScript | null;
+  /** Who the page is open for (KeptAppPages). */
+  person?: string;
+  /** Built before it is opened, out of sight (readyScreens.ts), in slices a tap interrupts. */
+  ahead?: boolean;
+  /** Ahead, and it reads nothing until it opens (a popup: its sale is not known yet). */
+  waiting?: boolean;
+  /** Ahead: the tab it waits on ('MultiPage:n'). */
+  openTab?: string;
+  onBuilt?: () => void;
 }) {
   const detectedLayoutDevice = usePageLayoutDevice();
   const layoutDevice = previewLayoutDevice ?? detectedLayoutDevice;
@@ -1252,6 +1278,10 @@ function LightningAppRuntime({
   const [activeTabs, setActiveTabs] = useState<Record<string,string>>({});
   const [layoutState,setLayoutState]=useState<Record<string,unknown>>(inScreenPage?inScreenContext?.values??{}:{});
   const allLayoutState=useRef<Record<string,unknown>>(layoutState);
+  // A popup built ahead gets its record as it opens: drawn once, with it.
+  const openedFor=inScreenPage?inScreenContext?.values?.recordId:undefined;
+  const [drawnFor,setDrawnFor]=useState(openedFor);
+  if(drawnFor!==openedFor){setDrawnFor(openedFor);setLayoutState(inScreenContext?.values??{});}
   const overriddenComponents=useRef(new WeakMap<PageComponentMetadata,{overrides:unknown;component:PageComponentMetadata}>());
   const [interactionOverrides,setInteractionOverrides]=useState<Record<string,Record<string,unknown>>>({});
   useEffect(()=>setInteractionOverrides({}),[appId,page?.apiName]);
@@ -1293,7 +1323,8 @@ function LightningAppRuntime({
   useEffect(()=>{
     const initial=inScreenPage?inScreenContext?.values??{}:{};
     allLayoutState.current=initial;
-    setLayoutState(initial);
+    // The same values: nothing to draw again.
+    setLayoutState(now=>sameValues(now,initial)?now:initial);
     const listener=(event:Event)=>{
       const detail=(event as CustomEvent<{pageSessionKey:string;key:string;value:unknown}>).detail;
       if(!runtimeSessionKey||detail?.pageSessionKey!==runtimeSessionKey)return;
@@ -1305,7 +1336,7 @@ function LightningAppRuntime({
     };
     window.addEventListener('metadrive:page-local-state',listener);
     return()=>window.removeEventListener('metadrive:page-local-state',listener);
-  },[runtimeSessionKey]);
+  },[runtimeSessionKey,openedFor]);
   useEffect(()=>{
     // Published code: load the app's one file (once per hash) and its renderers ahead of time.
     if(!runPublishedCode||previewPage||printPreview)return;
@@ -1392,7 +1423,7 @@ function LightningAppRuntime({
   }, [page?.apiName]);
   // MultiPage tabs asked for by SCREEN(page, MultiPage, n) or ?tab=MultiPage:n.
   // A nested MultiPage's tab also opens the tab of each MultiPage it sits in (withParentTabs).
-  const askedTabs=useScreenTabs(page?.apiName);
+  const askedTabs=useScreenTabs(page?.apiName,openTab);
   const screenTabs=useMemo(()=>withParentTabs(page?.components??[],askedTabs),[page?.components,askedTabs]);
   // Once this page runs, get the pages it can open ready in the background.
   const pageReady=Boolean(page)&&appScript.status!=='loading';
@@ -1414,6 +1445,20 @@ function LightningAppRuntime({
     const timer=window.setTimeout(()=>idle?idle(()=>void run(),{timeout:2000}):void run(),1500);
     return()=>{live=false;window.clearTimeout(timer);};
   },[page,pageReady,pages,apps,appId,requestedLayout,viewportWidth,pageDefinitionCache,previewPage,printPreview,compiledPageProp,libraryComponents,runPublishedCode]);
+  // Kept ready (Publish GO): its popups are built ahead too, and this page when all it needs is here.
+  useEffect(()=>{
+    if(!page||!pageReady||previewPage||printPreview||!keepsReady())return;
+    try{notePopups(popupsIn(JSON.stringify(page.components)));}catch{/* no popups */}
+  },[page,pageReady,previewPage,printPreview]);
+  const [buildNow,setBuildNow]=useState(false);
+  const canBuild=pageReady&&!libraryPending;
+  useEffect(()=>{if(ahead&&canBuild)startTransition(()=>setBuildNow(true));},[ahead,canBuild]);
+  // Follows another device (a customer display): it belongs on that screen, never on this one.
+  const followsDevice=useMemo(()=>ahead&&Boolean(page)&&JSON.stringify(page!.components).includes('@ThisPage.Device.MirrorKey'),[ahead,page]);
+  const builtRef=useRef(onBuilt);
+  builtRef.current=onBuilt;
+  const isBuilt=ahead&&(buildNow||followsDevice||Boolean(error));
+  useEffect(()=>{if(isBuilt)builtRef.current?.();},[isBuilt]);
   // PRINT() waits until the template is on screen (or reports why it is not).
   useEffect(()=>{
     if(!printPreview||loading)return;
@@ -1424,6 +1469,7 @@ function LightningAppRuntime({
     onStandaloneModeChange(isStandalonePagePresentation(page));
     return () => onStandaloneModeChange(false);
   }, [page?.layoutMode, onStandaloneModeChange]);
+  if(ahead&&(!buildNow||followsDevice))return null;
   if(error&&!page)return <div className="records-page"><div className="records-message" role="alert">{error}</div></div>;
   if(loading&&!page)return <DelayedPageLoading/>;
   if(page&&appScript.status==='loading')return <DelayedPageLoading/>;
@@ -1464,9 +1510,9 @@ function LightningAppRuntime({
       const nestedKids = isLayoutContainer(component)
         ? childrenOf(page.components, component.id).filter(isAppComponentVisible) : [];
       const nestedChildren = isLayoutContainer(component)
-        ? multiPageChildren(component, nestedKids, nestedKids.map((child) => page.layoutMode === 'free-canvas'
-            ? renderCanvasComponent(child, true) : renderComponent(child)), page.components, undefined, undefined, screenTabs,
-            item => compiledPage?.apiName===page.apiName && (!needsMetadataComponentRuntime(item.properties)||compiledById.get(item.id)?.mode==='compiled'))
+        ? multiPageChildren(component, nestedKids, nestedKids.map((child) => page.layoutMode !== 'free-canvas' ? renderComponent(child)
+            : component.type==='Custom:smart_multipage' ? <DrawnWhenShown key={child.id} draw={()=>renderCanvasComponent(child, true)}/> : renderCanvasComponent(child, true)), page.components, undefined, undefined, screenTabs,
+            item => compiledPage?.apiName===page.apiName && (!needsMetadataComponentRuntime(item.properties)||compiledById.get(item.id)?.mode==='compiled'),inScreenPage)
         : undefined;
       if (!definition) return <div className="records-message" role="status" key={component.id}>
         Component is no longer registered: {component.label}
@@ -1643,8 +1689,9 @@ function LightningAppRuntime({
   const withCompiledRuntime=(content:React.ReactElement)=>compiledPage?.apiName===page.apiName
     ?<CompiledPageProvider compiled={compiledPage} script={compiledScript??null} components={page.components} objects={objects} request={apiRequest}
       pageSessionKey={runtimeSessionKey} initialState={inScreenPage?inScreenContext?.values:undefined}
-      sessionIdOverride={inScreenPage?inScreenContext?.sessionId:undefined}>{content}</CompiledPageProvider>
+      sessionIdOverride={inScreenPage?inScreenContext?.sessionId:undefined} person={person} waiting={waiting}>{content}</CompiledPageProvider>
     :content;
+  if(!previewPage)neverEdited(page.components);
   if(page.layoutMode==='free-canvas')return withCompiledRuntime(<><ResponsivePageCanvas page={page}>
     {childrenOf(page.components,null).map(component=>renderCanvasComponent(component))}
   </ResponsivePageCanvas>{inScreenHost}</>);

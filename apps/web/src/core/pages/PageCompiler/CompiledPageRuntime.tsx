@@ -5,7 +5,7 @@ import {startDevicePresence} from '../../authentication/TillDevice/devicePresenc
 import {showMessageScreen} from '../PageRuntime/messageScreen';
 import {isOfflineRefusal,showOfflineRefusal} from '../../security/offlineAccess';
 import * as React from 'react';
-import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
+import {useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
 import RegisteredComponent from '../../components/RegisteredComponent/RegisteredComponent';
 import {readDeviceLocation} from '../../../../../server/src/expression-engine/deviceLocation.js';
 import {createTemplatePdf} from '../PageRuntime/createTemplatePdf';
@@ -15,7 +15,7 @@ import {bindPageStateProperties,resolvePageStatePath} from '../PageRuntime/pageC
 import {componentLayoutProps} from '../TemplatePageRuntime/pageComponentLayout';
 import {behaviorAction,behaviorValidation,pageBehaviors} from '../PageRuntime/pageBehaviorRuntime';
 import {notConvertedAction} from './notConverted';
-import {carriedPageState,pageStartKey,type CarriedPageState} from './pageStartAction';
+import {carriedPageState,handOver,pageStartKey,type CarriedPageState} from './pageStartAction';
 import {showScreenPairing,installPairedScreensBridge,autoOpenCustomerDisplay} from '../PageRuntime/displayPairingScreen';
 import {ensureTenantBrand,refreshTenantBrand} from '../../branding/tenantBrandLoader';
 import {lateValuesReady,whenTillChanges} from './lateSignInValues';
@@ -28,9 +28,10 @@ import {lockTillScreen} from '../../authentication/TillDevice/tillDevice';
 import {runSequenceFlow} from '../PageRuntime/formulaFlowSequence';
 import {runtimeComponentLabel} from '../PageRuntime/smartComponentLabel';
 import {gatedSubscribe,useTabGate} from '../PageRuntime/keptTabs';
+import {CompiledRuntimeContext} from './compiledRuntimeContext';
 import {heldPageMediaAsset,requestPageMediaAsset} from '../PageRuntime/pageMediaAssetCoalescer';
 import {withDependentObjects,type PageMutationDetail} from '../PageRuntime/pageMutationScope';
-import {firstShownAs,isOptimisticId} from '../PageRuntime/optimisticIds';
+import {firstShownAs,isOptimisticId,onSavedId,savedIdOf} from '../PageRuntime/optimisticIds';
 import {scopedFieldAllows} from '../PageRuntime/fieldScopedRecordFilters';
 import {loadFlowScreenRecordPage,loadFlowScreenRecords,getAccessToken,currentSessionUserId} from '../../authentication/Client/authClient';
 import {fingerprint,readLocal,writeLocal} from './localCopy';
@@ -109,8 +110,7 @@ type Runtime={compiled:CompiledPage;byId:ReadonlyMap<string,CompiledComponent>;s
  /** Tells Flows, screens and the page layout about compiled changes. */
  broadcastState(changes:ReadonlyArray<{key:string;value:unknown}>):void;
  broadcastSaved(detail:PageMutationDetail):void};
-const CompiledRuntimeContext=createContext<Runtime|null>(null);
-export const useCompiledPageRuntime=()=>useContext(CompiledRuntimeContext);
+export const useCompiledPageRuntime=()=>useContext(CompiledRuntimeContext) as Runtime|null;
 const compiledOrigin='compiled-runtime';
 /** Records the rows on this page point at (the products of a grid of stock rows), as last read,
  * by Object and Id: a line just tapped shows its picture at once from here, then is read as ever. */
@@ -153,9 +153,13 @@ function pageSessionId(pageSessionKey:string,override?:string):string{
  }catch{return crypto.randomUUID();}
 }
 
-export function CompiledPageProvider({compiled:browserPlan,script=null,components,objects,request:sendRequest,pageSessionKey,initialState,sessionIdOverride,recordId='',children}:{
+export function CompiledPageProvider({compiled:browserPlan,script=null,components,objects,request:sendRequest,pageSessionKey,initialState,sessionIdOverride,recordId='',person='',waiting=false,children}:{
  compiled:CompiledPage;script?:LoadedPageScript|null;components:readonly PageComponentMetadata[];objects:ObjectMetadata[];request:Request;pageSessionKey:string;
- initialState?:Record<string,unknown>;sessionIdOverride?:string;recordId?:string;children:ReactNode;
+ initialState?:Record<string,unknown>;sessionIdOverride?:string;recordId?:string;
+ /** Who the page is open for: somebody else starts it anew, with none of the rows of before. */
+ person?:string;
+ /** A popup built before it is asked for: it reads nothing until it opens. */
+ waiting?:boolean;children:ReactNode;
 }){
  // A server-built file carries its own plan: the page runs exactly that.
  const compiled=script?.plan??browserPlan;
@@ -173,8 +177,9 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   const sessionListeners=new Set<()=>void>();
   // Which selections clear which (Category → Product): computed once for the page.
   const store=createCompiledPageStore(compiled,
-   carriedPageState(carried.current,pageSessionKey+'\n'+sessionId,initialState),pageStateDependencies(components));
-  carried.current={session:()=>pageSessionKey+'\n'+sessionId,state:store.get};
+   carriedPageState(carried.current,pageSessionKey+'\n'+sessionId+'\n'+person,
+    typeof initialState?.recordId==='string'?{...initialState,recordId:savedIdOf(initialState.recordId)}:initialState),pageStateDependencies(components));
+  carried.current={session:()=>pageSessionKey+'\n'+sessionId+'\n'+person,state:store.get};
   const known=(source:Parameters<typeof lateValuesReady>[0])=>lateValuesReady(source,{till:()=>loadDeviceTill(sendRequest),company:ensureTenantBrand});
   /** Rows an open screen of this session holds, for these parts of the page: with every number and
    * yes/no they say anywhere (texts, formulas, actions) - one left out would show a wrong amount. A
@@ -320,8 +325,15 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
      detail:{...detail,pageSessionKey,sessionId,origin:compiledOrigin}}));
    }};
  // One runtime per compiled page version; metadata edits recompile.
- },[compiled,script,components,objects,sendRequest,pageSessionKey,sessionIdOverride,recordId]);
+ },[compiled,script,components,objects,sendRequest,pageSessionKey,sessionIdOverride,recordId,person]);
+ const shownBefore=useRef<{runtime:Runtime;of:string}|null>(null);
+ useLayoutEffect(()=>{
+  const of=pageSessionKey+'\n'+person,before=shownBefore.current;
+  if(before&&before.of===of)handOver(before.runtime,runtime);
+  shownBefore.current={runtime,of};
+ },[runtime,pageSessionKey,person]);
  useEffect(()=>{
+  if(waiting)return;
   // Lists on screen first; those on hidden tabs when opened, or quietly afterwards.
   void runtime.data.start({shownFirst:true});
   // While the app is open in this tab, the server knows this device's open sale is live.
@@ -396,6 +408,19 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   window.addEventListener('metadrive:page-local-state',onState);
   window.addEventListener('metadrive:page-flow-mutated',onSaved);
   window.addEventListener('metadrive:page-collection-selected',onSelected);
+  // Opened for a sale that was not saved yet: its Id is known now.
+  const savedAs=(from:string,to:string)=>{
+   if(from===to||runtime.store.get().recordId!==from)return;
+   runtime.code?.rowSavedAs(from,to);
+   const changed=runtime.store.select('state','recordId',to);
+   runtime.broadcastState([{key:'recordId',value:to}]);
+   if(changed.length)void runtime.data.stateChanged(changed);
+   void runtime.code?.loadSets().catch(reportedAs('Record sets did not load'));
+  };
+  const stopSavedIds=onSavedId(savedAs);
+  // Saved between the tap and this moment.
+  const openedFor=String(runtime.store.get().recordId??'');
+  savedAs(openedFor,savedIdOf(openedFor));
   // A selling page (a session-scoped cart) tells the server which sale this device is on,
   // so its paired screens show that sale only (held and old sales drop off).
   const sells=sellsBySession(runtime.compiled.dataSources,Boolean(runtime.code?.readsMirror));
@@ -404,13 +429,15 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   let clock:number|undefined;
   const nextMinute=()=>{clock=window.setTimeout(()=>{if(!pageGate?.paused)runtime.code?.tick(clocks);nextMinute();},60_000-Date.now()%60_000+50);};
   if(clocks.length&&runtime.code)nextMinute();
-  const reportSale=()=>{if(sells)void runtime.request('/screens/session',{method:'POST',
+  // A page built before it is opened sells nothing yet.
+  const reportSale=()=>{if(sells&&!pageGate?.paused)void runtime.request('/screens/session',{method:'POST',
    body:JSON.stringify({deviceKey:tillDeviceKey(),sessionId:runtime.sessionId()})}).catch(reportedAs('Page session report failed'));};
   reportSale();
   const unsubscribeSale=runtime.subscribeSession(reportSale);
-  const stopPageGate=pageGate?.subscribe(()=>{if(!pageGate.paused)reportSale();});
+  const showDisplay=()=>{if(sells&&!pageGate?.paused)autoOpenCustomerDisplay(runtime.sessionId());};
+  const stopPageGate=pageGate?.subscribe(()=>{if(!pageGate.paused){reportSale();showDisplay();}});
   // "Customer display on second screen" On for this device: the till opens it as it loads.
-  if(sells)autoOpenCustomerDisplay(runtime.sessionId());
+  showDisplay();
   // Another page drives this one (@Pages.ThisPage.Component.Value = …, @Pages.ThisPage.SubName):
   // from this window, the till that opened it, or (paired screens) the device it follows.
   const takeValue=(message:PageValueMessage)=>{
@@ -463,20 +490,20 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     if(session===runtime.sessionId())return false;
     runtime.resetSession(session);
     return true;
-   }:undefined},undefined,undefined,runtime.ownTaps);
+   }:undefined},undefined,undefined,runtime.ownTaps,pageGate);
   return ()=>{
    runtime.data.stop();window.clearTimeout(clock);
    stopLive();
    stopBrand();stopPermissionRefresh();stopTill();
    unsubscribeShown.forEach(stop=>stop());
    stopMirror();stopPageMessages();unsubscribeSale();stopPageGate?.();
-   unsubscribeState?.();
+   unsubscribeState?.();stopSavedIds();
    window.removeEventListener('metadrive:page-local-state',onState);
    window.removeEventListener('metadrive:page-component-interaction',onInteraction);
    window.removeEventListener('metadrive:page-flow-mutated',onSaved);
    window.removeEventListener('metadrive:page-collection-selected',onSelected);
   };
- },[runtime,pageGate]);
+ },[runtime,pageGate,waiting]);
  return <CompiledRuntimeContext.Provider value={runtime}>{children}</CompiledRuntimeContext.Provider>;
 }
 

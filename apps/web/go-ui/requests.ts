@@ -7,6 +7,7 @@
  */
 import {goApp} from './address';
 import {codeCall} from './pageCode';
+import {startAppLock,whileSaving} from './appLock';
 
 export const GO='/api/go/ui';
 const MAIN='/api';
@@ -88,5 +89,10 @@ window.fetch=(input,init)=>{
  const address=typeof input==='string'?input:input instanceof URL?input.href:'';
  const url=address?new URL(address,window.location.origin):null;
  if(!url||url.origin!==window.location.origin||!url.pathname.startsWith(GO+'/'))return plain(input,init);
- return route(url.pathname.slice(GO.length),url.search,init);
+ const path=url.pathname.slice(GO.length),answer=route(path,url.search,init);
+ return /\/(?:page-code\/execute|flows\/[^/]+\/execute|next|device-job)$/.test(path)?whileSaving(answer):answer;
 };
+startAppLock(async()=>{
+ const answer=await plain('/api/go/till-sync/status');
+ return answer.ok&&/json/.test(answer.headers.get('content-type')??'')?await answer.json() as {till?:boolean;lockAfterSeconds?:number}:{};
+});

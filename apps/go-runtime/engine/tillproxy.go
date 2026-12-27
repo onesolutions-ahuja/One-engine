@@ -334,6 +334,9 @@ func (till *tillSync) servedKept(writer http.ResponseWriter, request *http.Reque
 		return till.database.query(request.Context(), `SELECT content_type, body, at FROM till_answers WHERE who = $1 AND key = $2`, who, key)
 	}
 	rows, err := kept()
+	if err == nil && len(rows) == 0 && answer && till.staffAnswer(request.Context(), who, key) {
+		rows, err = kept()
+	}
 	if err != nil || len(rows) == 0 {
 		return false
 	}

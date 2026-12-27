@@ -79,7 +79,9 @@ export function matchSheetRadius(box:HTMLElement|null|undefined){
  * blurred and inert until the popup closes (Close button, Escape or CLOSESCREEN()).
  * Print previews keep the non-modal dialog used by the print stylesheet.
  */
-export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}:{
+export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice,waiting=false}:{
+ /** Built ahead: closed, with nothing listening, until somebody opens it. */
+ waiting?:boolean;
  screen:PopupScreen;canvas?:{canvasWidth?:number;canvasHeight?:number};
  onClose:()=>void;children:React.ReactNode;
  /** Set when the popup opens inside the Builder's Phone/Tablet Preview screen. */
@@ -111,21 +113,22 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
  const swipeBox=React.useRef<HTMLElement|null>(null);
  React.useLayoutEffect(()=>{swipeBox.current=popupBox()??null;});
  useSwipeToClose(swipeBox,()=>close.current(),!fullPage&&!screen.print&&!locked);
- React.useEffect(()=>{if(!fullPage&&!screen.print)genie(popupBox(),false);},[]);
+ React.useEffect(()=>{if(!waiting&&!fullPage&&!screen.print)genie(popupBox(),false);},[waiting]);
  React.useEffect(()=>{
-  if(fullPage||screen.print)return;
+  if(waiting||fullPage||screen.print)return;
   // The popup page renders a moment after the popup opens: check again once it has.
   const timers=[0,150,600].map(delay=>window.setTimeout(()=>matchSheetRadius(popupBox()),delay));
   return ()=>timers.forEach(timer=>window.clearTimeout(timer));
- },[]);
- React.useEffect(()=>{
+ },[waiting]);
+ // Before the next paint: a popup built ahead shows with the tap.
+ React.useLayoutEffect(()=>{
   const dialog=ref.current;
-  if(!dialog||inFrame)return;
+  if(!dialog||inFrame||waiting)return;
   // An invisible print render is a plain open dialog (never modal: it must not block the till).
   if(screen.print){if(!dialog.open)dialog.setAttribute('open','');return ()=>{try{dialog.close();}catch{/* closed */}};}
   try{if(!dialog.open)dialog.showModal();}catch{dialog.setAttribute('open','');}
   return ()=>{try{dialog.close();}catch{/* already closed */}};
- },[inFrame]);
+ },[inFrame,waiting]);
  React.useEffect(()=>{
   // Inside the Preview screen there is no native dialog: Escape closes it here.
   if(!inFrame||screen.print)return;

@@ -331,6 +331,10 @@ export function rawLayoutParentId(component: PageComponentMetadata): string | nu
 type LayoutIndex = { items: PageComponentMetadata[]; ids: string[]; parents: (string | null)[]; types: string[]; flags: unknown[]; byId: Map<string, PageComponentMetadata>; children: Map<string | null, PageComponentMetadata[]> };
 const layoutIndexCache = new WeakMap<readonly PageComponentMetadata[], LayoutIndex>();
 const emptyChildren: PageComponentMetadata[] = [];
+const published = new WeakSet<readonly PageComponentMetadata[]>();
+/** The parts of a published page: nobody edits them in place, so what was worked out once holds.
+ * (Checking all of them on every lookup was a quarter of the time a popup took to open.) */
+export function neverEdited(components: readonly PageComponentMetadata[]): void { published.add(components); }
 
 function componentsById(components: readonly PageComponentMetadata[]): Map<string, PageComponentMetadata> {
   return layoutIndex(components).byId;
@@ -338,7 +342,7 @@ function componentsById(components: readonly PageComponentMetadata[]): Map<strin
 
 function layoutIndex(components: readonly PageComponentMetadata[]): LayoutIndex {
   const cached = layoutIndexCache.get(components);
-  if (cached && sameItems(cached, components)) return cached;
+  if (cached && (published.has(components) || sameItems(cached, components))) return cached;
   const byId = new Map<string, PageComponentMetadata>();
   for (const item of components) byId.set(item.id, item);
   const children = new Map<string | null, PageComponentMetadata[]>();

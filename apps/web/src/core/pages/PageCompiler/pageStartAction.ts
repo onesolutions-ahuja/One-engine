@@ -27,3 +27,16 @@ export function carriedPageState(previous:CarriedPageState|null,session:string,i
  const kept=previous&&previous.session()===session?previous.state():undefined;
  return {...(kept??{}),...(initial??{})};
 }
+type Acting={sessionId():string;giveValue:unknown;setProperties:unknown;broadcastState:unknown;store:{select:unknown};
+ data:{stateChanged:unknown;saved:unknown}};
+/**
+ * The page was made anew (its settings arrived, a new version) while a button's work, or its own
+ * Page Load, was still being answered: what that work gives belongs on the page people see now. It
+ * went to the one just put away: a till started without its lock, one start in five.
+ */
+export function handOver<R extends Acting>(old:R,now:R):void{
+ if(old===now||old.sessionId()!==now.sessionId())return;
+ old.giveValue=now.giveValue;old.setProperties=now.setProperties;old.broadcastState=now.broadcastState;
+ old.store.select=now.store.select;
+ old.data.stateChanged=now.data.stateChanged;old.data.saved=now.data.saved;
+}

@@ -2,28 +2,6 @@ import {applyFillGradients} from "../smart/shared/fillGradient.mjs";
 import {activePage,shownPages,tabBarLook} from "./multiPageModel.js";
 import {smartIconPaint} from "../smart_icon/iconPaint.js";
 
-/** Work for a moment nobody uses the screen: one piece at a time over the whole page, each after
- * three seconds without a tap or a key and with no popup open. */
-const QUIET_MS=3000;
-const waiting=[];
-let quietTimer=0,lastUsed=0;
-const useNow=()=>{lastUsed=Date.now();};
-const runQuiet=()=>{
- quietTimer=0;
- if(!waiting.length)return;
- const left=QUIET_MS-(Date.now()-lastUsed);
- if(left>0||document.visibilityState==="hidden"||document.querySelector("dialog[open]")){quietTimer=setTimeout(runQuiet,Math.max(left,250));return;}
- const run=waiting.shift();
- const idle=typeof requestIdleCallback==="function"?requestIdleCallback:work=>setTimeout(work,0);
- idle(()=>{if(Date.now()-lastUsed<QUIET_MS)waiting.unshift(run);else run();quietTimer=quietTimer||setTimeout(runQuiet,300);},{timeout:1000});
-};
-function whenQuiet(run){
- if(!lastUsed){lastUsed=Date.now();for(const name of ["pointerdown","keydown"])window.addEventListener(name,useNow,{capture:true,passive:true});}
- waiting.push(run);
- quietTimer=quietTimer||setTimeout(runQuiet,300);
- return ()=>{const at=waiting.indexOf(run);if(at>=0)waiting.splice(at,1);};
-}
-
 /**
  * Smart MultiPage: a card with tabs, like the VBA MultiPage. Each direct child of this
  * component is one page (its own design area; usually a Smart Container). The page key
@@ -74,13 +52,15 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
  const open=activePage(shown,{picked,active:formulaActive,selected});
  const visited=React.useRef(new Set());
  if(open)visited.current.add(open.key);
- // An app published with Publish GO: its other tabs are built out of sight once the page is quiet,
- // so the first opening of each is instant too.
+ // An app published with Publish GO: its other tabs are built out of sight when nobody uses the
+ // screen, so the first opening of each is instant too. Not a popup's: it was opened for one tab.
  const [,setReady]=React.useState(0);
- const unbuilt=builder||globalThis.__go?.keepsReady!==true||!open?[]
+ const go=globalThis.__go;
+ const unbuilt=builder||go?.keepsReady!==true||!open||pages[0]?.node.props["data-page-alone"]==="true"?[]
   :shown.filter(page=>typeof page.node.type!=="string"&&!visited.current.has(page.key)).map(page=>page.key);
  const nextUp=unbuilt[0];
- React.useEffect(()=>nextUp===undefined?undefined:whenQuiet(()=>{visited.current.add(nextUp);setReady(count=>count+1);}),[nextUp]);
+ React.useEffect(()=>nextUp===undefined?undefined
+  :go.whenQuiet(()=>{visited.current.add(nextUp);React.startTransition(()=>setReady(count=>count+1));}),[nextUp]);
  const drawn=shown.filter(page=>page===open||!builder&&typeof page.node.type!=="string"&&visited.current.has(page.key));
  const tabBar=p.multiPageTabBar!==false&&p.multiPageTabBar!=="false";
  const style=["Tabs","Pills","Segmented"].includes(p.multiPageTabStyle)?p.multiPageTabStyle:"Segmented";

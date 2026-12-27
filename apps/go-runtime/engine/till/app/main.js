@@ -118,7 +118,9 @@ async function open() {
   // Only the app: a link elsewhere does nothing, and no other windows open.
   window.webContents.on('will-navigate', (event, url) => { if (!mine(url)) event.preventDefault(); });
   window.webContents.setWindowOpenHandler(({url}) => { if (url === settingsPage) openSettings(); return {action: 'deny'}; });
-  window.webContents.on('render-process-gone', () => window.reload());
+  // The app's first page again, which asks for the PIN: never straight back into an open screen.
+  let home = own;
+  window.webContents.on('render-process-gone', () => { window.loadURL(home).catch(() => {}); });
   // Device settings: over the till, which stays as it is (an open sale too).
   let settings = null;
   const openSettings = () => {
@@ -170,7 +172,8 @@ async function open() {
     await window.loadURL(pairPage).catch(() => {});
     while (!(await appReady())) await wait(2000);
   }
-  await window.loadURL(appPage(now.app)).catch(() => {});
+  home = appPage(now.app);
+  await window.loadURL(home).catch(() => {});
   // A till with a second screen: the customer display opens there. It shows a
   // code the first time; the app pairs it (PAIRDISPLAY), as any customer screen.
   const displayPage = appPage(now.app) + 'display';

@@ -307,13 +307,17 @@ export function resyncPage(target:PageLiveTarget):Promise<unknown>{
  * save's notice never draws over a newer tap. */
 export function connectPageLive(target:PageLiveTarget,
  subscribe:(listener:(event:LiveEvent)=>void)=>()=>void=subscribeLiveChanges,mergeMs=LIVE_MERGE_MS,
- ledger:TapLedger=newTapLedger()):()=>void{
+ ledger:TapLedger=newTapLedger(),
+ /** A page kept out of sight: what changed meanwhile is read once, as it opens. */
+ gate?:{readonly paused:boolean;subscribe(listener:()=>void):()=>void}|null):()=>void{
+ let missedAll=false;
  const pending=new Map<string,Pending>();
  let timer:ReturnType<typeof setTimeout>|null=null;
  let received=0;
  let heldSince=0;
  const flush=()=>{
   timer=null;
+  if(gate?.paused)return;
   // Taps of another screen still wait for their answers (a burst of fast taps): database
   // notices (older saves, roll-up parents such as a cart total) are held and merged, and
   // drawn once the last answer is in, so nothing on screen steps back. At most HOLD_MS.
@@ -331,6 +335,7 @@ export function connectPageLive(target:PageLiveTarget,
   void drawLiveChanges(target,changes);
  };
  const stop=subscribe(event=>{
+  if(event.kind==='resync'&&gate?.paused){missedAll=true;return;}
   if(event.kind==='resync'){ledger.waiting.clear();ledger.real.clear();void resyncPage(target);return;}
   // Roles or permissions changed: read this user's permissions again; when they did change
   // for this user, the page reads its rows again (onPermissionsChanged below).
@@ -339,6 +344,8 @@ export function connectPageLive(target:PageLiveTarget,
    // The device this display follows tapped on a sale the display is not on yet (a new
    // sale): it moves to that sale first, then the tap draws there.
    if(event.tap.device&&event.tap.session&&target.follow?.(event.tap.device,event.tap.session)){ledger.waiting.clear();ledger.real.clear();}
+   // Out of sight: the saved rows' own notice is drawn as the page opens.
+   if(gate?.paused)return;
    // Drawn at once (not merged): this is the fastest path from a till to its display.
    const at=timingNow();
    void drawLiveTap(target,event.kind,event.tap,ledger);
@@ -354,6 +361,11 @@ export function connectPageLive(target:PageLiveTarget,
   timer??=setTimeout(flush,mergeMs);
  });
  // This user's permissions changed: rows (and hidden fields) may differ now, read them again.
- const stopPermissions=onPermissionsChanged(()=>{void resyncPage(target);});
- return ()=>{stop();stopPermissions();if(timer)clearTimeout(timer);timer=null;pending.clear();};
+ const stopPermissions=onPermissionsChanged(()=>{if(gate?.paused)missedAll=true;else void resyncPage(target);});
+ const stopGate=gate?.subscribe(()=>{
+  if(gate.paused)return;
+  if(missedAll){missedAll=false;pending.clear();void resyncPage(target);}
+  else if(pending.size){if(timer)clearTimeout(timer);flush();}
+ });
+ return ()=>{stop();stopGate?.();stopPermissions();if(timer)clearTimeout(timer);timer=null;pending.clear();};
 }

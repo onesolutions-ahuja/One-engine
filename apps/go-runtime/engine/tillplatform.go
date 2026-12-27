@@ -151,6 +151,12 @@ type tillNews struct {
 	Name           string    `json:"name,omitempty"`
 	Content        string    `json:"content,omitempty"`
 	ContentType    string    `json:"contentType,omitempty"` // of a picture; none: a PDF
+	// What was changed here (tilllater.go): a call, or a PIN's hash (Before: the one it had).
+	Method string `json:"method,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Hash   string `json:"hash,omitempty"`
+	// Record: told after this record of the till was sent.
+	Record string `json:"record,omitempty"`
 }
 
 var tillHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -183,6 +189,12 @@ WHERE tenant_id = $1 AND family_id = $2 AND revoked_at IS NULL`, link.tenantID, 
 		}
 	case "file":
 		err = core.tillFileIn(ctx, link, news)
+	case "approval":
+		err = core.tillApprovalIn(ctx, link, news)
+	case "approval-ask":
+		err = core.tillApprovalAsked(ctx, link, news)
+	case "pin":
+		err = core.tillPinIn(ctx, link, news)
 	default:
 		err = &Error{Code: CodeValidation, Message: "Unknown news"}
 	}
@@ -403,7 +415,11 @@ func (till *tillSync) tell(ctx context.Context) error {
 	till.tellMu.Lock()
 	defer till.tellMu.Unlock()
 	for {
-		rows, err := till.database.query(ctx, `SELECT id, kind, body::text AS body FROM till_tell ORDER BY id LIMIT 1`)
+		rows, err := till.database.query(ctx, `
+SELECT id, kind, body::text AS body FROM till_tell t
+WHERE t.body->>'record' IS NULL OR NOT EXISTS (SELECT 1 FROM till_outbox o WHERE o.record_id::text = t.body->>'record')
+  AND NOT EXISTS (SELECT 1 FROM till_push p WHERE p.record_ids @> ARRAY[(t.body->>'record')::uuid])
+ORDER BY id LIMIT 1`)
 		if err != nil || len(rows) == 0 {
 			return err
 		}
@@ -435,8 +451,17 @@ func (till *tillSync) tell(ctx context.Context) error {
 				}
 			}
 		}
-		if _, err := till.database.exec(ctx, `DELETE FROM till_tell WHERE id = $1`, rowInt(rows[0], "id")); err != nil {
+		if err := till.database.transaction(ctx, func(tx querier) error {
+			if err := till.told(ctx, tx, news.Kind); err != nil {
+				return err
+			}
+			_, err := tx.exec(ctx, `DELETE FROM till_tell WHERE id = $1`, rowInt(rows[0], "id"))
 			return err
+		}); err != nil {
+			return err
+		}
+		if len(newsTables[news.Kind]) > 0 {
+			go till.takeNow(0) // the platform's version of it, once this is done
 		}
 	}
 }

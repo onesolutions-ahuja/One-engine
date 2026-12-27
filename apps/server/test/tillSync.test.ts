@@ -131,7 +131,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    Sale:[field('Name','Text(80)'),field('Total','Currency(12,2)'),field('At','Date/Time'),field('Code','Text(20)',{unique:true})],
    SaleLine:[field('Sale','Lookup(Sale)',{relatedObject:'Sale'}),field('Product','Lookup(Product)',{relatedObject:'Product'}),field('Qty','Number(8,0)')],
    NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('Active','Checkbox'),field('DeviceId','Text(128)'),field('Address','Text(80)')],
-   StaffMember:[field('Name','Text(80)'),field('User','Text(80)'),field('Active','Checkbox'),field('PermissionSet','Text(80)')]};
+   StaffMember:[field('Pin','Text(8)'),field('PinSet','Checkbox'),field('Name','Text(80)'),field('User','Text(80)'),field('Active','Checkbox'),field('PermissionSet','Text(80)')]};
   for(const [name,fields] of Object.entries(objects)){await definitions.create(tenant,name,name,fields as never);await activateNativeObject(db,tenant,name);}
   await definitions.create(other,'Product','Product',objects.Product as never);await activateNativeObject(db,other,'Product');
   const make=(object:string,values:Any)=>records.create(tenant,owner.id,object,values as never);
@@ -734,6 +734,21 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const ask1=async(name:string)=>(await db.query<{id:string}>(`INSERT INTO md_approval_requests(tenant_id,object_api,object_label,record_id,record_name,flow_api_name,submitted_by,approver_id)
      VALUES($1,'Product','Product',$2,$3,'Check',$4,$4) RETURNING id`,[tenant,tea,name,owner.id])).rows[0]!.id;
    const first=await ask1('Tea'),second=await ask1('More tea');
+   // The two requests hold up a flow each: the one decided on the till must go on as one decided on the main server.
+   const waiting=async(id:string)=>{
+    const group=(await db.query<{g:string}>('SELECT group_id::text AS g FROM md_approval_requests WHERE id=$1',[id])).rows[0]!.g;
+    const flow=await one("INSERT INTO md_flow_definitions(tenant_id,api_name,label,flow_type,active,version) VALUES($1,$2,'Check','Autolaunched',true,3)",[tenant,'Check_'+id.slice(0,8)]);
+    await db.query("INSERT INTO md_flow_editor_values(tenant_id,flow_id,property_path,value_kind,value_text) VALUES($1,$2,'/builder','object',NULL),($1,$2,'/builder/appApiName','string','quidtill')",[tenant,flow]);
+    const run=await one("INSERT INTO md_flow_runs(tenant_id,flow_id,started_by,initiated_by,status,wait_kind) VALUES($1,$2,$3,$3,'waiting','orchestration')",[tenant,flow,owner.id]);
+    await db.query("INSERT INTO md_flow_approval_stages(tenant_id,group_id,run_id,element_id,rule) VALUES($1,$2,$3,1,'ALL')",[tenant,group,run]);
+    return {group,run,flow};
+   };
+   const flows=[await waiting(first),await waiting(second)];
+   await reports.save(tenant,'quidtill','Old',{label:'Old',kind:'table',blocks:[{object:'Product',columns:[{field:'Name'}],filters:[{field:'Name',operator:'ne',value:'x'}]}]},owner.id);
+   await reports.save(tenant,'quidtill','Both',{label:'Both',kind:'table',blocks:[{object:'Product',columns:[{field:'Name'}]}]},owner.id);
+   const cleo=await make('StaffMember',{Name:'Cleo',User:owner.id,Active:true});
+   await new StaffPinService(db).set(tenant,cleo,'1357');
+   await new TillPinService(db).set(tenant,owner.id,'4821');
    const web=createHttp((request,answer)=>{
     if(request.url==='/logo.png'){answer.writeHead(200,{'content-type':'image/png'});answer.end(red);return;}
     if(request.url==='/page'){answer.writeHead(200,{'content-type':'text/html'});answer.end('<p>no</p>');return;}
@@ -746,19 +761,41 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const linked=(path:string)=>get('/till-picture?u='+encodeURIComponent(site+path));
    // Nothing tells a till of an approval: it looks when somebody opens the list.
    await until('the approvals are listed',async()=>(await here('GET','/api/approvals/inbox')).body.requests.length===2);
-   await until('the till has them',async()=>Number((await shop.pool.query('SELECT (SELECT count(*) FROM md_app_reports)+(SELECT count(*) FROM md_tenant_media_assets WHERE id=$1)+(SELECT count(*) FROM md_approval_requests) AS n',[saved.id])).rows[0].n)===4);
+   await until('the till has them',async()=>Number((await shop.pool.query('SELECT (SELECT count(*) FROM md_app_reports)+(SELECT count(*) FROM md_tenant_media_assets WHERE id=$1)+(SELECT count(*) FROM md_approval_requests) AS n',[saved.id])).rows[0].n)===6&&(await shop.pool.query('SELECT 1 FROM md_staff_pins WHERE staff_member_id=$1',[cleo])).rows.length>0);
    assert.deepEqual((await linked('/logo.png')).bytes,red);
    const asked=mainCalls.length;
    online=false;
-   let added='';
+   let added='',dora='';
    try{
     const list=await here('GET','/api/metadata/apps/quidtill/reports');
-    assert.deepEqual(list.body.reports.map((item:Any)=>item.name),['Prices']);
+    assert.deepEqual(list.body.reports.map((item:Any)=>item.name),['Both','Old','Prices']);
     const run=await here('POST','/api/metadata/apps/quidtill/reports/Prices/run',{inputs:{},timeZone:'Europe/London'});
     assert.equal(run.status,200,JSON.stringify(run.body));
     const prices=(await shop.call('GET','/records/Product?limit=100')).body.records.reduce((sum:number,record:Any)=>sum+Number(record.Price??0),0);
     assert.ok(Object.values(run.body.result.totals).some(total=>Math.abs(Number(total)-prices)<0.001),JSON.stringify(run.body.result));
-    assert.equal((await here('PUT','/api/metadata/apps/quidtill/reports/Prices',{})).status,503);
+    // Saved, filed, shared, given away and deleted with no internet: it counts here at once.
+    const at='/api/metadata/apps/quidtill/',good=async(method:string,path:string,body?:unknown)=>{const answer=await here(method,at+path,body);assert.equal(answer.status,200,method+' '+path+' '+JSON.stringify(answer.body));return answer.body;};
+    const table=(label:string,...columns:string[])=>({label,kind:'table',blocks:[{object:'Product',columns:columns.map(field=>({field})),filters:[{field:'Name',operator:'ne',value:'nobody'}]}]});
+    await good('PUT','reports/Mine',table('Mine','Name','Price'));
+    await good('PUT','reports/Mine',{...table('Mine again','Price'),expectedVersion:1});
+    await good('POST','report-folders',{name:'Daily'});
+    await good('PUT','reports/Mine/folder',{folder:'Daily'});
+    await good('PUT','reports/Mine/access',{visibility:'private',shares:[{type:'user',principal:cashier.id,access:'read'}]});
+    await good('DELETE','reports/Old');
+    await good('PUT','reports/Both',{...table('From the till','Name'),expectedVersion:1});
+    assert.equal((await here('PUT',at+'reports/Bad',table('Bad','NoSuchField'))).status,400);
+    assert.deepEqual((await good('GET','reports')).reports.map((item:Any)=>[item.name,item.label,item.folder]),[['Both','From the till',''],['Mine','Mine again','Daily'],['Prices','Prices','']]);
+    assert.ok((await good('POST','reports/Mine/run',{inputs:{}})).result.rows.length>0);
+    // PINs: a Staff Member's (an old one and a new one's first), and the person's own with the PIN they have.
+    const signs=async(who:string,secret:string)=>(await shop.call('POST','/me/staff-signin',{userId:who,secret})).status;
+    assert.equal((await shop.call('PATCH','/records/StaffMember/'+cleo,{Pin:'8642'})).status<300,true);
+    const made=await shop.call('POST','/records/StaffMember',{Name:'Dora',User:owner.id,Active:true,Pin:'2580'});
+    dora=String(made.body.record?.Id??made.body.id);
+    assert.deepEqual([await signs(cleo,'1357'),await signs(cleo,'8642'),await signs(dora,'2580')],[401,200,200]);
+    const own=(password:string,pin:string)=>here('POST','/api/me/till-pin',{password,pin});
+    assert.equal((await own('1111','9753')).status,400);
+    assert.match((await own('Till-Sync-E2E-1!','9753')).body.error,/current PIN instead/);
+    assert.equal((await own('4821','9753')).status,204);assert.equal((await own('9753','7531')).status,204);
     // Opened before or not: the picture is in the till's database.
     const shown=await get('/api/media-assets/'+saved.id+'/raw?w=128');
     assert.deepEqual(shown,{status:200,type:'image/png',offline:null,bytes:red});
@@ -777,8 +814,12 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     assert.equal((await here('POST','/api/media-assets',{name:'x.png',contentType:'image/png',contentBase64:Buffer.from('<svg/>').toString('base64')})).status,400);
     const inbox=await here('GET','/api/approvals/inbox');
     assert.deepEqual(inbox.body.requests.map((item:Any)=>item.id).sort(),[first,second].sort());
-    const refused=await here('POST','/api/approvals/'+first+'/decision',{decision:'Approved'});
-    assert.equal(refused.status,503);assert.match(refused.body.error,/Go online/);
+    const decided=await here('POST','/api/approvals/'+first+'/decision',{decision:'Approved',comments:'fine'});
+    assert.equal(decided.status,200);assert.equal(decided.body.request.status,'Approved');
+    assert.equal((await here('POST','/api/approvals/'+second+'/decision',{decision:'Maybe'})).status,400);
+    assert.deepEqual((await here('GET','/api/approvals/inbox')).body.requests.map((item:Any)=>item.id),[second]);
+    // Meanwhile somebody changed a report on the platform: theirs was first.
+    await reports.save(tenant,'quidtill','Both',{label:'From the office',kind:'table',blocks:[{object:'Product',columns:[{field:'Price'}]}]},owner.id);
     assert.equal((await here('GET','/api/metadata/currencies')).body.corporateCurrency,'USD');
     assert.equal((await here('GET','/api/metadata/field-access/Product')).body.fields.Name.edit,true);
    }finally{online=true;}
@@ -786,9 +827,28 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    await until('the picture is on the platform',async()=>Number((await db.query('SELECT count(*) AS n FROM md_tenant_media_assets WHERE id=$1 AND content=$2',[added,blue])).rows[0]!.n)===1);
    await shop.synced('and stays on the till');
    assert.deepEqual((await get('/api/media-assets/'+added+'/raw')).bytes,blue);
-   // Decided on the platform; the till's list is right when the page asks again.
-   assert.equal((await here('POST','/api/approvals/'+first+'/decision',{decision:'Approved'})).status,200);
-   assert.deepEqual((await here('GET','/api/approvals/inbox')).body.requests.map((item:Any)=>item.id),[second]);
+   // The platform has every change, as if it had been made there.
+   await until('all is told',async()=>(await shop.pool.query('SELECT kind,body FROM till_tell')).rows.length===0);
+   const list=async()=>(await reports.list(tenant,'quidtill',{userId:owner.id,manager:true,creator:true,principals:new Set()} as never)).map((item:Any)=>[item.name,item.label,item.folder,item.visibility]);
+   assert.deepEqual(await list(),[['Both','From the office','','app'],['Mine','Mine again','Daily','private'],['Prices','Prices','','app']]);
+   const same=(report:Any)=>({...report,updatedAt:''});
+   await until('the office\'s version is on the till',async()=>(await here('GET','/api/metadata/apps/quidtill/reports/Both')).body.report.label==='From the office');
+   for(const name of ['Mine','Both'])assert.deepEqual(same((await here('GET','/api/metadata/apps/quidtill/reports/'+name)).body.report),JSON.parse(JSON.stringify(same(await reports.get(tenant,'quidtill',name)))),name);
+   const staffPin=new StaffPinService(db);
+   assert.deepEqual([await staffPin.verify(tenant,cleo,'8642',owner.id),await staffPin.verify(tenant,dora,'2580',owner.id),await new TillPinService(db).verify(tenant,owner.id,'7531')],['ok','ok',true]);
+   // The approval: the flow goes on just as after a decision on the main server.
+   const {finishFlowOrchestrationDecision}=await import('../src/system-files/flow-orchestration-runtime.js');
+   const {DurableJobService}=await import('../src/system-support/durable-job-service.js');
+   await db.transaction(async client=>{
+    await client.query("UPDATE md_approval_requests SET status='Approved',decision_comments='fine',decided_at=now(),decided_by=$2 WHERE id=$1",[second,owner.id]);
+    const go=(await finishFlowOrchestrationDecision(client as never,tenant,flows[1]!.group))!;
+    await new DurableJobService(db).enqueue(tenant,'flow.resume',{actorUserId:go.actorUserId,resourceId:go.runId,resourceVersion:go.version,appApiName:go.appApiName!,idempotencyKey:go.runId+':orchestration:'+flows[1]!.group},client as never);
+   });
+   const after=async(id:string,{group,run}:Any)=>(await db.query(`SELECT a.status,a.decision_comments,a.decided_at IS NOT NULL AS at,a.decided_by,s.status AS stage,s.finished_at IS NOT NULL AS finished,r.status AS run,r.wait_until<=now() AS due,
+     j.job_type,j.actor_user_id,j.app_api_name,j.resource_version,j.status AS job,j.max_attempts,j.idempotency_key=r.id||':orchestration:'||s.group_id AS key,(SELECT count(*) FROM md_durable_jobs WHERE resource_id=r.id::text) AS jobs
+    FROM md_approval_requests a JOIN md_flow_approval_stages s ON s.group_id=$2 JOIN md_flow_runs r ON r.id=$3 JOIN md_durable_jobs j ON j.resource_id=r.id::text WHERE a.id=$1`,[id,group,run])).rows;
+   const onTill=await after(first,flows[0]!);
+   assert.equal(onTill.length,1);assert.deepEqual(onTill,await after(second,flows[1]!));
    // The platform says a picture is not there: that is the answer.
    assert.equal((await get('/api/media-assets/'+randomUUID()+'/raw')).status,404);
   });

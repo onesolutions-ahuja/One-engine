@@ -1369,6 +1369,28 @@ func TestPostgresIntegration(t *testing.T) {
 		if requests != 1 {
 			t.Fatalf("pending approval requests %d", requests)
 		}
+		// On a till the platform hears of it: what the till tells makes the same request there.
+		till, group := &tillSync{}, fixture.scalar(`SELECT group_id::text FROM md_approval_requests
+			WHERE tenant_id=$1 AND approver_id=$2 AND status='Pending'`, pgTenant1, pgApprover).(string)
+		fixture.exec(tillTellDDL)
+		if err := till.askApproval(ctx, fixture.server.core.database, session, group); err != nil {
+			t.Fatalf("the till's request: %v", err)
+		}
+		var news tillNews
+		if err := json.Unmarshal([]byte(fixture.scalar(`SELECT body::text FROM till_tell WHERE kind='approval-ask'`).(string)), &news); err != nil || news.Record != pgTeaID {
+			t.Fatalf("told %v %+v", err, news)
+		}
+		const whole = `SELECT (to_jsonb(a) - 'created_at')::text FROM md_approval_requests a WHERE group_id=$1`
+		asked := fixture.scalar(whole, group)
+		fixture.exec(`DELETE FROM md_approval_requests WHERE group_id=$1`, group)
+		for range 2 { // told twice: once is enough
+			if err := fixture.server.core.tillApprovalAsked(ctx, tillLink{tenantID: pgTenant1}, news); err != nil {
+				t.Fatalf("the platform's request: %v", err)
+			}
+		}
+		if there := fixture.scalar(whole, group); there != asked {
+			t.Fatalf("the platform has %v, the till %v", there, asked)
+		}
 		fixture.exec(`UPDATE md_approval_requests SET status='Approved',
 			decided_at=now(), decided_by=$2
 			WHERE tenant_id=$1 AND approver_id=$2 AND status='Pending'`, pgTenant1, pgApprover)

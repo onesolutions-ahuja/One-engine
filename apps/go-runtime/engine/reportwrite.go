@@ -752,9 +752,7 @@ func (server *Server) saveReportPostgres(ctx context.Context, session Session, a
 		}
 	}
 	// Blocks, columns and filters are written again as a whole.
-	if _, err := querier.exec(ctx,
-		`DELETE FROM md_app_report_blocks WHERE tenant_id=$1 AND app_api=$2 AND report_name=$3`,
-		session.tenantID, appAPI, stored); err != nil {
+	if err := dropReportParts(ctx, querier, session, appAPI, stored, "md_app_report_blocks"); err != nil {
 		return err
 	}
 	for blockNo, block := range definition.Blocks {
@@ -850,12 +848,30 @@ func (server *Server) saveReportMemory(session Session, appAPI, name string, def
 	return nil
 }
 
+// dropReportParts: the platform's database drops the columns and filters with
+// their blocks; a till's has no such links between its tables (tillsync.go).
+func dropReportParts(ctx context.Context, tx querier, session Session, appAPI, name string, tables ...string) error {
+	for _, table := range append([]string{"md_app_report_columns", "md_app_report_filters"}, tables...) {
+		if _, err := tx.exec(ctx, `DELETE FROM `+table+` WHERE tenant_id=$1 AND app_api=$2 AND report_name=$3`,
+			session.tenantID, appAPI, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (server *Server) removeReport(ctx context.Context, session Session, appAPI, storedName string) error {
 	if server.core.postgres() {
-		_, err := server.core.querierFor(ctx).exec(ctx,
-			`DELETE FROM md_app_reports WHERE tenant_id=$1 AND app_api=$2 AND lower(name)=lower($3)`,
-			session.tenantID, appAPI, storedName)
-		return err
+		return server.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
+			querier := txCore.querierFor(ctx)
+			if err := dropReportParts(ctx, querier, session, appAPI, storedName, "md_app_report_blocks", "md_app_report_shares"); err != nil {
+				return err
+			}
+			_, err := querier.exec(ctx,
+				`DELETE FROM md_app_reports WHERE tenant_id=$1 AND app_api=$2 AND lower(name)=lower($3)`,
+				session.tenantID, appAPI, storedName)
+			return err
+		})
 	}
 	memory := server.core.memory
 	memory.mu.Lock()

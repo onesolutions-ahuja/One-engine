@@ -95,6 +95,7 @@ type tillSync struct {
 	freshening      sync.Map     // kept answers being asked again now
 	updateNow       bool         // someone at the till asked for the new version now
 	forward         http.Handler // calls that go on to the platform (tillproxy.go)
+	ahead           aheadTables  // changed here, not taken from the platform yet (tilllater.go)
 	changed         atomic.Bool  // the set-up was changed through this till a moment ago (changeThere)
 	remoteTold      tillRemote   // what the platform has of this till's remote control
 	lockRead        time.Time    // when the app's sign-in time was last read (lockAfter)
@@ -657,6 +658,14 @@ func (till *tillSync) takeSetup(ctx context.Context) error {
 			known[table.name] = ""
 		}
 	}
+	again, err := till.database.query(ctx, `SELECT substr(key, 7) AS name FROM till_state WHERE key LIKE 'again:%'`)
+	if err != nil {
+		return err
+	}
+	for _, row := range again {
+		known[rowString(row, "name")] = "?"
+	}
+	asked := time.Now()
 	var answer struct {
 		Tables []setupAnswer `json:"tables"`
 	}
@@ -667,11 +676,18 @@ func (till *tillSync) takeSetup(ctx context.Context) error {
 	for _, table := range tillSetupTables {
 		tables[table.name] = table
 	}
-	err := till.copying(ctx, func(tx querier) error {
+	err = till.copying(ctx, func(tx querier) error {
+		ahead, err := till.aheadOf(ctx, tx, asked)
+		if err != nil {
+			return err
+		}
 		for _, table := range answer.Tables {
 			own, ours := tables[table.Name]
-			if !ours {
-				continue
+			if !ours || ahead[table.Name] {
+				continue // changed here and not told yet: the till's own stays
+			}
+			if _, err := tx.exec(ctx, `DELETE FROM till_state WHERE key = $1`, "again:"+table.Name); err != nil {
+				return err
 			}
 			if own.counter != "" {
 				if _, err := tx.exec(ctx, fmt.Sprintf(`INSERT INTO %q SELECT * FROM jsonb_populate_recordset(NULL::%q, $1::jsonb)

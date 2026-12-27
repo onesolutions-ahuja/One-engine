@@ -98,8 +98,8 @@ var tillSetupTables = func() []setupTable {
   CASE WHEN t.secret_ciphertext IS NOT NULL OR t.configuration_ciphertext IS NOT NULL THEN '\x' END)`},
 		// Pictures. A PDF (a receipt sent by email) is not needed on every till.
 		{name: "md_tenant_media_assets", where: "t.tenant_id = $1 AND t.content_type <> 'application/pdf'", hash: "t.id::text || t.xmin::text"},
-		// What waits for somebody's approval: listed from the till's copy, decided on the platform.
-		{name: "md_approval_requests", where: "t.tenant_id = $1 AND t.status = 'Pending'", asked: true},
+		// What waits for somebody's approval, and what was decided lately (a flow on the till may wait for it).
+		{name: "md_approval_requests", where: "t.tenant_id = $1 AND (t.status = 'Pending' OR t.created_at > now() - interval '7 days')", asked: true},
 		{name: "md_auto_number_counters", counter: "tenant_id, object_api, field_api"},
 		{name: "md_auto_number_scoped_counters", counter: "tenant_id, object_api, field_api, scope_value"},
 	}
@@ -168,7 +168,7 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 	for path, run := range map[string]func(context.Context, tillLink, *http.Request) (any, error){
 		"schema": server.core.tillSchema, "setup": server.core.tillSetup,
 		"records": server.core.tillRecords, "push": server.core.tillPush, "wait": server.core.tillWait,
-		"do": server.core.tillDo, "tell": server.core.tillTold,
+		"do": server.core.tillDo, "tell": server.tillTold,
 		"apps": server.core.tillApps, "file": server.core.tillAppFileAnswer, "session": server.core.tillSessionCopy,
 	} {
 		mux.HandleFunc("POST /api/go/till-sync/"+path, server.requireTill(run))

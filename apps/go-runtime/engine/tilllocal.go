@@ -23,8 +23,7 @@ import (
 // Pages, records, totals and buttons are answered here anyway (/api/go/ui).
 // This file is about the calls the live UI makes to the main server (/api):
 // reports, pictures, approvals, currencies and field rights. What is changed
-// on the platform (a report saved, an approval given) is copied to the till
-// before the page hears that it worked.
+// here (a report saved, an approval given, a PIN) is in tilllater.go.
 
 const (
 	goOnline      = "Go online to use this"
@@ -98,9 +97,12 @@ func (server *Server) tillLocalRoutes(mux *http.ServeMux) {
 	} {
 		mux.HandleFunc(route, server.hereFirst(server.requireSession(run)))
 	}
-	for _, route := range []string{"PUT " + reports + "reports/{path...}", "DELETE " + reports + "reports/{path...}",
-		"POST " + reports + "report-folders", "DELETE " + reports + "report-folders/{folder}",
-		"POST /api/approvals/{id}/decision", "PUT /api/metadata/currencies", "DELETE /api/media-assets/{id}"} {
+	for route, run := range server.reportWrites() {
+		mux.HandleFunc(route, server.hereThenTold("report", run, reportNews))
+	}
+	mux.HandleFunc("POST /api/approvals/{id}/decision", server.hereThenTold("approval", uiAnswer(server.approvalDecide), approvalNews))
+	mux.HandleFunc("POST /api/me/till-pin", server.ownPin)
+	for _, route := range []string{"PUT /api/metadata/currencies", "DELETE /api/media-assets/{id}"} {
 		mux.HandleFunc(route, server.till.changeThere)
 	}
 	mux.HandleFunc("GET /api/media-assets/{id}/raw", server.tillPicture)
@@ -185,9 +187,7 @@ func (server *Server) approvalInbox(request *http.Request, session Session) (any
 	if server.till != nil && server.till.isOnline() {
 		server.till.takeNow(tillAnswerWait)
 	}
-	rows, err := server.core.querierFor(ctx).query(ctx, `
-SELECT id::text, group_id::text, object_api, object_label, record_id::text, record_name, flow_api_name, submitted_by::text,
-  approver_id::text, status, comments, decision_comments, created_at, decided_at, decided_by::text
+	rows, err := server.core.querierFor(ctx).query(ctx, `SELECT `+approvalColumns+`
 FROM md_approval_requests WHERE tenant_id = $1 AND approver_id = $2 AND status = 'Pending'
 ORDER BY created_at DESC, id DESC LIMIT 100`, session.tenantID, session.userID)
 	if err != nil {
@@ -195,16 +195,23 @@ ORDER BY created_at DESC, id DESC LIMIT 100`, session.tenantID, session.userID)
 	}
 	requests := make([]map[string]any, len(rows))
 	for index, row := range rows {
-		one := map[string]any{"decidedAt": jsTime(row["decided_at"]), "createdAt": jsTime(row["created_at"]), "decidedBy": row["decided_by"],
-			"submittedByName": row["submitted_by"]}
-		for name, column := range map[string]string{"id": "id", "groupId": "group_id", "objectApiName": "object_api", "objectLabel": "object_label",
-			"recordId": "record_id", "recordName": "record_name", "flowApiName": "flow_api_name", "submittedBy": "submitted_by",
-			"approverId": "approver_id", "status": "status", "comments": "comments", "decisionComments": "decision_comments"} {
-			one[name] = row[column]
-		}
-		requests[index] = one
+		requests[index] = approvalView(row)
 	}
 	return map[string]any{"requests": requests}, nil
+}
+
+const approvalColumns = `id::text, group_id::text, object_api, object_label, record_id::text, record_name, flow_api_name, submitted_by::text,
+  approver_id::text, status, comments, decision_comments, created_at, decided_at, decided_by::text`
+
+func approvalView(row map[string]any) map[string]any {
+	view := map[string]any{"decidedAt": jsTime(row["decided_at"]), "createdAt": jsTime(row["created_at"]), "decidedBy": row["decided_by"],
+		"submittedByName": row["submitted_by"]}
+	for name, column := range map[string]string{"id": "id", "groupId": "group_id", "objectApiName": "object_api", "objectLabel": "object_label",
+		"recordId": "record_id", "recordName": "record_name", "flowApiName": "flow_api_name", "submittedBy": "submitted_by",
+		"approverId": "approver_id", "status": "status", "comments": "comments", "decisionComments": "decision_comments"} {
+		view[name] = row[column]
+	}
+	return view
 }
 
 // jsTime is a time as JavaScript writes it (toISOString), or nil.

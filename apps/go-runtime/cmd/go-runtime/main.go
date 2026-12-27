@@ -6,6 +6,7 @@
 //	PORT              listen port, default 8080
 //	TILL_PLATFORM     this is a till's own server: the platform's address
 //	TILL_TOKEN        and the key the platform gave this till
+//	TILL_STOP_WITH_INPUT  1: end in good order when the input is closed (Windows)
 //	TILL_TOKEN_FILE   or where the key is kept; with none yet the till shows a pairing code
 //
 // Named-credential keys use the platform variables
@@ -14,12 +15,16 @@ package main
 
 import (
 	"context"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	// Windows has no list of time zones of its own that Go can read.
+	_ "time/tzdata"
 
 	"github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine"
 )
@@ -77,6 +82,18 @@ func main() {
 	// version folders without a pointer flip.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	engine.StopProgram = func() {
+		select {
+		case stop <- os.Interrupt:
+		default:
+		}
+	}
+	if os.Getenv("TILL_STOP_WITH_INPUT") == "1" { // a Windows till: its service closes the input to end this
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			engine.StopProgram()
+		}()
+	}
 	watchCtx, stopWatch := context.WithCancel(context.Background())
 	defer stopWatch()
 	go server.WatchCurrentPointers(watchCtx)

@@ -9,24 +9,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"log"
-	"net"
-	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/onesolutions-ahuja/One-engine/apps/go-runtime/tillline"
 )
 
-// allow answers the till's SSH (AuthorizedKeysCommand): the key, when the
-// platform says it is a help code of this till that still counts. Asked each
-// time, so a code that ended opens nothing. SSH gives no settings: they come
-// from the till's own file.
+// allow answers the till's SSH (AuthorizedKeysCommand). SSH gives no
+// settings: they come from the till's own file.
 func allow(kind, blob string) {
 	settings := map[string]string{"TILL_PLATFORM": os.Getenv("TILL_PLATFORM"), "TILL_TOKEN_FILE": os.Getenv("TILL_TOKEN_FILE")}
 	if content, err := os.ReadFile("/etc/quidtill/till.env"); err == nil {
@@ -36,21 +28,12 @@ func allow(kind, blob string) {
 			}
 		}
 	}
-	keys := tillline.ParseKeys(kind + " " + blob)
-	if len(keys) != 1 {
-		return
-	}
-	line := tillline.KeyLine(keys[0])
-	body, _ := json.Marshal(map[string]string{"key": line})
-	var answer struct {
-		Allowed bool `json:"allowed"`
-	}
-	client := &http.Client{Transport: tillline.Transport()}
-	if err := ask(client, strings.TrimRight(settings["TILL_PLATFORM"], "/"), settings["TILL_TOKEN_FILE"], "/key", body, 15*time.Second, &answer); err != nil {
+	till := tillline.Till{Platform: strings.TrimRight(settings["TILL_PLATFORM"], "/"), KeyFile: settings["TILL_TOKEN_FILE"]}
+	line, err := till.Allowed(kind + " " + blob)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "help line: %v\n", err)
-		return
 	}
-	if answer.Allowed {
+	if line != "" {
 		fmt.Println(line)
 	}
 }
@@ -60,72 +43,9 @@ func main() {
 		allow(os.Args[2], os.Args[3])
 		return
 	}
-	platform := strings.TrimRight(os.Getenv("TILL_PLATFORM"), "/")
-	ssh := os.Getenv("TILL_SSH")
-	if ssh == "" {
-		ssh = "127.0.0.1:2222"
+	till := tillline.Till{Platform: strings.TrimRight(os.Getenv("TILL_PLATFORM"), "/"), KeyFile: os.Getenv("TILL_TOKEN_FILE"), SSH: os.Getenv("TILL_SSH")}
+	if till.SSH == "" {
+		till.SSH = "127.0.0.1:2222"
 	}
-	client := &http.Client{Transport: tillline.Transport()}
-	said := ""
-	for {
-		call, err := wait(client, platform, os.Getenv("TILL_TOKEN_FILE"))
-		if err != nil {
-			if err.Error() != said { // once, not all night
-				said = err.Error()
-				log.Printf("help line: %s", said)
-			}
-			time.Sleep(10 * time.Second)
-			continue
-		}
-		if said != "" {
-			log.Printf("help line: ready again")
-			said = ""
-		}
-		if call.Line == "" {
-			continue
-		}
-		go func() {
-			local, err := net.DialTimeout("tcp", ssh, 5*time.Second)
-			if err != nil {
-				log.Printf("help line: SSH does not answer: %v", err)
-				return
-			}
-			log.Printf("help line: someone is connected")
-			err = tillline.Pump(context.Background(), client, platform, call, local)
-			log.Printf("help line: ended (%v)", err)
-		}()
-	}
-}
-
-func wait(client *http.Client, platform, keyFile string) (tillline.Call, error) {
-	var call tillline.Call
-	err := ask(client, platform, keyFile, "/wait", []byte("{}"), 45*time.Second, &call)
-	return call, err
-}
-
-func ask(client *http.Client, platform, keyFile, path string, body []byte, within time.Duration, answer any) error {
-	var key struct {
-		Token string `json:"token"`
-	}
-	content, err := os.ReadFile(keyFile) // each time: pairing again gives a new one
-	if err != nil || json.Unmarshal(content, &key) != nil || key.Token == "" {
-		return fmt.Errorf("waits until this till is linked")
-	}
-	ctx, stop := context.WithTimeout(context.Background(), within)
-	defer stop()
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, platform+tillline.Path+path, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Authorization", "Till "+key.Token)
-	request.Header.Set("Content-Type", "application/json")
-	response, err := client.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("the platform answers HTTP %d", response.StatusCode)
-	}
-	return json.NewDecoder(response.Body).Decode(answer)
+	till.Answer(context.Background())
 }

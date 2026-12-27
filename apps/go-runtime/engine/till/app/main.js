@@ -1,4 +1,4 @@
-// Quidtill till window. It shows the app from the till's own server
+// Quidtill till window, on Linux and on Windows. It shows the app from the till's own server
 // (http://127.0.0.1:<port>/<app>_go/), full screen, with nothing else on the
 // screen. Printers, drawers and scales on USB, serial or Bluetooth are allowed
 // for the app without asking. The settings come from /etc/quidtill/till.env.
@@ -17,11 +17,14 @@ try {
     if (match) env[match[1]] = match[2].replace(/^'(.*)'$/, '$1');
   }
 } catch { /* the defaults below */ }
-const port = env.PORT || '8090';
+const port = env.PORT || process.env.QUIDTILL_PORT || '8090';
 const own = 'http://127.0.0.1:' + port;
 const appPage = (name) => own + '/' + String(name || env.TILL_APP || 'quidtill').toLowerCase() + '_go/';
 const pairPage = own + '/till-pair';
 const settingsPage = own + '/till-device';
+// Windows, on a computer that is more than a till: Device settings can close Quidtill.
+const leavePage = own + '/till-leave';
+const mayLeave = process.platform === 'win32' && process.env.QUIDTILL_LEAVE === '1';
 // Which till window this is. The till's program brings its own window files:
 // after an update the files here change, and the window opens again when it is quiet.
 const stamp = () => {
@@ -69,6 +72,10 @@ app.on('child-process-gone', (_event, gone) => {
   app.quit(); // the session opens it again, without the chip
 });
 if (!app.requestSingleInstanceLock()) app.quit();
+// Alt+F4 closes nothing: only the till itself ends the till window.
+let ending = false;
+app.on('before-quit', () => { ending = true; });
+const stays = (win) => win.on('close', (event) => { if (!ending && process.platform === 'win32') event.preventDefault(); });
 
 const mine = (url) => { try { return new URL(url).origin === own; } catch { return false; } };
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -103,6 +110,7 @@ async function open() {
     ...primary.bounds, frame: false, autoHideMenuBar: true, backgroundColor: '#ffffff', show: false,
     webPreferences: {contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false},
   });
+  stays(window);
   window.webContents.on('select-bluetooth-device', (event, list, choose) => {
     event.preventDefault();
     if (list.length) choose(list[0].deviceId);
@@ -131,7 +139,10 @@ async function open() {
       webPreferences: {contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false, spellcheck: false},
     });
     settings.webContents.on('will-navigate', (event, url) => { if (url !== settingsPage) event.preventDefault(); });
-    settings.webContents.setWindowOpenHandler(() => ({action: 'deny'}));
+    settings.webContents.setWindowOpenHandler(({url}) => {
+      if (url === leavePage && mayLeave) { ending = true; app.exit(7); } // quidtill-windows does not open it again
+      return {action: 'deny'};
+    });
     settings.webContents.on('render-process-gone', () => settings.destroy());
     settings.webContents.on('did-fail-load', () => settings.destroy()); // never a blank screen over the till
     settings.webContents.on('dom-ready', () => { settings.webContents.executeJavaScript(keyboard).catch(() => {}); });

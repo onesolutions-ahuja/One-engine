@@ -1,6 +1,7 @@
 name: Till app file
 
-# Builds quidtill.deb, the one file for every till (download it from the run's Artifacts).
+# Builds the one file for every till (download it from the run's Artifacts):
+# quidtill.deb for Linux, Quidtill-Setup.exe for Windows.
 on:
   push:
     branches: [main]
@@ -59,6 +60,48 @@ jobs:
         if: always()
         with:
           name: till-pictures
+          path: pictures/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false # the files as they are, as every other build has them
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/go-runtime/go.mod
+          cache-dependency-path: apps/go-runtime/go.sum
+      - name: The till's programs, vet and test
+        working-directory: apps/go-runtime
+        run: |
+          go vet ./cmd/... ./engine ./tillline
+          go test ./cmd/... ./tillline ./engine
+      - name: Build Quidtill-Setup.exe
+        env:
+          NO_SUPPORT_KEY: ${{ github.event_name == 'pull_request' && 'test' || '' }}
+        run: |
+          export PATH="$PATH:/c/Program Files (x86)/NSIS"
+          command -v makensis || choco install nsis -y --no-progress
+          apps/go-runtime/till-windows/build.sh "1.0.${{ github.run_number }}" out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quidtill-windows
+          path: out/Quidtill-Setup.exe
+          retention-days: 30
+      - name: Install it like a till
+        env:
+          CI: 'true'
+        run: apps/go-runtime/till-windows/check.sh out/Quidtill-Setup.exe pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: till-pictures-windows
           path: pictures/
           if-no-files-found: ignore
           retention-days: 7

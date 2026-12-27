@@ -1054,7 +1054,7 @@ func (server *Server) serveWebBuild(writer http.ResponseWriter, request *http.Re
 		writer.Header().Set("Cache-Control", "no-cache")
 		content = baseHref.ReplaceAll(content, []byte(`<base href="`+base+`">`))
 		if server.till != nil {
-			content = bytes.Replace(content, []byte("<head>"), []byte("<head>"+server.tillKeyScript(request.Context())+tillPictureScript), 1)
+			content = bytes.Replace(content, []byte("<head>"), []byte("<head>"+server.tillScripts(request.Context())), 1)
 		}
 		_, _ = writer.Write(content)
 		return

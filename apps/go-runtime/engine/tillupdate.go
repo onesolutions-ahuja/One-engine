@@ -133,7 +133,7 @@ func ownRuntime() (tillRuntime, string) {
 }
 
 var (
-	tillKind     = regexp.MustCompile(`^(linux)-(amd64|arm64)$`)
+	tillKind     = regexp.MustCompile(`^(linux|windows)-(amd64|arm64)$`)
 	runtimesMu   sync.Mutex
 	runtimesSeen = map[string]struct {
 		at  time.Time
@@ -662,7 +662,7 @@ func (till *tillSync) updateRuntime(ctx context.Context, want tillRuntime, apps 
 	if err := keepTillState(ctx, till.database, tillStartVersions, versions); err != nil {
 		return err
 	}
-	if err := os.Rename(next, path); err != nil {
+	if err := putProgram(next, path); err != nil {
 		return err
 	}
 	till.stateMu.Lock()
@@ -671,6 +671,11 @@ func (till *tillSync) updateRuntime(ctx context.Context, want tillRuntime, apps 
 	log.Printf("till: a new program is in place; starting it")
 	go func() {
 		time.Sleep(4 * time.Second) // the window has seen it by now
+		if StopProgram != nil {
+			StopProgram()
+			time.Sleep(3 * time.Second) // what is being answered is finished first
+			os.Exit(0)
+		}
 		if self, err := os.FindProcess(os.Getpid()); err == nil && self.Signal(syscall.SIGTERM) == nil {
 			time.Sleep(3 * time.Second) // what is being answered is finished first
 		}

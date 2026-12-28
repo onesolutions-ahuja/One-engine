@@ -327,7 +327,7 @@ func (pairing *tillPairing) keep(key TillKey) error {
 	if err := os.WriteFile(temporary, content, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(temporary, pairing.keyFile)
+	return renameFile(temporary, pairing.keyFile)
 }
 
 func (pairing *tillPairing) ask(ctx context.Context, path string, body, answer any) error {
@@ -377,7 +377,10 @@ async function look(){
   document.getElementById('r').hidden=!s.remoteId;
   document.getElementById('ri').textContent=(s.remoteId||'').replace(/(\d{3})(?=\d)/g,'$1 ');
   document.getElementById('rp').textContent=s.remotePassword||'';
-  if(s.paired!==false){document.getElementById('m').textContent='Linked. Opening the till…';return;}
+  if(s.paired!==false){
+   document.querySelector('p').textContent='This till is linked.';document.getElementById('c').hidden=true;
+   document.getElementById('m').textContent=!s.online&&s.ready!==true?'No internet. It goes on by itself when it is back.':!s.ready?'Copying the shop…':s.getting?'Getting the app… '+s.getting+'%%':'Opening the till…';
+   setTimeout(look,1000);return;}
   document.getElementById('c').textContent=s.code||'····';
   document.getElementById('m').textContent=s.code?'The code changes by itself every 10 minutes.':'No internet. Check the cable, or choose the Wi-Fi in Device settings; the code shows when it is back.';
  }catch{}

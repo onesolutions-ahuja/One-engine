@@ -107,15 +107,15 @@ update_go_server() {
   # kind is built beside it (go-runtime-<os>-<arch>), and each till takes its own.
   # Without it the tills only keep what they have, so it never stops the update.
   own="$(go env GOARCH)"
-  for kind in amd64 arm64; do
-    [[ "$kind" == "$own" ]] && continue
+  for kind in linux-amd64 linux-arm64 windows-amd64; do
+    [[ "$kind" == "linux-$own" ]] && continue
     if (cd "$api_release/apps/go-runtime" &&
-      GOCACHE=/var/cache/metadrive-go GOPATH=/var/cache/metadrive-go/path CGO_ENABLED=0 GOOS=linux GOARCH="$kind" \
-        nice -n 10 go build -trimpath -ldflags "-s -w $stamp" -o "$program-linux-$kind.new" ./cmd/go-runtime); then
-      chown metadrive:metadrive "$program-linux-$kind.new"
-      mv -f "$program-linux-$kind.new" "$program-linux-$kind"
+      GOCACHE=/var/cache/metadrive-go GOPATH=/var/cache/metadrive-go/path CGO_ENABLED=0 GOOS="${kind%-*}" GOARCH="${kind#*-}" \
+        nice -n 10 go build -trimpath -ldflags "-s -w $stamp" -o "$program-$kind.new" ./cmd/go-runtime); then
+      chown metadrive:metadrive "$program-$kind.new"
+      mv -f "$program-$kind.new" "$program-$kind"
     else
-      rm -f "$program-linux-$kind.new"
+      rm -f "$program-$kind.new"
       echo "Till program for $kind not built; those tills keep the one they have" >&2
     fi
   done

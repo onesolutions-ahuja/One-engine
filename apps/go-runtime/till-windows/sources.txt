@@ -1,0 +1,3 @@
+# What Quidtill-Setup.exe brings of others: name, address, sha256.
+postgres https://registry.npmjs.org/@embedded-postgres/windows-x64/-/windows-x64-17.12.0-beta.19.tgz 7abb702ed3b9b82fe2807e48938f53638ee61f91f9f79454895c28b9205b956a
+rcedit https://registry.npmjs.org/rcedit/-/rcedit-5.0.2.tgz 39e3949ea1f187005043fc13acc31eb23887119ed1e4ff8cdb2d202c4a31ed73

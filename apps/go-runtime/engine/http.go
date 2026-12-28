@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	slashpath "path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -1021,12 +1022,22 @@ func (server *Server) handleWeb(writer http.ResponseWriter, request *http.Reques
 	server.serveWebBuild(writer, request, pkg, request.URL.Path, "/")
 }
 
+// insideFolder: the file a page asks for, as a path that stays in its folder;
+// "" when there is no such. Windows also takes \ and drive letters as a path.
+func insideFolder(asked string) string {
+	relative := strings.TrimPrefix(slashpath.Clean("/"+asked), "/")
+	if strings.ContainsAny(relative, "\\:") || !filepath.IsLocal(filepath.FromSlash(relative)) {
+		return ""
+	}
+	return filepath.FromSlash(relative)
+}
+
 // serveWebBuild serves the TS web build (web/) of a package: index.html and
 // app.<hash>.js / .css, each with a .gz beside it. base is where the app
 // lives on this host, written into index.html so its files load from there.
 func (server *Server) serveWebBuild(writer http.ResponseWriter, request *http.Request, pkg *tenantPackage, path string, base string) {
 	webDir := filepath.Join(pkg.dir, "web")
-	relative := strings.TrimPrefix(filepath.Clean("/"+path), "/")
+	relative := insideFolder(path)
 	full := filepath.Join(webDir, relative)
 	info, err := os.Stat(full)
 	if relative == "" || err != nil || info.IsDir() {
@@ -1054,7 +1065,7 @@ func (server *Server) serveWebBuild(writer http.ResponseWriter, request *http.Re
 		writer.Header().Set("Cache-Control", "no-cache")
 		content = baseHref.ReplaceAll(content, []byte(`<base href="`+base+`">`))
 		if server.till != nil {
-			content = bytes.Replace(content, []byte("<head>"), []byte("<head>"+server.tillKeyScript(request.Context())+tillPictureScript), 1)
+			content = bytes.Replace(content, []byte("<head>"), []byte("<head>"+server.tillScripts(request.Context())), 1)
 		}
 		_, _ = writer.Write(content)
 		return

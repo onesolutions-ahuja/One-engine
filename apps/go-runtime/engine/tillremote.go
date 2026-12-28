@@ -54,6 +54,9 @@ func noRustDesk() bool {
 // runs (`quidtill view`, only while someone looks), or an older till's
 // RustDesk shows its connection window (--cm).
 func remoteConnected() bool {
+	if tillOnWindows {
+		return windowsHelpConnected()
+	}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return false

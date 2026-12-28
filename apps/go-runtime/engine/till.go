@@ -104,16 +104,18 @@ type tillSync struct {
 
 // TillStatus is what the till's own screen may show.
 type TillStatus struct {
-	Till        bool   `json:"till"`
-	Ready       bool   `json:"ready"`         // it has everything it needs to work
-	Paired      bool   `json:"paired"`        // it has its key
-	App         string `json:"app,omitempty"` // the app it runs
-	Online      bool   `json:"online"`        // the last round reached the platform
-	Blocked     bool   `json:"blocked"`       // the platform refuses this till
-	Waiting     int    `json:"waiting"`       // saves not sent yet
-	Attention   int    `json:"attention"`     // saves the platform refused
-	NewVersions int    `json:"newVersions"`   // downloaded, waiting for the update time (or updates are off)
-	Switched    int    `json:"switched"`      // versions taken since the server started
+	Till      bool   `json:"till"`
+	Ready     bool   `json:"ready"`         // it has everything it needs to work
+	Paired    bool   `json:"paired"`        // it has its key
+	App       string `json:"app,omitempty"` // the app it runs
+	Online    bool   `json:"online"`        // the last round reached the platform
+	Blocked   bool   `json:"blocked"`       // the platform refuses this till
+	Waiting   int    `json:"waiting"`       // saves not sent yet
+	Attention int    `json:"attention"`     // saves the platform refused
+	// Getting: how much of the app is here, in percent, while the till has none to open yet.
+	Getting     int `json:"getting,omitempty"`
+	NewVersions int `json:"newVersions"` // downloaded, waiting for the update time (or updates are off)
+	Switched    int `json:"switched"`    // versions taken since the server started
 	// Stamp: which program and versions run now; the window opens again when it changes.
 	Stamp      string     `json:"stamp,omitempty"`
 	Restarting bool       `json:"restarting,omitempty"` // a new program starts in a moment: the window waits

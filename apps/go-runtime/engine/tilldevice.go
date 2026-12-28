@@ -33,6 +33,9 @@ const tillHelperSudo = "/usr/bin/sudo"
 // tillHelper runs one command of that list. input goes in by the keyboard
 // line, so a Wi-Fi password is never part of a command.
 func tillHelper(ctx context.Context, input string, arguments ...string) (string, error) {
+	if tillOnWindows {
+		return windowsHelper(ctx, []byte(input), arguments...)
+	}
 	command := []string{}
 	if own := os.Getenv("TILL_HELPER"); own != "" { // tests
 		command = append(command, own)
@@ -79,6 +82,7 @@ func (server *Server) tillDeviceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /till-device", server.handleTillDevicePage)
 	mux.HandleFunc("GET /till-local/{part}", tillLocal(server.tillDeviceRead))
 	mux.HandleFunc("POST /till-local/{part}", tillLocal(server.tillDeviceDo))
+	mux.HandleFunc("POST /till-local/usb-print", tillPrintUSB)
 }
 
 // tillLocal: only this computer, and only a page the till itself serves (a
@@ -134,6 +138,14 @@ func (server *Server) tillDeviceRead(request *http.Request, part string) (any, e
 	case "printers":
 		return map[string]any{"printers": tillPrinters(ctx)}, nil
 	case "screen":
+		if tillOnWindows {
+			text, err := tillHelper(ctx, "", "brightness")
+			percent, _ := strconv.Atoi(strings.TrimSpace(text))
+			if err != nil || percent == 0 {
+				percent = 100
+			}
+			return map[string]any{"brightness": percent}, nil
+		}
 		return map[string]any{"brightness": tillBrightness()}, nil
 	case "time":
 		text, err := tillHelper(ctx, "", "time")
@@ -148,7 +160,11 @@ func (server *Server) tillDeviceRead(request *http.Request, part string) (any, e
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"zones": strings.Fields(text)}, nil
+		zones := strings.Fields(text)
+		if tillOnWindows { // one on a line: "GMT Standard Time"
+			zones = strings.FieldsFunc(text, func(char rune) bool { return char == '\n' || char == '\r' })
+		}
+		return map[string]any{"zones": zones}, nil
 	}
 	return nil, &Error{Code: CodeNotFound, Message: "Unknown setting"}
 }
@@ -164,7 +180,8 @@ func readLines(text string) map[string]string {
 }
 
 func (server *Server) tillAbout(ctx context.Context) map[string]any {
-	about := map[string]any{"program": tillProgram(), "remote": readTillRemote().ID, "help": tillHelpReady(ctx), "address": ownAddresses(), "paired": false}
+	about := map[string]any{"program": tillProgram(), "remote": readTillRemote().ID, "help": tillHelpReady(ctx), "address": ownAddresses(), "paired": false,
+		"leave": os.Getenv("TILL_LEAVE") == "1"} // a computer that is more than a till: Quidtill can be closed
 	if server.till == nil {
 		return about
 	}
@@ -354,10 +371,17 @@ type tillPrinter struct {
 	ID   string `json:"id"` // usb:/dev/usb/lp0, serial:/dev/serial/by-id/..., cups:Name, or "" when it cannot be tested here
 	Name string `json:"name"`
 	How  string `json:"how"`
+	// Windows only: a USB printer the pages print to through the till (tillUSBScript).
+	Vendor  int    `json:"vendor,omitempty"`
+	Product int    `json:"product,omitempty"`
+	Serial  string `json:"serial,omitempty"`
 }
 
 // tillPrinters: what looks like a printer on this computer.
 func tillPrinters(ctx context.Context) []tillPrinter {
+	if tillOnWindows {
+		return windowsPrinters(ctx)
+	}
 	found, named := []tillPrinter{}, map[string]bool{}
 	text := func(path string) string {
 		content, _ := os.ReadFile(path)
@@ -438,7 +462,7 @@ func tillBrightness() int {
 // picture is made darker (most till monitors). The session puts it back after a restart.
 func setBrightness(ctx context.Context, percent int) error {
 	percent = min(100, max(30, percent)) // never black: nobody could turn it up again
-	if backlightDirectory() != "" {
+	if tillOnWindows || backlightDirectory() != "" {
 		_, err := tillHelper(ctx, "", "backlight", strconv.Itoa(percent))
 		return err
 	}
@@ -457,6 +481,7 @@ func setBrightness(ctx context.Context, percent int) error {
 // ---- doing ----
 
 var (
+	windowsZone  = regexp.MustCompile(`^[A-Za-z0-9 .()+-]{3,64}$`)
 	zonePattern  = regexp.MustCompile(`^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}$`)
 	clockPattern = regexp.MustCompile(`^20\d\d-\d\d-\d\d \d\d:\d\d$`)
 )
@@ -519,7 +544,7 @@ func (server *Server) tillDeviceDo(request *http.Request, part string) (any, err
 	case "screen":
 		return map[string]any{"ok": true}, setBrightness(ctx, order.Percent)
 	case "zone":
-		if !zonePattern.MatchString(order.Zone) {
+		if !zonePattern.MatchString(order.Zone) && !(tillOnWindows && windowsZone.MatchString(order.Zone)) {
 			return nil, uiInvalid("Choose a time zone")
 		}
 		return run("", part, order.Zone)
@@ -554,6 +579,10 @@ func testPrinter(ctx context.Context, id string) error {
 	}
 	ctx, stop := context.WithTimeout(ctx, 12*time.Second)
 	defer stop()
+	if tillOnWindows {
+		_, err := windowsHelper(ctx, nil, "printer-test", id)
+		return err
+	}
 	how, where, _ := strings.Cut(id, ":")
 	words := "Quidtill test\n" + time.Now().Format("2 Jan 2006 15:04") + "\nThis printer works.\n"
 	var run *exec.Cmd
@@ -625,7 +654,7 @@ func PutTillWindow() {
 			continue
 		}
 		if err := os.WriteFile(path+".part", wanted, 0o644); err == nil {
-			err = os.Rename(path+".part", path)
+			err = renameFile(path+".part", path)
 		}
 		if err != nil {
 			log.Printf("till: window file %s: %v", name, err)

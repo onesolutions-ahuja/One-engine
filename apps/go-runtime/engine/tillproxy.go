@@ -747,5 +747,6 @@ func tillTransport() *http.Transport {
 		}
 		return dialer.DialContext(ctx, network, address)
 	}
+	transport.MaxIdleConnsPerHost = 2 * tillDownloadsAtOnce
 	return transport
 }

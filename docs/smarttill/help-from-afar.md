@@ -8,6 +8,8 @@ A till has two ways in, each running by itself beside the till app:
 2. **Help line**: the same SSH through our platform, when the private network does not work.
 
 Both end at the till's own SSH, which opens only with a support key. The shop's network and the internet cannot reach it.
+A till may be Linux or Windows: the same help code or key, the same `tillhelp` and the same commands open both.
+(On Windows the terminal is PowerShell, and a new till file is `Quidtill-Setup.exe`.)
 If Linux freezes, the till restarts by itself. A till that is off or has no internet cannot be reached.
 
 ## Set up once

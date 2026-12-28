@@ -60,6 +60,10 @@ sends what was saved and takes what changed. Its database user must be a superus
   check). Installed, the till has no key: it shows a 4-character code (10 minutes, `till-pair/start`
   and `poll` with its own secret); Named Devices > Link till app types it (`till-sync/pair`). The key
   is kept in `TILL_TOKEN_FILE`.
+- The same for Windows: `till-windows/build.sh` makes `Quidtill-Setup.exe` (the "windows" job of the same
+  check, which also installs it on a real Windows and tries it). `cmd/quidtill-windows` is there what systemd,
+  sudo and the `quidtill` command are on Linux: a service that keeps the till's own PostgreSQL and server
+  running, does Device settings and lets help in. Logs: `C:\ProgramData\Quidtill\logs`.
 - Updates (`engine/tillupdate.go`): a newly published version is downloaded at once and used at the
   time set in App Studio > Updates (`md_app_update_settings`); off keeps the version it has. The
   till's program is updated the same way when the platform runs the same kind of computer.

@@ -95,10 +95,28 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
    FROM md_page_layout_versions v WHERE tenant_id=$1 AND page_id=$2 AND variant='Desktop' ORDER BY version DESC LIMIT 1`,[old.tenant_id,old.id]);
   await db.query("INSERT INTO md_page_layout_heads(tenant_id,page_id,variant,draft_version,published_version) VALUES($1,$2,'Tablet',1,1)",[old.tenant_id,old.id]);
   assert.equal((await db.query("DELETE FROM md_page_layout_versions WHERE tenant_id=$1 AND page_id=$2 AND variant='Desktop' AND version=1",[old.tenant_id,old.id])).rowCount,1);
+  // Its own Object, with a layout given to a profile only the maker has.
+  await ok(maker,'POST','/metadata/objects',{apiName:'TillItem',label:'Till item',pluralLabel:'Till items',fields:[{apiName:'Price',label:'Price',dataType:'Number(16,2)'}]});
+  await db.query("INSERT INTO md_profiles(tenant_id,api_name,label) VALUES($1,'MakerOnly','Maker only')",[old.tenant_id]);
+  const assigned=await db.query(`INSERT INTO md_object_page_layout_assignments(tenant_id,object_api,profile_id,record_type_id,layout_id)
+   SELECT t.tenant_id,t.object_api,p.id,t.record_type_id,(SELECT l.layout_id FROM md_object_page_layouts l WHERE l.tenant_id=$1 AND l.object_api='TillItem' LIMIT 1)
+   FROM md_object_record_types t JOIN md_profiles p ON p.tenant_id=t.tenant_id AND p.api_name='MakerOnly' WHERE t.tenant_id=$1 AND t.object_api='TillItem' LIMIT 1`,[old.tenant_id]);
+  assert.equal(assigned.rowCount,1);
+  // The app brings a permission set, and a flow that calls the maker's own API connection.
+  const rbac=await ok(maker,'GET','/metadata/permissions');
+  const seller='00000000-0000-4000-8000-0000000000aa';
+  await ok(maker,'PUT','/metadata/permissions',{...rbac,permissionSets:[...rbac.permissionSets,{id:seller,apiName:'TillSeller',label:'Till seller',
+   systemPermissions:[],objectPermissions:{User:{read:true},TillItem:{read:true}},fieldPermissions:{},appPermissions:{shoptill:true}}]});
+  // A right on something only the maker has.
+  await db.query("INSERT INTO md_permission_rules(tenant_id,permission_set_id,resource,action,effect) VALUES($1,$2,'App:OnlyMaker','read','allow')",[old.tenant_id,seller]);
+  const saved=await ok(maker,'POST','/named-credentials',{name:'VendorMail',label:'Vendor mail',protocol:'HTTPS',baseUrl:'https://mail.example.org/',authType:'None',headerName:''});
+  await ok(maker,'PUT','/metadata/flows/send_vendor',{apiName:'send_vendor',label:'Send vendor',flowType:'Autolaunched Flow',status:'Active',appApiName:'shoptill',
+   elements:[{id:1,type:'Start',label:'Start',config:{}},{id:2,type:'HTTP Callout',label:'Send',config:{namedCredentialId:(saved.credential??saved).id,method:'POST',path:'send',body:'{}'}},{id:3,type:'End',label:'End',config:{}}],
+   connectors:[{id:'c1',from:1,to:2,kind:'normal'},{id:'c2',from:2,to:3,kind:'normal'}],resources:[],startConfig:{},tests:[]});
   // List: nothing ticked, and still complete.
   const found=await ok(maker,'GET','/platform/apps/shoptill/publish');
   assert.deepEqual(found.included,{pages:['till_home','till_pay','till_reports'],templates:['till_receipt'],missingTemplates:[]});
-  await ok(maker,'POST','/platform/apps/shoptill/publish',{description:'Till for shops'});
+  await ok(maker,'POST','/platform/apps/shoptill/publish',{description:'Till for shops',permissionSets:['TillSeller'],objects:['TillItem'],objectConfigurations:['TillItem']});
   assert.equal(await store(maker).then(row=>row?.Installed__c),true,'the publisher sees its own app, once');
   assert.equal((await ok(maker,'GET','/metadata/apps')).apps.filter((row:Body)=>row.apiName==='shoptill').length,1);
   assert.equal((await store(shopA))?.Installed__c,false);
@@ -108,6 +126,14 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
   for(const shop of [shopA,shopB]){
    const result=await install(shop);
    assert.equal(result.publishWarning,undefined);
+   // Nothing to set up first: an empty connection is added, not connected until the shop fills it in.
+   assert.deepEqual(result.flowWarnings,[]);assert.deepEqual(result.needsKeys,['HTTP callout "VendorMail"']);
+   const empty=(await db.query<{secret:unknown;base_url:string}>("SELECT c.secret_ciphertext AS secret,c.base_url FROM md_named_credentials c JOIN md_tenants t ON t.id=c.tenant_id WHERE t.slug=$1 AND c.name='VendorMail'",[shop===shopA?'shopa':'shopb'])).rows;
+   assert.deepEqual(empty,[{secret:null,base_url:'https://not-set-up.invalid/'}]);
+   assert.equal((await ok(shop,'GET','/metadata/flows/send_vendor')).flow.status,'Active');
+   assert.equal((await ok(shop,'GET','/metadata/objects/TillItem')).object.fields.some((field:Body)=>field.apiName==='Price'),true);
+   const set=(await ok(shop,'GET','/metadata/permissions')).permissionSets.find((row:Body)=>row.apiName==='TillSeller');
+   assert.equal(set.objectPermissions.TillItem.read,true);assert.deepEqual(Object.keys(set.appPermissions).filter(name=>set.appPermissions[name]),['shoptill']);
    const version=await live(shop);
    assert.equal(version?.version,1);
    assert.deepEqual((version?.pageList as Body[]).map(row=>row.apiName).sort(),['till_home','till_pay','till_reports']);

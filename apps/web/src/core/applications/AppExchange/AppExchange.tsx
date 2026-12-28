@@ -116,7 +116,7 @@ export default function AppExchange(props: Props) {
       const connectors = value?.installedConnectors ?? [];
       const keys = [...connectors, ...(value?.needsKeys ?? []).filter((name) => !connectors.includes(name))];
       if (connectors.length) parts.push('Also installed ' + connectors.join(', ') + '.');
-      if (keys.length) parts.push('Enter the keys for ' + keys.join(', ') + ' in App Exchange to turn those features on.');
+      if (keys.length) parts.push('Enter the keys for ' + keys.join(', ') + ' to turn those features on: connectors in App Exchange, HTTP callouts in Setup → Named Credentials.');
       if (warnings.length) parts.push('Some flows stayed inactive: ' + warnings.join('; '));
       if (value?.publishWarning) parts.push('It is not live yet. Open it in App Studio and publish it: ' + value.publishWarning);
       if (parts.length) setNotice(app.Name + ' installed. ' + parts.join(' '));
@@ -298,7 +298,7 @@ export default function AppExchange(props: Props) {
                 (details.LicenceStatus__c !== 'ACTIVE' && !props.canManageLicences)}
                 onClick={() => void action(details,details.LicenceStatus__c === 'ACTIVE' ? 'install' : 'grant-install')}>
                 {busy ? 'Installing…' : details.LicenceStatus__c === 'ACTIVE'
-                  ? (plan?.packaged && plan.prerequisites?.some((item) => item.status === 'will-install') ? 'Install both' : 'Confirm install')
+                  ? (plan?.packaged && plan.prerequisites?.some((item) => item.kind === 'connector' && item.status === 'will-install') ? 'Install both' : 'Confirm install')
                   : props.canManageLicences ? 'Grant licence & install' : 'Licence required'} <ArrowRight size={14}/></button>}
         </div>
       </section>

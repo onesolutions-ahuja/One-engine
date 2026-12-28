@@ -34,7 +34,9 @@ type PackageSelection={apiName:string;label:string;version:number;type:'Managed'
 type PortableProfile={id:string;apiName:string};
 /** credentialAliases: package credential name → this tenant's name for the same
  * connector (set by app install from connector bindings). */
-export type InstallOptions={credentialAliases?:Readonly<Record<string,string>>};
+export type InstallOptions={credentialAliases?:Readonly<Record<string,string>>;
+ /** The caller writes the permission sets itself, with installPermissionSets(), once the app is in. */
+ permissionSetsLater?:boolean};
 const credentialAlias=(options:InstallOptions,name:string)=>
  options.credentialAliases&&Object.hasOwn(options.credentialAliases,name)?options.credentialAliases[name]:name;
 export type MetadataPackage={
@@ -223,7 +225,7 @@ function validatePackage(raw:unknown):MetadataPackage{
   if(typeof item.apiName!=='string'||!apiNamePattern.test(item.apiName)
    ||typeof item.label!=='string'||!item.label.trim()||item.label.length>120
    ||['OneEngine','PlatformDeveloper','TenantDeveloper'].includes(item.apiName)||Object.hasOwn(item,'id')
-   ||typeof item.systemPermissions!=='object'||Array.isArray(item.systemPermissions)
+   ||!Array.isArray(item.systemPermissions)
    ||!Array.isArray(item.advancedRules))
    throw Error('Invalid package permission set');
  }
@@ -580,6 +582,8 @@ export class MetadataPackageService{
   const currentConfigurations=new Map<string,ObjectConfiguration>();
   for(const config of pkg.contents.objectConfigurations??[]){
    if(!this.objectManager)throw Error('Object Manager metadata packaging is unavailable');
+   // An Object this very package brings has nothing here to compare with yet.
+   if(!existingObjects.has(config.apiName))continue;
    const [configuration,object]=await Promise.all([
     this.objectManager.load(tenant,user,config.apiName),this.definitions.get(tenant,config.apiName)
    ]);
@@ -598,10 +602,9 @@ export class MetadataPackageService{
    const recordTypeNames=new Set(config.recordTypes.map(recordType=>String(
     (recordType as Record<string,unknown>).developerName??'')));
    for(const assignment of config.pageLayoutAssignments as Array<Record<string,unknown>>){
-    if(typeof assignment.profileApiName!=='string'||!profileNames.has(assignment.profileApiName))
-     conflicts.push({type:'object-config',apiName:config.apiName,
-      reason:'A page layout assignment references a profile missing from the destination tenant'});
-    else if(typeof assignment.pageLayoutLabel!=='string'||!layoutLabels.has(assignment.pageLayoutLabel)
+    // A profile only the publisher has: nobody here can hold it, so its layout choice is left out.
+    if(typeof assignment.profileApiName==='string'&&!profileNames.has(assignment.profileApiName))continue;
+    if(typeof assignment.pageLayoutLabel!=='string'||!layoutLabels.has(assignment.pageLayoutLabel)
      ||typeof assignment.recordTypeDeveloperName!=='string'
      ||!recordTypeNames.has(assignment.recordTypeDeveloperName))
      conflicts.push({type:'object-config',apiName:config.apiName,
@@ -676,6 +679,38 @@ export class MetadataPackageService{
  private async writeGrant(tenant:string,user:string,resource:string,
   action:'create'|'manage'|'read'){
   await this.rbac.require(tenant,user,resource,action);
+ }
+ /**
+  * The package's permission sets, after its app, Objects and fields are in this tenant: a set names
+  * them. What this tenant does not have (another app, a field left out) is dropped from the set.
+  */
+ async installPermissionSets(tenant:string,user:string,pkg:MetadataPackage,reused:ReadonlyArray<{type:string;apiName:string}>){
+  const mine=new Set(reused.filter(item=>item.type==='permission-set').map(item=>item.apiName));
+  const incoming=(pkg.contents.permissionSets??[]).filter(item=>!mine.has(item.apiName));
+  if(!incoming.length)return;
+  if(!this.rbacAdministration)throw Error('RBAC metadata packaging is unavailable');
+  const {rows:[known]}=await this.db.query<{objects:string[];fields:string[];types:string[];apps:string[]}>(`SELECT
+   ARRAY(SELECT api_name FROM md_object_definitions WHERE tenant_id=$1) AS objects,
+   ARRAY(SELECT object_api||'.'||api_name FROM md_field_definitions WHERE tenant_id=$1) AS fields,
+   ARRAY(SELECT object_api||'.'||record_type_id FROM md_object_record_types WHERE tenant_id=$1) AS types,
+   ARRAY(SELECT COALESCE(m.api_name,a.api_name) FROM md_apps a JOIN md_app_installations i ON i.app_id=a.id AND i.tenant_id=$1
+    LEFT JOIN md_tenant_app_metadata m ON m.tenant_id=$1 AND m.app_id=a.id) AS apps`,[tenant]);
+  const only=(value:unknown,names:string[])=>{
+   const allowed=new Set(names);
+   return Object.fromEntries(Object.entries((value??{}) as Record<string,unknown>).filter(([name])=>allowed.has(name)));
+  };
+  const state=await this.rbacAdministration.describe(tenant,user);
+  const permissionSets=[...state.permissionSets];
+  for(const set of incoming){
+   const index=permissionSets.findIndex(item=>item.apiName===set.apiName);
+   const next={...(index>=0?permissionSets[index]:{}),...set,id:index>=0?permissionSets[index].id:randomUUID(),
+    objectPermissions:only(set.objectPermissions,known.objects),fieldPermissions:only(set.fieldPermissions,known.fields),
+    recordTypePermissions:only(set.recordTypePermissions,known.types),appPermissions:only(set.appPermissions,known.apps),
+    tabPermissions:only(set.tabPermissions,known.objects),recordDataScopes:only(set.recordDataScopes,known.objects)
+   } as unknown as typeof permissionSets[number];
+   if(index>=0)permissionSets[index]=next;else permissionSets.push(next);
+  }
+  await this.rbacAdministration.save(tenant,user,{...state,permissionSets});
  }
  async install(tenant:string,user:string,raw:unknown,options:InstallOptions={}){
   const pkg=validatePackage(raw);
@@ -820,7 +855,8 @@ export class MetadataPackageService{
       const pageLayoutId=layoutByLabel.get(String(assignment.pageLayoutLabel));
       return profileId&&recordTypeId&&pageLayoutId?[{profileId,recordTypeId,pageLayoutId}]:[];
      });
-     if(assignments.length!==config.pageLayoutAssignments.length)
+     if(assignments.length!==(config.pageLayoutAssignments as Array<Record<string,unknown>>)
+      .filter(assignment=>profileByApi.has(String(assignment.profileApiName))).length)
       throw Error('Object configuration contains an unresolved page layout assignment: '+config.apiName);
      if(layouts.length)await definitions.replaceLayouts(tenant,config.apiName,{
       pageLayouts:layouts,pageLayoutAssignments:assignments,recordTypes
@@ -840,7 +876,7 @@ export class MetadataPackageService{
       ...(existingFlow?{versionNumber:existingFlow.versionNumber}:{}),
      });
     }
-    if(pkg.contents.permissionSets?.length){
+    if(pkg.contents.permissionSets?.length&&!options.permissionSetsLater){
      if(!this.rbacAdministration)throw Error('RBAC metadata packaging is unavailable');
      const state=await this.rbacAdministration.describe(tenant,user);
      const permissionSets=[...state.permissionSets];

@@ -334,13 +334,13 @@ export class AppPublishingService{
     LEFT JOIN md_connector_app_credentials b ON b.tenant_id=$1 AND b.app_id=a.id
     WHERE a.api_name=ANY($2::text[]) AND a.enabled=true AND a.tenant_owner_id IS NULL`,
     [actor.tenant_id,connectors.map(item=>item.appApi)]),
-   this.db.query<{name:string}>(`SELECT name FROM md_named_credentials
-    WHERE tenant_id=$1 AND enabled=true`,[actor.tenant_id]),
+   this.db.query<{name:string;enabled:boolean}>(`SELECT name,enabled FROM md_named_credentials
+    WHERE tenant_id=$1`,[actor.tenant_id]),
    connectors.length?this.rbac.allowed(actor.tenant_id,actor.user_id,'Licence','manage'):Promise.resolve(false)
   ]);
   type AppRow={api_name:string;installed:boolean;licensed:boolean;credential_name:string|null};
   const byApp=new Map<string,AppRow>((apps as AppRow[]).map((row:AppRow)=>[row.api_name,row]));
-  const existing=new Set((credentials as Array<{name:string}>).map((row:{name:string})=>connectionKey(row.name)).filter(Boolean));
+  const existing=new Map(credentials.map(row=>[connectionKey(row.name),row]));
   const aliases:Record<string,string>={};
   const rows:Row[]=items.map(item=>{
    if(item.kind==='connector'){
@@ -372,15 +372,20 @@ export class AppPublishingService{
    }
    const key=connectionKey(item.name);
    const label='HTTP callout "'+item.name+'"';
-   if(snapshot.customConnected.includes(key))return {kind:'callout',label,name:item.name,optional:item.optional,
-    credentialNames:[item.name],status:'connected',blocking:false,message:label+' is connected.'};
-   if(existing.has(key))return {kind:'callout',label,name:item.name,optional:item.optional,
-    credentialNames:[item.name],status:'needs-keys',blocking:false,message:label+' exists. Enter its keys to use it.'};
-   const required=!item.optional||item.usedByFlows;
-   return {kind:'callout',label,name:item.name,optional:!required,credentialNames:[item.name],
-    status:required?'missing':'optional-missing',blocking:required,
-    message:required?'Create '+label+' (your own API connection) before installing this app.'
-     :label+' is not set up. Optional: the matching features stay hidden until you create it.'};
+   const own=existing.get(key);
+   // The tenant may have written the name in other capitals.
+   if(own?.enabled&&own.name!==item.name)aliases[item.name]=own.name;
+   const row={kind:'callout' as const,label,name:item.name,credentialNames:[item.name]};
+   if(snapshot.customConnected.includes(key))return {...row,optional:item.optional,status:'connected',blocking:false,
+    message:label+' is connected.'};
+   if(own?.enabled)return {...row,optional:item.optional,status:'needs-keys',blocking:false,
+    message:label+' exists. Enter its keys to use it.'};
+   if(item.optional&&!item.usedByFlows)return {...row,optional:true,status:'optional-missing',blocking:false,
+    message:label+' is not set up. Optional: the matching features stay hidden until you create it.'};
+   if(own)return {...row,optional:false,status:'missing',blocking:true,message:'Switch on '+label+' before installing this app.'};
+   // A flow or page names a connection that must exist: an empty one is added, for the tenant to fill in.
+   return {...row,optional:false,status:'will-install',blocking:false,
+    message:'Adds '+label+' without an address or keys. Enter your own afterwards in Setup → Named Credentials.'};
   });
   return {items:rows,aliases};
  }
@@ -452,10 +457,17 @@ export class AppPublishingService{
    const blocking=prerequisites.items.filter(item=>item.blocking);
    if(blocking.length)throw new Error(blocking.map(item=>item.message).join(' '));
    const pending=prerequisites.items.filter(item=>item.status==='will-install');
-   if(pending.length&&!options.installPrerequisites)
-    throw new Error('Install '+pending.map(item=>item.label).join(', ')+' first, or confirm installing it with this app.');
+   const connectors=pending.filter(item=>item.kind==='connector');
+   if(connectors.length&&!options.installPrerequisites)
+    throw new Error('Install '+connectors.map(item=>item.label).join(', ')+' first, or confirm installing it with this app.');
    for(const item of pending){
-    if(!item.appApi)continue;
+    if(!item.appApi){
+     // No address and no key: it counts as not connected, and calls nothing, until the tenant fills it in.
+     await this.db.query(`INSERT INTO md_named_credentials(tenant_id,name,label,protocol,base_url,auth_type,header_name,enabled)
+      VALUES($1,$2,$2,'HTTPS','https://not-set-up.invalid/','Bearer','',true) ON CONFLICT(tenant_id,name) DO NOTHING`,
+      [actor.tenant_id,item.name]);
+     continue;
+    }
     if(!item.licensed){
      await this.rbac.require(actor.tenant_id,actor.user_id,'Licence','manage');
      await this.db.query(`INSERT INTO md_app_entitlements(tenant_id,app_id,active,expires_at)
@@ -472,11 +484,13 @@ export class AppPublishingService{
    let result:Record<string,unknown>|null=null;
    if(!(await this.packageCurrent(actor.tenant_id,pkg)))
     result=await this.packages.install(actor.tenant_id,actor.user_id,pkg,
-     {credentialAliases:prerequisites.aliases}) as unknown as Record<string,unknown>;
+     {credentialAliases:prerequisites.aliases,permissionSetsLater:true}) as unknown as Record<string,unknown>;
    // App field seeder: missing Objects / fields are created, existing ones left as they are.
    const required=parseRequiredObjects(found.required_fields);
    const seeded=await ensureAppRequiredFields(this.definitions,actor.tenant_id,required);
    await this.apps.install(actor.tenant_id,appApi,seed,actor.user_id);
+   if(result)await this.packages.installPermissionSets(actor.tenant_id,actor.user_id,pkg,
+    (result.reused??[]) as Array<{type:string;apiName:string}>);
    // Locked while the app is installed; uninstall removes the locks.
    await lockAppRequiredFields(this.db,actor.tenant_id,found.app_id,required);
    // Keep a home page the tenant already chose; otherwise use the publisher's.
@@ -503,7 +517,7 @@ export class AppPublishingService{
      [actor.tenant_id,found.app_id])).rows.map(row=>row.api_name),found.home_pages[0]?.pageApi??'');
    return {packaged:true,version:found.version,reused:result?.reused??[],
     addedFields:[...new Set([...(result?.addedFields as string[]??[]),...seeded.addedFields])],flowWarnings,
-    installedConnectors:pending.map(item=>item.label),
+    installedConnectors:connectors.map(item=>item.label),
     needsKeys:prerequisites.items.filter(item=>item.status==='needs-keys').map(item=>item.label)};
   });
   // Live straight away, like any version published in App Studio. A design problem never undoes

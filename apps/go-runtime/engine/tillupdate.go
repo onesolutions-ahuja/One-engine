@@ -365,7 +365,7 @@ func (till *tillSync) update(ctx context.Context) error {
 			continue
 		}
 		dir := filepath.Join(appsDir, app.AppID, "versions", strconv.FormatInt(app.Version, 10))
-		if err := till.download(ctx, app, dir, filepath.Join(appsDir, app.AppID, "versions", strconv.FormatInt(current, 10))); err != nil {
+		if err := till.download(ctx, app, current == 0, dir, filepath.Join(appsDir, app.AppID, "versions", strconv.FormatInt(current, 10))); err != nil {
 			keep(err)
 			continue
 		}
@@ -392,7 +392,7 @@ func (till *tillSync) update(ctx context.Context) error {
 	}
 	till.stateMu.Lock()
 	till.waitingVersions = waiting
-	till.state.NewVersions = waiting
+	till.state.NewVersions, till.state.Getting = waiting, 0
 	till.stateMu.Unlock()
 	if switched && till.reload != nil {
 		keep(till.reload())
@@ -485,7 +485,7 @@ func writeCurrentPointer(appsDir, appID string, version int64) error {
 // download: the version's files into dir. A file the old version has with
 // the same checksum is copied from it; the rest come from the platform.
 // The folder appears only when complete.
-func (till *tillSync) download(ctx context.Context, app tillAppVersion, dir, old string) error {
+func (till *tillSync) download(ctx context.Context, app tillAppVersion, first bool, dir, old string) error {
 	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err == nil {
 		return nil
 	}
@@ -493,30 +493,73 @@ func (till *tillSync) download(ctx context.Context, app tillAppVersion, dir, old
 	if err := os.MkdirAll(part, 0o755); err != nil {
 		return err
 	}
-	for _, file := range app.Files {
-		if !filepath.IsLocal(filepath.FromSlash(file.Path)) {
-			return fmt.Errorf("version %d: bad file name %q", app.Version, file.Path)
-		}
-		target := filepath.Join(part, filepath.FromSlash(file.Path))
-		if sum, _, err := fileSHA256(target); err == nil && sum == file.SHA256 {
-			continue // from an earlier try
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		from := filepath.Join(old, filepath.FromSlash(file.Path))
-		if sum, _, err := fileSHA256(from); err == nil && sum == file.SHA256 {
-			if err := copyFile(from, target); err != nil {
-				return err
+	// An app is about a thousand small files: one after the other, each with its
+	// trip to the platform, a new till waited for minutes.
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	var (
+		group    sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+		done     int
+	)
+	files := make(chan tillAppFile)
+	for range tillDownloadsAtOnce {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			for file := range files {
+				err := till.downloadFile(ctx, app, file, part, old)
+				mu.Lock()
+				if err != nil && firstErr == nil {
+					firstErr = err
+					stop()
+				}
+				done++
+				if first {
+					till.stateMu.Lock()
+					till.state.Getting = max(1, done*100/len(app.Files))
+					till.stateMu.Unlock()
+				}
+				mu.Unlock()
 			}
-			continue
+		}()
+	}
+	for _, file := range app.Files {
+		if ctx.Err() != nil {
+			break
 		}
-		body := map[string]any{"appId": app.AppID, "version": app.Version, "path": file.Path}
-		if err := till.fetchFile(ctx, body, target, file.SHA256); err != nil {
-			return err
-		}
+		files <- file
+	}
+	close(files)
+	group.Wait()
+	if firstErr == nil {
+		firstErr = ctx.Err()
+	}
+	if firstErr != nil {
+		return firstErr
 	}
 	return renameFile(part, dir)
+}
+
+const tillDownloadsAtOnce = 8
+
+func (till *tillSync) downloadFile(ctx context.Context, app tillAppVersion, file tillAppFile, part, old string) error {
+	if !filepath.IsLocal(filepath.FromSlash(file.Path)) {
+		return fmt.Errorf("version %d: bad file name %q", app.Version, file.Path)
+	}
+	target := filepath.Join(part, filepath.FromSlash(file.Path))
+	if sum, _, err := fileSHA256(target); err == nil && sum == file.SHA256 {
+		return nil // from an earlier try
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	from := filepath.Join(old, filepath.FromSlash(file.Path))
+	if sum, _, err := fileSHA256(from); err == nil && sum == file.SHA256 {
+		return copyFile(from, target)
+	}
+	return till.fetchFile(ctx, map[string]any{"appId": app.AppID, "version": app.Version, "path": file.Path}, target, file.SHA256)
 }
 
 func copyFile(from, to string) error {

@@ -141,3 +141,29 @@ jobs:
         env:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5488/postgres
         run: node --import tsx --test --test-concurrency=1 test/tillSync.test.ts
+
+  # What passed all of the above is what unesolutions.co.uk/download gives (apps/server app-download-routes.ts).
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [deb, windows, windows-sales]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: till-app-release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: quidtill-*
+          path: apps
+      - name: Put them on the download page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mv apps/quidtill-deb/*.deb quidtill.deb
+          mv apps/quidtill-windows/Quidtill-Setup.exe .
+          title="Till app 1.0.${{ github.run_number }}"
+          words="The newest till app that passed its checks. People download it at https://unesolutions.co.uk/download"
+          gh release view till-app >/dev/null 2>&1 || gh release create till-app --target "$GITHUB_SHA" --title "$title" --notes "$words" --latest=false
+          gh release upload till-app quidtill.deb Quidtill-Setup.exe --clobber
+          gh release edit till-app --title "$title" --notes "$words"

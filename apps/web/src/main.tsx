@@ -30,6 +30,7 @@ window.addEventListener('vite:preloadError', (event: Event) => {
 const MailWebmail = lazy(() => import('./core/mail/MailWebmail'));
 // /display: a paired screen (customer display...) with no sign-in until a till pairs it.
 const PairedScreenStart = lazy(() => import('./core/authentication/PairedScreen/PairedScreenStart'));
+const DownloadPage = lazy(() => import('./core/public/DownloadPage/DownloadPage'));
 const GuestStart = lazy(() => import('./core/authentication/GuestAccess/GuestStart'));
 
 const Workspace = lazy(async () => {
@@ -150,6 +151,7 @@ const isMarketingHome = !workspaceDevelopmentRoot && (pathname === '/' || pathna
 const isPrivacyRoute = pathname === '/privacy' || pathname === '/privacy/' || pathname === '/privacy-policy' || pathname === '/privacy-policy/';
 const isDisplayRoute = pathname === '/display' || pathname === '/display/';
 const isGuestRoute = /^\/guest\/[^/]+\/?$/.test(pathname);
+const isDownloadRoute = /^\/downloads?(\/[a-z]+)?\/?$/.test(pathname);
 const isTermsRoute = pathname === '/terms' || pathname === '/terms/' || pathname === '/terms-of-service' || pathname === '/terms-of-service/';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -160,6 +162,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         ? <Suspense fallback={<WorkspaceLoadingFallback />}><PairedScreenStart /></Suspense>
       : isGuestRoute
         ? <Suspense fallback={<WorkspaceLoadingFallback />}><GuestStart /></Suspense>
+      : isDownloadRoute
+        ? <Suspense fallback={null}><DownloadPage /></Suspense>
       : isPrivacyRoute
         ? <PrivacyPolicyPage />
         : isTermsRoute

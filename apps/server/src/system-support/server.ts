@@ -107,6 +107,7 @@ import {sendActionCommunication} from './action-formula-communication-service.js
 import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScript} from '../api/PageScriptController.js';
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
 import {registerPublishGoRoutes} from './publish-go-routes.js';
+import {appDownloads,registerAppDownloadOwnerRoutes,registerAppDownloadPublicRoutes} from './app-download-routes.js';
 import {registerAppReportRoutes} from './app-reports.js';
 import {AppSignInService} from './app-sign-in-service.js';
 import {registerAppSignInPublicRoutes,registerAppSignInSignedInRoutes,type AppSignInRouteDeps} from './app-sign-in-routes.js';
@@ -821,6 +822,8 @@ export function createSystemServer(db:SqlPersistence) {
       return tillPins.verify(actor.tenant_id,id,pin,actor.user_id);
     }};
   registerPageScriptPublicRoute(app,pageScriptDeps);
+  const downloads=appDownloads();
+  registerAppDownloadPublicRoutes(app,downloads);
   // A build's own files are opened by the BROWSER at their address (/api/apps/APP/standalone/
   // <hash>/index.html): a navigation cannot carry the API's bearer token, and the refresh cookie
   // is scoped to /api/auth. The address carries the build's content hash, so only a published
@@ -867,6 +870,7 @@ export function createSystemServer(db:SqlPersistence) {
   registerPageScriptRoutes(app,pageScriptDeps);
   registerAppCodeModuleRoutes(app,{db,rbac});
   registerPublishGoRoutes(app,{db,rbac,live:{pages,apps,db}});
+  registerAppDownloadOwnerRoutes(app,downloads,platformTenants);
   registerAppReportRoutes(app,{db,rbac,records,definitions});
   registerAppSignInSignedInRoutes(app,appSignInDeps);
   registerAppDomainSignedInRoutes(app,appDomains);

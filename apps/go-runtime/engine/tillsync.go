@@ -156,7 +156,7 @@ func (server *Server) tillRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/go/till-pair/start", server.handleTillPairStart)
 	mux.HandleFunc("POST /api/go/till-pair/poll", server.handleTillPairPoll)
 	mux.HandleFunc("POST /api/go/till-sync/pair", server.requireSession(server.handleTillPair))
-	if server.pairing != nil {
+	if server.pairing != nil || server.till != nil { // linked, it still says what the till waits for
 		mux.HandleFunc("GET /till-pair", server.handleTillPairPage)
 	}
 	if server.pairing != nil || server.till != nil {

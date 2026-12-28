@@ -499,6 +499,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal(JSON.parse(readFileSync(keyFile,'utf8')).app,'TILL');
    assert.equal((await pair(boss,shown.code)).status,400); // used
    const linked=await start(names[4]!,env);
+   assert.match(await (await fetch(linked.base+'/till-pair')).text(),/Getting the app/); // what the window shows until the app is there
    await until('it is a till with the shop',async()=>{const now=await (await fetch(linked.base+'/api/go/till-sync/status')).json() as Any;return now.paired&&now.ready&&now.app==='TILL';},120_000);
    // Linked, the till has its own device key: the app never asks which till it is.
    assert.equal((await values(db.pool as never,'NamedDevice',fourth))?.DeviceId,'till-app-'+fourth);

@@ -1,4 +1,4 @@
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import type {SqlPersistence,SqlExecutor} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import {checkDnsTxtProof,dnsProofFailureMessage,type DnsTxtProofResult} from './dns-txt-proof.js';
@@ -34,6 +34,23 @@ ALTER TABLE md_app_domains ADD COLUMN IF NOT EXISTS cloudflare_hostname_id text;
 ALTER TABLE md_app_domains ADD COLUMN IF NOT EXISTS cloudflare_status text;
 ALTER TABLE md_app_domains ADD COLUMN IF NOT EXISTS cloudflare_ssl_status text;
 `;
+
+/** What this server answers for a saved domain at /api/auth/app-domain/check. */
+export const appDomainCheckValue=(domain:string,token:string)=>
+ createHash('sha256').update(domain+'\n'+token).digest('hex');
+/**
+ * The domain already comes to this server over https (its own Cloudflare zone or a direct
+ * record): then no custom hostname is needed. Asked only after the TXT proof passed; the
+ * certificate must be valid, no redirect is followed and the answer is only compared.
+ */
+export async function appDomainReachesUs(domain:string,expected:string,fetchFn:typeof fetch=fetch):Promise<boolean>{
+ try{
+  const response=await fetchFn('https://'+domain+'/api/auth/app-domain/check',
+   {redirect:'error',signal:AbortSignal.timeout(10000),headers:{Accept:'application/json'}});
+  if(!response.ok)return false;
+  return ((await response.json()) as {check?:unknown}).check===expected;
+ }catch{return false;}
+}
 
 export class AppDomainError extends Error{
  constructor(readonly status:number,message:string){super(message);}
@@ -101,7 +118,9 @@ export class AppDomainService{
   /** Called after any change so host caches (CORS) forget stale answers at once. */
   private readonly onChange:()=>void=()=>{},
   /** Cloudflare for SaaS client; undefined = from env, null = not set up (fail safe). */
-  private readonly cloudflare:CloudflareHostnames|null|undefined=undefined){}
+  private readonly cloudflare:CloudflareHostnames|null|undefined=undefined,
+  /** Injectable for tests; production opens the domain over https. */
+  private readonly reachesUs:(domain:string,expected:string)=>Promise<boolean>=appDomainReachesUs){}
 
  private checkApp(app:string){if(!isAppApiName(app))throw new AppDomainError(400,'Invalid app');}
  /** Only a user who can manage this app may see or change its domain (the token is shown). */
@@ -198,7 +217,8 @@ export class AppDomainService{
   */
  private async healVerified(tenantId:string,app:string,row:AppDomainRow):Promise<AppDomainRow>{
   const cf=this.cf();
-  if(!cf||!row.verified_at)return row;
+  // 'direct': verified without a custom hostname, so there is none to look for.
+  if(!cf||!row.verified_at||row.cloudflare_status==='direct')return row;
   if(row.cloudflare_hostname_id){
    try{const host=await cf.get(row.cloudflare_hostname_id);
     if(host.hostname.toLowerCase()===row.domain)return row;}
@@ -328,6 +348,17 @@ export class AppDomainService{
    const proof=await this.dnsProof(name,appDomainTxtValue(row.verification_token));
    if(proof.status!=='match')throw new AppDomainError(422,dnsProofFailureMessage(proof,name,row.domain));
   }
+  if(!this.cf()&&await this.reachesUs(row.domain,appDomainCheckValue(row.domain,row.verification_token))){
+   // Guarded by domain and token: a domain saved during the check is never marked verified.
+   const {rows}=await this.db.query<{domain:string}>(
+    `UPDATE md_app_domains SET verified_at=now(),cloudflare_status='direct',updated_at=now()
+     WHERE tenant_id=$1 AND app_api=$2 AND domain=$3 AND verification_token=$4 RETURNING domain`,
+    [actor.tenant_id,app,row.domain,row.verification_token]);
+   this.onChange();
+   return this.shape(app,await this.rowFor(actor.tenant_id,app),
+    rows[0]?'Verified. Your app now opens on your domain automatically. Nothing else to upload.'
+     :'Saved, but the domain changed while we checked. Press Verify again.');
+  }
   const problem=await this.ensureCloudflare(actor.tenant_id,app,row);
   const fresh=await this.rowFor(actor.tenant_id,app);
   const cf=this.cf();
@@ -370,6 +401,14 @@ export class AppDomainService{
   return this.shape(app,rows[0]?null:await this.rowFor(actor.tenant_id,app));
  }
 
+ /** The check value of a saved domain (verified or not), or null. Says nothing about whose it is. */
+ async checkForHost(host:string|undefined):Promise<string|null>{
+  const clean=hostNameOf(host);
+  if(!clean||clean===this.platformHost())return null;
+  const {rows}=await this.db.query<{domain:string;verification_token:string}>(
+   'SELECT domain,verification_token FROM md_app_domains WHERE domain=$1',[clean]);
+  return rows[0]?appDomainCheckValue(rows[0].domain,rows[0].verification_token):null;
+ }
  /** The verified app domain for a host, or null. Unverified domains never resolve. */
  async verifiedForHost(host:string|undefined):Promise<VerifiedAppDomain|null>{
   const clean=hostNameOf(host);

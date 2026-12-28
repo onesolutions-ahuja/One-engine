@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {AppDomainService,AppDomainError,normalizeAppDomain,hostNameOf,
- appDomainTxtName,appDomainTxtValue,APP_DOMAIN_PENDING_LIMIT} from '../src/system-support/app-domain-service.js';
+ appDomainReachesUs,appDomainTxtName,appDomainTxtValue,APP_DOMAIN_PENDING_LIMIT} from '../src/system-support/app-domain-service.js';
 import {CloudflareCustomHostnames,CloudflareError,cloudflareHostnameGone,
  type CloudflareHostnames,type CloudflareHostname} from '../src/system-support/cloudflare-custom-hostnames.js';
 
@@ -75,6 +75,9 @@ function fakeDb(){
     created_at:new Date(),cloudflare_hostname_id:null,cloudflare_status:null,cloudflare_ssl_status:null};
    if(old>=0)rows[old]=row;else rows.push(row);
    return {rows:[]};}
+  if(s.includes("cloudflare_status='direct'")){
+   const row=rows.find(r=>r.tenant_id===args[0]&&r.app_api===args[1]&&r.domain===args[2]&&r.verification_token===args[3]);
+   if(!row)return {rows:[]};row.verified_at=new Date();row.cloudflare_status='direct';return {rows:[{domain:row.domain}]};}
   if(s.startsWith('UPDATE md_app_domains SET verified_at=now()')){
    const row=rows.find(r=>r.tenant_id===args[0]&&r.app_api===args[1]&&r.domain===args[2]
     &&r.cloudflare_status==='active'&&r.cloudflare_ssl_status==='active');
@@ -239,7 +242,7 @@ test('cloudflare: hard cap refuses the next hostname, nothing created',async()=>
 test('cloudflare: env missing fails safe, domain saves pending and never lives',async()=>{
  const db=fakeDb();
  const service=new AppDomainService(db as never,rbacFor('owner:App:Till:manage') as never,
-  async()=>true,()=>'unesolutions.co.uk',async()=>({status:'match'}),()=>{},null);
+  async()=>true,()=>'unesolutions.co.uk',async()=>({status:'match'}),()=>{},null,async()=>false);
  const owner={tenant_id:'tenant-a',user_id:'owner'};
  const saved=await service.save(owner,'Till',{domain:'abc.com'});
  assert.equal(saved.status,'pending');assert.equal(saved.liveStatus,'not-set-up');
@@ -371,4 +374,36 @@ test('dialog host label: .co.uk root is @, subdomain keeps one label',()=>{
  assert.equal(label('abc.com'),'@');
  assert.equal(label('app.abc.com'),'app');
  assert.equal(label('www.abc.com'),'www');
+});
+
+test('no platform Cloudflare: a domain that already reaches this server goes live, and stays live',async()=>{
+ const db=fakeDb();const asked:string[][]=[];let reaches=false,proof:'match'|'missing'='missing';
+ const build=(cf:CloudflareHostnames|null)=>new AppDomainService(db as never,rbacFor('owner:App:Till:manage') as never,
+  async()=>true,()=>'unesolutions.co.uk',async()=>({status:proof}),()=>{},cf,
+  async(domain,expected)=>{asked.push([domain,expected]);return reaches;});
+ const service=build(null),owner={tenant_id:'tenant-a',user_id:'owner'};
+ await service.save(owner,'Till',{domain:'abc.com',allowAllTenants:true});
+ // No TXT proof: the domain is not even opened.
+ reaches=true;await assert.rejects(()=>service.verify(owner,'Till'));assert.equal(asked.length,0);
+ proof='match';reaches=false;
+ assert.equal((await service.verify(owner,'Till')).status,'pending');
+ assert.equal(await service.verifiedForHost('abc.com'),null);
+ // What Verify expects is what this server answers on that domain, and only there.
+ assert.deepEqual(asked[0],['abc.com',await service.checkForHost('abc.com')]);
+ assert.equal(await service.checkForHost('other.com'),null);
+ reaches=true;
+ assert.equal((await service.verify(owner,'Till')).liveStatus,'live');
+ assert.equal((await service.verifiedForHost('abc.com'))?.allowAllTenants,true);
+ // Setting Cloudflare up later does not take the domain down.
+ assert.equal((await build(fakeCloudflare()).verify(owner,'Till')).liveStatus,'live');
+});
+
+test('reaching check: only the exact answer over https counts',async()=>{
+ const answer=(body:unknown,status=200)=>(async(url:string,init:RequestInit)=>{
+  assert.equal(url,'https://abc.com/api/auth/app-domain/check');assert.equal(init.redirect,'error');
+  return new Response(JSON.stringify(body),{status});}) as unknown as typeof fetch;
+ assert.equal(await appDomainReachesUs('abc.com','x',answer({check:'x'})),true);
+ assert.equal(await appDomainReachesUs('abc.com','x',answer({check:'y'})),false);
+ assert.equal(await appDomainReachesUs('abc.com','x',answer({check:'x'},404)),false);
+ assert.equal(await appDomainReachesUs('abc.com','x',(async()=>{throw Error('down');}) as never),false);
 });

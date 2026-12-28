@@ -386,3 +386,5 @@ html:has(.auth-screen), body:has(.auth-screen), #root:has(.auth-screen) {
  .auth-screen--standalone .auth-card > .auth-product-heading,
  .auth-screen--standalone .auth-card > p {display:none}
 }
+
+.auth-screen--standalone .auth-product-logo{display:block;width:210px;max-width:70%;height:auto;margin:0 0 24px}

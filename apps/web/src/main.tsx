@@ -2,6 +2,7 @@ import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import './core/workspace/WorkspaceTheme/design-system.css';
 import MarketingSite, { PrivacyPolicyPage, TermsAccessPage } from './core/public/MarketingSite/MarketingSite';
+import { isQuidtillHost, showQuidtillIcon } from './core/public/QuidtillSite/quidtillHost';
 import { UneBrandLogo } from './core/branding/UneBrandLogo';
 import './core/workspace/WorkspaceTheme/bootSplash.css';
 import { registerUniversalShell } from './core/workspace/Bootstrap/universalShell';
@@ -31,6 +32,8 @@ const MailWebmail = lazy(() => import('./core/mail/MailWebmail'));
 // /display: a paired screen (customer display...) with no sign-in until a till pairs it.
 const PairedScreenStart = lazy(() => import('./core/authentication/PairedScreen/PairedScreenStart'));
 const DownloadPage = lazy(() => import('./core/public/DownloadPage/DownloadPage'));
+// quidtill.co.uk: the till's own website. /quidtill-website shows it on any address.
+const QuidtillSite = lazy(() => import('./core/public/QuidtillSite/QuidtillSite'));
 const GuestStart = lazy(() => import('./core/authentication/GuestAccess/GuestStart'));
 
 const Workspace = lazy(async () => {
@@ -148,6 +151,8 @@ const pathname = basePath && window.location.pathname.startsWith(basePath + '/')
 // The public marketing homepage remains the production default.
 const workspaceDevelopmentRoot = import.meta.env.DEV && Boolean(import.meta.env.VITE_API_BASE_URL);
 const isMarketingHome = !workspaceDevelopmentRoot && (pathname === '/' || pathname === '/index.html' || (Boolean(basePath) && window.location.pathname === basePath));
+const isQuidtillSite = /^\/quidtill-website\/?$/.test(pathname) || (isMarketingHome && isQuidtillHost());
+if (isQuidtillSite || isQuidtillHost()) showQuidtillIcon();
 const isPrivacyRoute = pathname === '/privacy' || pathname === '/privacy/' || pathname === '/privacy-policy' || pathname === '/privacy-policy/';
 const isDisplayRoute = pathname === '/display' || pathname === '/display/';
 const isGuestRoute = /^\/guest\/[^/]+\/?$/.test(pathname);
@@ -168,6 +173,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         ? <PrivacyPolicyPage />
         : isTermsRoute
         ? <TermsAccessPage />
+        : isQuidtillSite
+        ? <Suspense fallback={null}><QuidtillSite /></Suspense>
         : isMarketingHome
         ? <MarketingSite />
         : <WorkspaceFailureBoundary><Suspense fallback={<WorkspaceLoadingFallback />}><Workspace /></Suspense></WorkspaceFailureBoundary>}

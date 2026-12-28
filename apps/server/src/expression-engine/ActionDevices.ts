@@ -2,7 +2,8 @@
  * chosen in the app settings, never a hidden default).
  * Runs in the browser. USB, Serial and Bluetooth use the browser's device APIs (Chrome/Edge,
  * permission given once in Setup → Named Devices). Network printers use Star CloudPRNT: the job
- * is queued on our server and the printer collects it. Commands: Print, Open (cash drawer), Cut. */
+ * is queued on our server and the printer collects it. Commands: Print, Open (cash drawer), Cut.
+ * DEVICE("This device", "Settings") opens the settings of the till app the page runs in. */
 type Request=<T>(path:string,init?:{method:string;body?:string})=>Promise<T>;
 export type Device={Name?:string;DeviceType?:string;Connection?:string;DeviceId?:string;Address?:string;IsDefault?:boolean;Active?:boolean;BaudRate?:string|number};
 /** Common serial (COM) printer speeds. 9600 when not set (the old default). */
@@ -183,8 +184,16 @@ async function sendBluetooth(address:string,bytes:Uint8Array){
  throw Error('No writable printer service found on this Bluetooth device');
 }
 
+/** Wi-Fi, printers, updates...: each till app (Windows, Linux) has its own window for them and opens
+ * it at this address, so a page never needs to know the system. A browser has none. */
+function openDeviceSettings(){
+ const page=globalThis as unknown as {__tillRemote?:unknown;open(url:string):unknown};
+ if(typeof page.__tillRemote!=='function')throw Error('Device settings open in the till app only, not in a browser');
+ page.open('/till-device');
+}
 export async function runDeviceCommand(request:Request,chosen:unknown,command:unknown,text:unknown):Promise<{Device:string;Connection:string}>{
- if(typeof command!=='string'||!COMMANDS.includes(command.toUpperCase()))throw Error('DEVICE command must be Print, Open or Cut');
+ if(typeof command==='string'&&command.toUpperCase()==='SETTINGS'){openDeviceSettings();return {Device:'This device',Connection:''};}
+ if(typeof command!=='string'||!COMMANDS.includes(command.toUpperCase()))throw Error('DEVICE command must be Print, Open, Cut or Settings');
  const body=text===undefined||text===null?'':String(text);
  if(body.length>20000)throw Error('DEVICE text is limited to 20,000 characters');
  const device=await findNamedDevice(request,chosen);

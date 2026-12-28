@@ -139,7 +139,7 @@ export const FORMULA_DICTIONARY:Readonly<Record<string,FormulaEntry>>=Object.fre
  EXITLOOP:action(0,0,'EXITLOOP(): leave the loop it is in (Exit For / Exit Do in code)'),
  EXITSUB:action(0,0,'EXITSUB(): stop the action here (Exit Sub in code)'),
  LOOP:action(3,3,'LOOP(times, AS(i), step): run the step that many times (at most 500); i.Index is 1, 2, 3...'),
- DEVICE:action(2,3,'DEVICE(device, command, [text]): sends Print, Open or Cut to a Named Device (its Id or name, e.g. the printer or drawer chosen in your app settings); runs on this device after the save'),
+ DEVICE:action(2,3,'DEVICE(device, command, [text]): sends Print, Open or Cut to a Named Device (its Id or name, e.g. the printer or drawer chosen in your app settings). DEVICE("This device", "Settings") opens the settings of the till app the page runs in; runs on this device after the save'),
  REPEAT:action(2,4,'REPEAT(step, until, [everySeconds], [maxTimes]): server; waits at most 55 seconds in all'),
  AS:action(1,1,'AS(name): name the result of GETRECORD/CREATERECORD/FOREACH')
 });

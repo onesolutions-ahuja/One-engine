@@ -67,7 +67,7 @@ export function createLoginView(logoUrl: string) {
       window.addEventListener('popstate',sync);
       return ()=>window.removeEventListener('popstate',sync);
     },[]);
-    useEffect(()=>{document.title=recovering?'Recover your password | Une Solutions':'Sign in | Une Solutions';},[recovering]);
+    useEffect(()=>{document.title=(recovering?'Recover your password | ':'Sign in | ')+(branding?.label??'Une Solutions');},[recovering,branding?.label]);
     const openRecovery=()=>{
       const url=new URL(window.location.href);url.searchParams.set('recover','1');
       window.history.pushState(null,'',url.pathname+url.search+url.hash);

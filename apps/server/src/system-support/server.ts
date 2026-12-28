@@ -112,6 +112,7 @@ import {registerAppReportRoutes} from './app-reports.js';
 import {AppSignInService} from './app-sign-in-service.js';
 import {registerAppSignInPublicRoutes,registerAppSignInSignedInRoutes,type AppSignInRouteDeps} from './app-sign-in-routes.js';
 import {AppDomainService} from './app-domain-service.js';
+import {registerQuidtillQuoteRoute} from './quidtill-quote-routes.js';
 import {registerAppDomainPublicRoutes,registerAppDomainSignedInRoutes,requestHost} from './app-domain-routes.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
 import {latestStandalone,madeByThisConverter,parseStandaloneAssetPath,rebuildStandalone,refreshStandaloneFromFolder,standaloneAssetPath,standaloneByKey,standaloneChunk} from '../page-compiler/standalone/standaloneStore.js';
@@ -242,6 +243,16 @@ const refererOrigin=(req:Request)=>{
   const referer=req.get('referer');
   try{return referer?new URL(referer).origin:undefined;}catch{return undefined;}
 };
+type SignInAppDomain={tenant_id:string;app_api:string;allow_all_tenants:boolean};
+/** The verified app domain a sign-in comes from, if any. */
+async function signInAppDomain(db:SqlPersistence,host:string|undefined):Promise<SignInAppDomain|undefined>{
+  if(!host||host===platformWebHost())return undefined;
+  try{
+    const {rows}=await db.query<SignInAppDomain>(
+      'SELECT tenant_id,app_api,allow_all_tenants FROM md_app_domains WHERE domain=$1 AND verified_at IS NOT NULL',[host]);
+    return rows[0];
+  }catch(error){if((error as {code?:string}).code==='42P01')return undefined;throw error;}
+}
 async function resolveTenant(db:SqlPersistence,req:Request,tenantSlug?:unknown,email?:unknown) {
   // Explicit tenant selection must never override the tenant owning the browser origin.
   // Browsers omit Origin on same-origin GET requests; fall back to the Referer's origin.
@@ -252,7 +263,17 @@ async function resolveTenant(db:SqlPersistence,req:Request,tenantSlug?:unknown,e
     const {rows}=await db.query<{tenant_id:string}>(
       'SELECT tenant_id FROM md_tenant_domains WHERE domain=$1',[host]);
     originTenant=rows[0]?.tenant_id;
-    if(!originTenant) return undefined;
+    if(!originTenant){
+      // An app's own domain (Publish on domain): the owner tenant, or with "Allow all tenants"
+      // the tenant of this email. Every other host stays refused.
+      const domain=await signInAppDomain(db,host);
+      if(!domain)return undefined;
+      if(!domain.allow_all_tenants)originTenant=domain.tenant_id;
+      else if(tenantSlug===undefined){
+        const candidates=await platformEmailTenants(db,email);
+        return candidates.includes(domain.tenant_id)?domain.tenant_id:candidates[0]??domain.tenant_id;
+      }
+    }
     if(host===platformWebHost()&&tenantSlug===undefined){
       const candidates=await platformEmailTenants(db,email);
       // One account for this email: that tenant. Several: keep the origin tenant
@@ -486,6 +507,9 @@ export function createSystemServer(db:SqlPersistence) {
     res.json({status:'ok',persistence:'sql',release:oracleRelease});
   }));
   // Landing routing is returned with the authenticated session, not fetched after rendering Setup.
+  /** On an app's own domain everybody lands in that app, whatever their default app is. */
+  const landingFor=async(req:Request,tenantId:string,userId:string)=>
+    (await signInAppDomain(db,requestHost(req)))?.app_api??await landingPreference(tenantId,userId);
   const landingPreference=async(tenantId:string,userId:string)=>{
     const {rows}=await db.query<{landing_app_api:string;reports_to_user_id:string|null}>(
       'SELECT landing_app_api FROM md_users WHERE tenant_id=$1 AND id=$2 AND enabled=true',
@@ -561,7 +585,8 @@ export function createSystemServer(db:SqlPersistence) {
     }
     let tenantId=await resolveTenant(db,req,tenantSlug,email);
     if(!tenantId) {res.status(401).json({error:'Invalid credentials or tenant domain'});return;}
-    if(tenantSlug===undefined&&isPlatformHost(req)){
+    const appDomain=await signInAppDomain(db,requestHost(req));
+    if(tenantSlug===undefined&&(isPlatformHost(req)||appDomain?.allow_all_tenants)){
       // The same email can exist in several tenants: sign in to the one whose
       // password matches (checked without side effects; the chosen tenant then
       // records success/failure and lockout as usual).
@@ -590,7 +615,7 @@ export function createSystemServer(db:SqlPersistence) {
       const tillDeviceKey=tillDevice?await tillDevices.enroll(tenantId,userId,false):undefined;
       res.setHeader('Set-Cookie',`${tokenCookie}=${session.refreshToken}; ${cookieOptions(req)}`);
       if(req.query.landing==='1')res.setHeader('Cache-Control','no-store');
-      res.json({access_token:session.accessToken,expires_in:session.expiresIn,...(tillDeviceKey?{till_device:tillDeviceKey}:{}),landingAppApi:await landingPreference(tenantId,userId),...(req.query.landing==='1'?await landingBootstrap(tenantId,userId):{})});
+      res.json({access_token:session.accessToken,expires_in:session.expiresIn,...(tillDeviceKey?{till_device:tillDeviceKey}:{}),landingAppApi:appDomain?.app_api??await landingPreference(tenantId,userId),...(req.query.landing==='1'?await landingBootstrap(tenantId,userId):{})});
     } catch(error) {
       // Distinguish rejected credentials from SQL/session failures. A successful
       // password check followed by a failed database write must not become 401.
@@ -609,7 +634,7 @@ export function createSystemServer(db:SqlPersistence) {
       if(req.query.landing==='1')res.setHeader('Cache-Control','no-store');
       const actor={tenant_id:session.tenant_id,user_id:session.user_id};
       const [landingAppApi,bootPage,landing,appRuntime]=await Promise.all([
-        landingPreference(session.tenant_id,session.user_id),
+        landingFor(req,session.tenant_id,session.user_id),
         req.query.page?bootPageAnswer(actor,req.query.page):undefined,
         req.query.landing==='1'?landingBootstrap(session.tenant_id,session.user_id):undefined,
         // A published app page opens with its app's runtime metadata in this same answer.
@@ -651,7 +676,7 @@ export function createSystemServer(db:SqlPersistence) {
     const tillDeviceKey=req.body?.tillDevice===true&&await tillPins.has(actor.tenant_id,actor.user_id)
       ?await tillDevices.enroll(actor.tenant_id,actor.user_id,true):undefined;
     if(req.query.landing==='1')res.setHeader('Cache-Control','no-store');
-    res.json({access_token:session.accessToken,expires_in:session.expiresIn,...(tillDeviceKey?{till_device:tillDeviceKey}:{}),landingAppApi:await landingPreference(actor.tenant_id,actor.user_id),...(req.query.landing==='1'?await landingBootstrap(actor.tenant_id,actor.user_id):{})});
+    res.json({access_token:session.accessToken,expires_in:session.expiresIn,...(tillDeviceKey?{till_device:tillDeviceKey}:{}),landingAppApi:await landingFor(req,actor.tenant_id,actor.user_id),...(req.query.landing==='1'?await landingBootstrap(actor.tenant_id,actor.user_id):{})});
   }));
   // Shared till: a saved device key + that person's PIN gives that person their own session.
   app.post('/api/auth/till-device/unlock',route(async(req,res)=>{
@@ -660,7 +685,7 @@ export function createSystemServer(db:SqlPersistence) {
       const session=await tillDevices.unlock(req.body?.key,req.body?.pin,{ip:req.ip});
       res.setHeader('Set-Cookie',`${tokenCookie}=${session.refreshToken}; ${cookieOptions(req)}`);
       const actor=await auth.authenticate(session.accessToken);
-      res.json({access_token:session.accessToken,expires_in:session.expiresIn,landingAppApi:await landingPreference(actor.tenant_id,actor.user_id)});
+      res.json({access_token:session.accessToken,expires_in:session.expiresIn,landingAppApi:await landingFor(req,actor.tenant_id,actor.user_id)});
     }catch(error){
       const message=error instanceof Error?error.message:'';
       if(message==='Wrong PIN')res.status(401).json({error:'Wrong PIN'});
@@ -804,6 +829,8 @@ export function createSystemServer(db:SqlPersistence) {
   registerConnectedPublicRoutes(app,connected);
   // Provider webhooks are public: each becomes an IncomingWebhook record for Flows and formulas.
   registerInboundWebhookRoutes(app,db,records);
+  // The quote form on quidtill.co.uk: public, sent as an email to the enquiry mailbox.
+  registerQuidtillQuoteRoute(app);
   // Star CloudPRNT network printers poll here for receipts queued by DEVICE(...).
   registerCloudPrntPublicRoutes(app,db);
   // Compiled page scripts: the script fetch carries a one-time ticket instead of a bearer token.

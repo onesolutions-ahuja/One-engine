@@ -79,7 +79,7 @@ jobs:
       - name: App sign-in (expiry, refresh, revoke, landing) PostgreSQL tests
         env:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test
-        run: node --import tsx --test apps/server/test/appSignIn.test.ts
+        run: node --import tsx --test apps/server/test/appSignIn.test.ts apps/server/test/appDomainSignIn.test.ts
       - name: One login per till, real server (PostgreSQL)
         env:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test

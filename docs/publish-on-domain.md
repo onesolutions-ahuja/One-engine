@@ -53,6 +53,21 @@ and `/api` for any tenant Host (`scripts/oracle/ensure-app-domain-vhost.sh`).
 Until step 5 is done the feature fails safe: domains save as pending with a
 plain "not live yet" message and never go live; nothing else breaks.
 
+## Without the Cloudflare key: a domain that already comes to us
+
+When `CLOUDFLARE_API_TOKEN` is not set, **Verify** still makes a domain live if both are true:
+the TXT proof passes, and `https://<domain>/api/auth/app-domain/check` is answered by this server
+with a valid certificate. For our own domains: add the domain as its own (free) zone in our
+Cloudflare account, SSL mode **Full**, with a **proxied** record `@` (and `www`) to the Oracle server.
+No custom hostname, token or payment information is needed.
+
+## quidtill.co.uk
+
+`/` is the Quidtill website (`apps/web/src/core/public/QuidtillSite`), `/login` the till's sign-in
+for every tenant; everybody lands in the Quidtill app. The website can be seen on any address at
+`/quidtill-website`. Its quote form is emailed to `QUIDTILL_ENQUIRY_EMAIL`
+(default `enquiry@quidtill.co.uk`).
+
 ## What the tenant sets (only DNS)
 
 The popup gives step-by-step values. In short:

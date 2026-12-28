@@ -30,6 +30,13 @@ export function requestHost(req:Request):string|undefined{
 }
 
 export function registerAppDomainPublicRoutes(app:Express,service:AppDomainService){
+ // Verify opens this on the domain itself: the right answer means the domain comes to this server.
+ app.get('/api/auth/app-domain/check',route(async(req,res)=>{
+  noStore(res);
+  const check=await service.checkForHost(req.get('host'));
+  if(!check){res.status(404).json({error:'No app is published on this domain'});return;}
+  res.json({check});
+ }));
  app.get('/api/auth/app-domain',route(async(req,res)=>{
   noStore(res);
   const found=await service.verifiedForHost(requestHost(req));

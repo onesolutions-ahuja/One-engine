@@ -14,6 +14,7 @@ import { apiBase, getAccessToken, setAccessToken, setSessionUserId, forgetLandin
 import { parseAppRoute, appRoutePath } from '../Navigation/appRouting';
 import {resolveStandaloneEntry,standaloneCanonicalPath,standaloneEntryForAppId} from '../Standalone/standaloneEntries';
 import {publishedAppIdFromPath} from '../AppShell/appRuntimeMetadata';
+import {isQuidtillHost,quidtillLogin} from '../../public/QuidtillSite/quidtillHost';
 import {rememberBootAppRuntime} from '../AppShell/bootAppRuntime';
 
 
@@ -352,9 +353,9 @@ function App() {
     onUnlocked={session=>loginSuccess({kind:'login',startedAt:performance.now(),authenticatedAt:performance.now(),landingAppApi:session.landingAppApi})}/>;
   // /oauth/authorize (Metadrive / connected-app sign-in) shows the login form here and returns to the consent.
   if (authState === 'anonymous' && !standaloneEntry && window.location.pathname!=='/login' && window.location.pathname!=='/oauth/authorize' && !(tillHere&&tillMode==='email'&&tillPeople().length>0)) return <div role="status">Opening login…</div>;
-  if (authState === 'anonymous') return <Login branding={standaloneEntry??undefined} onStart={cancelRestore} onSuccess={loginSuccess}
+  if (authState === 'anonymous') return <Login branding={standaloneEntry??(isQuidtillHost()?quidtillLogin:undefined)} onStart={cancelRestore} onSuccess={loginSuccess}
     tillSignIn={tillHere} tillDefault={tillHere&&(tillPeople().length>0||lockedWithoutPin)} lockedWithoutPin={tillHere&&lockedWithoutPin} onBackToTill={tillHere&&tillPeople().length?()=>setTillMode('lock'):undefined} />;
-  if (authState === 'error') return <Login branding={standaloneEntry??undefined} error={authError} onStart={cancelRestore} onSuccess={loginSuccess} onRetry={() => { setAuthError(''); setAuthState('anonymous'); void restoreSession(); }} />;
+  if (authState === 'error') return <Login branding={standaloneEntry??(isQuidtillHost()?quidtillLogin:undefined)} error={authError} onStart={cancelRestore} onSuccess={loginSuccess} onRetry={() => { setAuthError(''); setAuthState('anonymous'); void restoreSession(); }} />;
   if(window.location.pathname==='/oauth/authorize')return <React.Suspense fallback={<div role="status">Loading consent…</div>}><LazyOAuthConsent/></React.Suspense>;
   const onLogout=()=>{
     sessionGeneration.current += 1;

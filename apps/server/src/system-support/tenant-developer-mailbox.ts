@@ -50,7 +50,10 @@ export class TenantDeveloperMailbox {
   // A pending/error reservation can only be retried after a real mail-server check.
   if(!(await this.availableForTenant(email,tenantId)))
    throw new Error('Developer mailbox already exists on the mail server; manual reconciliation required');
-  await broker('sender_approve',email);
+  // Sender approval is only needed to send outside; receiving works without it
+  // (for example when the OCI approved-sender limit is full).
+  await broker('sender_approve',email).catch(error=>
+   console.warn('Developer mailbox can receive only: sender approval failed',error));
   await this.db.query(`INSERT INTO md_mail_accounts(email,tenant_id,domain,description,status)
    VALUES($1,$2,'unesolutions.co.uk','Tenant developer mailbox','pending')
    ON CONFLICT(email) DO UPDATE SET status='pending',updated_at=now()

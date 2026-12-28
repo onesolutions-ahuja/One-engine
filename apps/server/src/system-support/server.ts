@@ -3755,7 +3755,7 @@ export function createSystemServer(db:SqlPersistence) {
     else if(err.message==='Permission denied') res.status(403).json({error:'Permission denied'});
     // The same refusal, saying what for (a field, their own permission set).
     else if(err.message.endsWith(' (Permission denied)')) res.status(403).json({error:err.message});
-    else if(err.message.startsWith('Developer mailbox provisioning failed'))res.status(502).json({error:err.message});
+    else if(err.message.startsWith('Developer mailbox provisioning failed'))res.status(503).json({error:err.message});
     else if(err.message==='App licence or entitlement unavailable')
       res.status(403).json({error:err.message});
     else if(/^(Install dependency first:|Uninstall dependent app first:|Missing app package resource:|Missing app navigation resource:|App package metadata conflict:|Unresolved app package Page Component reference:|App package Page Component dependency missing|App package Page Component property target unavailable or ambiguous|App downgrade is not allowed)/.test(err.message))

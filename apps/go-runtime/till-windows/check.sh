@@ -50,6 +50,19 @@ check "Device settings: Bluetooth" settings bluetooth .
 check "Device settings: printers" settings printers .
 check "Device settings: this till" settings about .leave
 check "another page cannot use Device settings" not curl -fsS -m 10 http://127.0.0.1:8090/till-local/time
+# The app's window covers the whole screen, the taskbar too.
+cat >"$tmp/covers.ps1" <<'P'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type 'using System;using System.Runtime.InteropServices;public class R{[StructLayout(LayoutKind.Sequential)]public struct B{public int L,T,R,D;}
+[DllImport("user32.dll")]public static extern bool GetWindowRect(IntPtr w,out B b);}'
+$b=New-Object R+B;$s=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+$w=(Get-Process Quidtill | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle
+[void][R]::GetWindowRect($w,[ref]$b)
+"window $($b.L) $($b.T) $($b.R) $($b.D), screen $($s.Width) $($s.Height)"
+if($b.L -le 0 -and $b.T -le 0 -and $b.R -ge $s.Width -and $b.D -ge $s.Height){'covers'}
+P
+covers(){ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$tmp/covers.ps1")" | tr -d '\r' | tee /dev/stderr | grep -qx covers; }
+check "the app is full screen" within 20 covers
 sleep 5; picture pairing
 check "a picture of the screen" png "$pictures/pairing.png"
 "$quidtill" status; "$quidtill" doctor
@@ -76,6 +89,7 @@ check "it does not open by itself at sign-in" is "$(reg_ 'HKLM:\SOFTWARE\Microso
 check "and the till goes on behind it" status
 "$own/QuidtillService.exe" session & # its icon
 check "its icon opens it" within 30 running Quidtill
+check "full screen again" within 20 covers
 again(){ "$own/QuidtillService.exe" session; is "$(ps_ "@(Get-Process QuidtillService | Where-Object SessionId -ne 0).Count")" 1; }
 check "a second time it only comes to the front" again
 

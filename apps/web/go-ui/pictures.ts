@@ -1,0 +1,34 @@
+/**
+ * The pictures and icons of pages built out of sight. A browser fetches and draws a hidden picture
+ * only once it is shown, so a page that was ready still opened with empty places for a moment. Here
+ * they are fetched and decoded while the page waits.
+ */
+const icons=new Map<string,HTMLImageElement>();
+/** Icons are masks (background or mask pictures in the element's own style). */
+export const iconsIn=(style:string):string[]=>[...style.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)"']+))\s*\)/g)]
+ .map(match=>match[1]??match[2]??match[3]).filter(address=>!address.startsWith('data:'));
+
+function look():void{
+ for(const image of document.querySelectorAll<HTMLImageElement>('img[loading="lazy"]')){
+  if(image.getClientRects().length||!image.getAttribute('src'))continue;
+  image.loading='eager';
+  // Drawn together with the page, not a moment after it.
+  image.decoding='sync';
+  image.decode().catch(()=>undefined);
+ }
+ for(const part of document.querySelectorAll('[style*="url("]'))for(const address of iconsIn(part.getAttribute('style')??'')){
+  if(icons.has(address)||icons.size>=300)continue;
+  const icon=new Image();
+  // As a style asks for a mask: any other way is another copy to the browser.
+  icon.crossOrigin='anonymous';
+  icon.src=address;
+  icons.set(address,icon);
+  icon.decode().catch(()=>undefined);
+ }
+}
+/** Now, and again for what is built or changed later. */
+export function readyPictures():void{
+ look();
+ const idle=typeof requestIdleCallback==='function'?requestIdleCallback:(run:()=>void)=>window.setTimeout(run,0);
+ window.setInterval(()=>{if(document.visibilityState!=='hidden')idle(look);},2_000);
+}

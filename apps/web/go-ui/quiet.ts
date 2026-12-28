@@ -9,13 +9,16 @@ export type QuietWork={run:()=>void|Promise<unknown>;
  /** This long without a tap or a key. */
  quietMs:number};
 const waiting:QuietWork[]=[];
-let timer=0,running=false,lastUsed=0;
+let timer=0,running=false,lastUsed=0,now=0;
 const START_MS=400;
 /** A piece that says when it is done never holds the others longer than this. */
 const PIECE_MS=8000;
 const next=()=>waiting.reduce((best,work)=>work.order<best.order?work:best,waiting[0]);
 const left=(work:QuietWork)=>lastUsed?work.quietMs-(Date.now()-lastUsed):0;
-const free=()=>document.visibilityState!=='hidden'&&!document.querySelector('dialog[open]');
+/** The page on screen first (cover.ts): nothing is built while it still gets its rows and pictures. */
+let held=false;
+export const holdBuilding=(hold:boolean):void=>{held=hold;};
+const free=()=>!held&&document.visibilityState!=='hidden'&&!document.querySelector('dialog[open]');
 const look=(ms:number)=>{window.clearTimeout(timer);timer=window.setTimeout(step,ms);};
 function step():void{
  if(running||!waiting.length)return;
@@ -24,7 +27,7 @@ function step():void{
  if(!ready.length||!free()){look(Math.max(150,Math.min(...waiting.map(left))));return;}
  const work=ready.includes(next())?next():ready.reduce((best,item)=>item.order<best.order?item:best);
  const idle=typeof requestIdleCallback==='function'?requestIdleCallback:(run:()=>void,_when?:unknown)=>window.setTimeout(run,0);
- running=true;
+ running=true;now=work.order;
  idle(()=>{
   // Touched meanwhile: it keeps its place.
   if(left(work)>0||!free()){running=false;look(150);return;}
@@ -39,6 +42,11 @@ function step():void{
 }
 if(typeof window!=='undefined')for(const name of ['pointerdown','keydown'])
  window.addEventListener(name,()=>{lastUsed=Date.now();},{capture:true,passive:true});
+/** The app's own pages (KeptAppPages) come first; popups and second copies come after them. */
+const PAGE_ORDER=2;
+/** Pages nobody opened yet are being built. A popup that is open stops that, so then they are not waited for. */
+export const buildingPages=():boolean=>!document.querySelector('dialog[open]')
+ &&(waiting.some(work=>work.order<=PAGE_ORDER)||running&&now<=PAGE_ORDER);
 /** Returns: not needed any more. */
 export function whenQuiet(run:QuietWork['run'],{order=5,quietMs=3000}:{order?:number;quietMs?:number}={}):()=>void{
  const work={run,order,quietMs};

@@ -14,8 +14,24 @@
     <link rel="icon" href="une-solutions-logo.webp" type="image/webp" />
     <title>App</title>
     <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <style>
+      /* Until the app is finished behind it (cover.ts). */
+      #go-cover{position:fixed;inset:0;z-index:2147483645;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;
+        background:#f4f7fb;color:#1d2b3a;font:600 34px/1.2 system-ui,'Segoe UI',sans-serif;transition:opacity .18s}
+      #go-cover.is-gone{opacity:0;pointer-events:none}
+      #go-cover i{width:180px;height:4px;border-radius:4px;overflow:hidden;background:#dbe4ef}
+      #go-cover i::after{content:'';display:block;width:40%;height:100%;border-radius:4px;background:#2b3d55;animation:go-cover 1.1s ease-in-out infinite alternate}
+      @keyframes go-cover{to{transform:translateX(150%)}}
+      @media(prefers-reduced-motion:reduce){#go-cover i::after{animation:none;width:100%}}
+    </style>
   </head>
   <body>
+    <div id="go-cover" role="status"><b></b><i aria-hidden="true"></i></div>
+    <script>
+      document.querySelector('#go-cover b').textContent=document.title;
+      // The app's own code never came: do not hide what the page says about it.
+      setTimeout(function(){var cover=document.getElementById('go-cover');if(cover)cover.remove();},20000);
+    </script>
     <div id="root"></div>
     <script type="module" src="./main.tsx"></script>
   </body>

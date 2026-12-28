@@ -1196,12 +1196,13 @@ export default function SmartRuntime(rawProperties){
  // (Show when) or disables (Disable when): fail closed. While a total is still loading,
  // Disable when keeps the component disabled (a Pay button is never live on a total that
  // is not there yet) and Show when keeps what it showed last (shown at first): no pop-in.
+ // A popup box is the other way round: over the page only once its formula says so, never while it loads.
  const live=!p.builderPreview&&!p.designMode;
  const blankFormula=v=>v===undefined||v===null||(typeof v==="string"&&!v.trim());
  const ruleResult=(key,source)=>typeof source!=="string"?{value:source}
   :fieldAllows(p,key,record)?expressionResult(source,record,p.pageState,p.objectApiName,p.formulaCollectionSources,
    p.namedCollections,undefined,p.sessionId,p.readComponent,p.objects,p.__codeLookup,p.builderPreview===true):{value:""};
- const shownBefore=React.useRef(true);
+ const shownBefore=React.useRef(p.layerPopup!==true);
  const showWhen=p.visibleFormula;
  const hiddenNow=live&&!blankFormula(showWhen)&&(()=>{
   const result=ruleResult("visibleFormula",showWhen);

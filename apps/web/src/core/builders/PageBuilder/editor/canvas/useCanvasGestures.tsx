@@ -2,7 +2,7 @@ import * as React from 'react';
 import { isCanvasLocked, snapCanvasPosition } from '../../canvasInteractions';
 import { canvasGroupKey, canvasGroupMembers, canvasGroupBounds } from '../../canvasLayerGroups';
 import { constrainCanvasRect } from '../../canvasPointerInteractions';
-import { marqueeCanvasIds, moveIntoContainer, reachableMoveArea, translateCanvasSelection } from '../../canvasSelectionInteractions';
+import { marqueeCanvasIds, movableSelection, moveIntoContainer, reachableMoveArea, translateCanvasSelection } from '../../canvasSelectionInteractions';
 import { MULTIPAGE_TYPE, openMultiPageTab } from '../../multiPageBuilder';
 import { startTransition } from 'react';
 import { useCanvasGroupGestures } from '../../useCanvasGroupGestures';
@@ -84,8 +84,7 @@ export function useCanvasGestures(
       canvasGroupMembers(page.components,component).map(item=>item.id);
     // Components inside a container move inside it (only with siblings of the same container).
     const parentId=rawLayoutParentId(component);
-    const moving=page.components.filter(item=>memberIds.includes(item.id)
-      &&item.position&&rawLayoutParentId(item)===parentId&&!isCanvasLocked(item));
+    const moving=movableSelection(page.components,memberIds,parentId);
     const area=canvasAreaOf(page.components,parentId,page,pagePreviewAreaRef.current);
     if(!moving.length||moving.some(item=>canvasGroupKey(item)&&groupEditId!==item.id
       &&canvasGroupMembers(page.components,item).some(member=>
@@ -96,8 +95,12 @@ export function useCanvasGestures(
       id:item.id,original:{...item.position!},
       element:nodes.find(node=>node.dataset.componentId===item.id)??(item.id===component.id?element:null)
     }));
-    if(members.some(item=>!item.element))return;
-    const bounds=canvasGroupBounds(moving)??{...component.position};
+    // A selected part that is not drawn (hidden) never stops the move: the drawn parts set the
+    // limits, and it is shifted by the same distance when the move is saved.
+    const drawn=members.filter(item=>item.element);
+    if(!drawn.some(item=>item.id===component.id))return;
+    const followers=members.filter(item=>!item.element).map(item=>item.id);
+    const bounds=canvasGroupBounds(moving.filter(item=>!followers.includes(item.id)))??{...component.position};
     // Never jump on the first move: a shape already (partly) outside its area may stay there.
     const limits=reachableMoveArea(area,bounds);
     event.preventDefault();event.stopPropagation();
@@ -106,7 +109,7 @@ export function useCanvasGestures(
     canvasMoveStart.current={
       id:component.id,pointerId:event.pointerId,pointerX:event.clientX,pointerY:event.clientY,
       original:{...bounds},element,x:bounds.x,y:bounds.y,
-      members:members.map(member=>({...member,element:member.element!})),
+      members:drawn.map(member=>({...member,element:member.element!})),followers,
       limits,nested:Boolean(parentId),grabX:event.clientX-grabbed.left,grabY:event.clientY-grabbed.top,
       dropTarget:undefined,dropElement:null,
       grabbedWidth:grabbed.width,grabbedHeight:grabbed.height,nodes:new Map()
@@ -117,7 +120,7 @@ export function useCanvasGestures(
       setSelectedRegion(null);setSelectedId(component.id);setSelectionIds(memberIds);
       setPageSettingsOpen(false);
     });
-    members.forEach(member=>{if(member.element)member.element.style.willChange='translate';});
+    drawn.forEach(member=>{if(member.element)member.element.style.willChange='translate';});
     // The floating toolbar fades out while moving (it would jump above/below the shape).
     document.body.dataset.canvasMoving='true';
   };
@@ -244,7 +247,10 @@ export function useCanvasGestures(
       window.requestAnimationFrame(()=>{suppressCanvasClickRef.current=false;});
       const next=translateCanvasSelection(page.components,start.members.map(item=>item.id),dx,dy,
         start.limits??{width:page.canvasWidth,height:page.canvasHeight});
-      applyPage({...page,components:next});
+      const followers=new Set(start.followers);
+      applyPage({...page,components:followers.size?next.map(item=>followers.has(item.id)&&item.position
+        ?{...item,position:{...item.position,x:Math.max(0,item.position.x+dx),y:Math.max(0,item.position.y+dy)}}
+        :item):next});
     }
   };
   // Empty-stage marquee: the transient box is DOM-only and never enters page metadata.

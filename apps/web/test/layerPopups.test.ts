@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {arrangeLayerPopups, isLayerPopup, layerPopupInDesign, layerPopupsOf, newLayerPopup, nextLayerPopupName} from '../src/core/builders/PageBuilder/layerPopups.ts';
+import {movableSelection, translateCanvasSelection} from '../src/core/builders/PageBuilder/canvasSelectionInteractions';
 
 const box = (id: string, parent: string | null, x: number, y: number, width: number, height: number, extra: Record<string, unknown> = {}) =>
   ({id, type: 'Custom:smart_container', label: id, visible: true,
@@ -44,4 +45,20 @@ test('A popup stays above components added to its tab later', () => {
   assert.equal(ids(arrangeLayerPopups(page)), 'Pages,Till,Refund,Later,p1,Other');
   const settled = arrangeLayerPopups(page);
   assert.equal(arrangeLayerPopups(settled), settled, 'nothing to change returns the same list');
+});
+
+test('moving every part of a popup is not held back by popups kept inside it', () => {
+  const at = (id: string, x: number, y: number, width: number, height: number, properties = {}) =>
+    ({id, type: 'Custom:smart_label', label: id, visible: true, position: {x, y, width, height},
+      properties: {layoutParentId: 'lock', ...properties}}) as unknown as PageComponentMetadata;
+  const items = [
+    at('title', 144, 36, 480, 52), at('keys', 130, 192, 508, 460),
+    // A popup inside the popup: centred by itself, not drawn while closed.
+    at('inner', 10, 0, 605, 946, {layerPopup: true})
+  ];
+  const ids = ['title', 'keys', 'inner'];
+  assert.deepEqual(movableSelection(items, ids, 'lock').map(item => item.id), ['title', 'keys']);
+  assert.deepEqual(movableSelection(items, ['inner'], 'lock').map(item => item.id), ['inner']);
+  const moved = translateCanvasSelection(items, ids, -33, 20, {width: 702, height: 946});
+  assert.deepEqual(moved.map(item => [item.position!.x, item.position!.y]), [[111, 56], [97, 212], [10, 0]]);
 });

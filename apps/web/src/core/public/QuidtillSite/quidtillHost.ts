@@ -1,6 +1,8 @@
 /** Quidtill's own domain: its website at /, and the till's sign-in at /login for every tenant. */
 export const isQuidtillHost = (host = window.location.hostname) => /^(www\.)?quidtill\.co\.uk$/i.test(host);
 
+/** A picture or video of the website (public/quidtill/site). */
+export const quidtillFile = (name: string) => `${import.meta.env.BASE_URL}quidtill/site/${name}`;
 export const quidtillLogo = `${import.meta.env.BASE_URL}quidtill/logo.webp`;
 export const quidtillIcon = `${import.meta.env.BASE_URL}quidtill/icon-64.png`;
 

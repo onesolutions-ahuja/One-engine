@@ -68,6 +68,9 @@ for every tenant; everybody lands in the Quidtill app. The website can be seen o
 `/quidtill-website`. Its quote form is emailed to `QUIDTILL_ENQUIRY_EMAIL`
 (default `enquiry@quidtill.co.uk`).
 
+Our own domains are also named in `scripts/oracle/ensure-app-domain-vhost.sh` (`own_domains`): on the
+server another vhost is the default for unknown hosts and answers 404 for them.
+
 ## What the tenant sets (only DNS)
 
 The popup gives step-by-step values. In short:

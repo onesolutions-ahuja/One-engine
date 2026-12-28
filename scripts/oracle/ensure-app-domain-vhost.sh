@@ -47,6 +47,9 @@ other_default() {
   grep -RqsE "listen[^;]*[: ]$1([ ;]|$)[^;]*default_server" \
     --exclude=metadrive-app-domains "$sites_enabled/" 2>/dev/null
 }
+# Our own product domains are named, so they reach the app even while another
+# vhost is the default for unknown hosts (an exact name wins over the default).
+own_domains=" quidtill.co.uk www.quidtill.co.uk"
 blocked=""
 http_default=" default_server"
 if other_default 80; then http_default=""; blocked="80"; fi
@@ -72,7 +75,7 @@ server {
     listen 80$http_default;
     listen [::]:80$http_default;
 $https_block
-    server_name _;
+    server_name _$own_domains;
     root $root_dir;
     index index.html;
     location ^~ /api/ {

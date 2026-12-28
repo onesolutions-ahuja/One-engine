@@ -15,14 +15,14 @@ const line=(value:unknown,max:number)=>typeof value==='string'
 export function quoteEmail(input:unknown):{subject:string;body:string}{
  const form=(input&&typeof input==='object'&&!Array.isArray(input)?input:{}) as Record<string,unknown>;
  const name=line(form.name,100),business=line(form.business,120),email=line(form.email,254);
- const phone=line(form.phone,40),plan=line(form.plan,60),tills=line(form.tills,20);
+ const phone=line(form.phone,40),plan=line(form.plan,60),tills=line(form.tills,20),device=line(form.device,60);
  const message=typeof form.message==='string'
   ?form.message.replace(/\r\n?/g,'\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g,' ').trim().slice(0,3000):'';
  if(!name)throw new QuoteError('Enter your name.');
  if(!emailPattern.test(email))throw new QuoteError('Enter a valid email address.');
  return {subject:'Quidtill quote: '+(business||name),
   body:['New quote request from quidtill.co.uk','','Name: '+name,'Business: '+(business||'-'),'Email: '+email,
-   'Phone: '+(phone||'-'),'Plan: '+(plan||'-'),'Tills: '+(tills||'-'),'','Message:',message||'-','',
+   'Phone: '+(phone||'-'),'Device: '+(device||'-'),'Plan: '+(plan||'-'),'Tills: '+(tills||'-'),'','Message:',message||'-','',
    'Reply to '+email+' (this email itself is sent by the website).'].join('\n')};
 }
 

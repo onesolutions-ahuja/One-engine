@@ -3,5 +3,7 @@
  * is a later import, so no file of the UI runs before the one it needs is done.
  */
 import './address';
+import {startCover} from './cover';
 
+startCover();
 void import('./requests').then(()=>import('../src/main'));

@@ -8,6 +8,7 @@
 import {goApp} from './address';
 import {codeCall} from './pageCode';
 import {startAppLock,whileSaving} from './appLock';
+import {onItsWay} from './cover';
 
 export const GO='/api/go/ui';
 const MAIN='/api';
@@ -89,7 +90,7 @@ window.fetch=(input,init)=>{
  const address=typeof input==='string'?input:input instanceof URL?input.href:'';
  const url=address?new URL(address,window.location.origin):null;
  if(!url||url.origin!==window.location.origin||!url.pathname.startsWith(GO+'/'))return plain(input,init);
- const path=url.pathname.slice(GO.length),answer=route(path,url.search,init);
+ const path=url.pathname.slice(GO.length),answer=onItsWay(path,route(path,url.search,init));
  return /\/(?:page-code\/execute|flows\/[^/]+\/execute|next|device-job)$/.test(path)?whileSaving(answer):answer;
 };
 startAppLock(async()=>{

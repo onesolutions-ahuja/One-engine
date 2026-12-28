@@ -37,21 +37,28 @@ const stamp = () => {
   return hash.digest('hex');
 };
 const started = stamp();
-// A small handle in the middle of the top edge opens Device settings (Wi-Fi, printer,
-// brightness...): Linux itself is closed to the shop. It says so when someone sees the screen.
+// Device settings (Wi-Fi, printer, updates...) open with the app's own gear button. Nothing of ours
+// is on the screen, except while someone is connected from afar: then it says so in the middle of
+// the top edge. An app without a gear is never stuck: holding that same place for two seconds opens
+// them too (Linux itself is closed to the shop).
 const handle = `(() => {
   if (window.__tillRemote) return;
   const tab = document.createElement('button');
   tab.type = 'button'; tab.setAttribute('data-till-handle', '');
+  const open = () => window.open('/till-device');
   const draw = (seen) => {
     tab.textContent = seen ? 'Remote help is connected' : '';
     tab.setAttribute('aria-label', seen ? 'Remote help is connected. Device settings' : 'Device settings');
+    tab.tabIndex = seen ? 0 : -1;
     tab.style.cssText = 'position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:2147483646;margin:0;border:0;border-radius:0 0 10px 10px;' +
-      'touch-action:manipulation;cursor:pointer;' + (seen ? 'padding:4px 18px;background:#b45309;color:#fff;font:600 14px system-ui,sans-serif' :
-      'padding:0;width:120px;height:14px;background:linear-gradient(#6b7280,#6b7280) center 4px/64px 5px no-repeat;opacity:.55');
+      'touch-action:manipulation;' + (seen ? 'cursor:pointer;padding:4px 18px;background:#b45309;color:#fff;font:600 14px system-ui,sans-serif' :
+      'cursor:default;padding:0;width:120px;height:10px;background:transparent;outline:none');
   };
-  tab.addEventListener('click', () => window.open('/till-device'));
-  let last = false; draw(false);
+  let last = false, held = 0; draw(false);
+  tab.addEventListener('click', () => { if (last) open(); });
+  tab.addEventListener('contextmenu', (event) => event.preventDefault());
+  tab.addEventListener('pointerdown', () => { clearTimeout(held); held = setTimeout(open, 2000); });
+  for (const name of ['pointerup', 'pointerleave', 'pointercancel']) tab.addEventListener(name, () => clearTimeout(held));
   window.__tillRemote = (seen) => { if (seen !== last) { last = seen; draw(seen); } if (!tab.isConnected && document.body) document.body.appendChild(tab); };
   window.__tillRemote(false);
 })()`;

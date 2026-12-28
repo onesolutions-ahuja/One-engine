@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { apiBase } from '../../authentication/Client/authClient';
 import { loadDownloads, type System } from '../DownloadPage/downloads';
+import { quidtillIcon, quidtillLogo } from './quidtillHost';
 import './quidtillSite.css';
 
 const base = import.meta.env.BASE_URL;
@@ -143,7 +144,7 @@ export default function QuidtillSite() {
   return <div className="qt" id="top">
     <a className="qt-skip" href="#main">Skip to content</a>
     <header className="qt-head"><div className="qt-wrap">
-      <a className="qt-logo" href="#top" aria-label="Quidtill home"><span aria-hidden="true">£</span>Quidtill</a>
+      <a className="qt-logo" href="#top" aria-label="Quidtill home"><img src={quidtillLogo} alt="" width={640} height={210} /></a>
       <nav aria-label="Main"><a href="#features">Features</a><a href="#devices">Devices</a><a href="#plans">Plans</a></nav>
       <div className="qt-head-do"><a href={loginHref}>Log in</a><a className="qt-button" href="#quote">Get a quote</a></div>
     </div></header>
@@ -177,7 +178,7 @@ export default function QuidtillSite() {
         <QuoteForm plan={plan} setPlan={setPlan} />
       </div></section>
     </main>
-    <footer className="qt-foot"><div className="qt-wrap"><span>© {new Date().getFullYear()} Quidtill, by UNE Solutions</span>
+    <footer className="qt-foot"><div className="qt-wrap"><span className="qt-foot-name"><img src={quidtillIcon} alt="" width={64} height={64} />© {new Date().getFullYear()} Quidtill, by UNE Solutions</span>
       <nav aria-label="Footer"><a href={loginHref}>Log in</a><a href={`${base}download`}>Download</a><a href={`${base}privacy`}>Privacy</a><a href={`${base}terms`}>Terms</a></nav></div></footer>
   </div>;
 }

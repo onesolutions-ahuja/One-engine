@@ -25,7 +25,7 @@ type EntryTiming = { kind: 'login' | 'restore'; startedAt: number; authenticated
 type LoginResult={till_device?:TillPerson;access_token?:string;landing?:LandingBootstrap;landingAppApi?:string;mfa_required?:boolean;challenge_token?:string;setup_secret?:string;enrollment_required?:boolean};
 let federationCompletion:Promise<LoginResult|undefined>|undefined;
 
-export type ProductLoginBrand = { label: string; eyebrow: string; tagline: string; accent: string; signInDescription: string };
+export type ProductLoginBrand = { label: string; eyebrow: string; tagline: string; accent: string; signInDescription: string; logo?: string };
 
 export function createLoginView(logoUrl: string) {
   function Login({ error, onStart, onSuccess, onRetry, branding, tillSignIn=false, tillDefault=false, lockedWithoutPin=false, onBackToTill }: {
@@ -166,7 +166,8 @@ export function createLoginView(logoUrl: string) {
           setMessage('Correct the highlighted fields to continue.');
           if(document.activeElement!==input)input.focus();
         }}>
-        {branding && <div className="auth-product-identity"><div className="auth-product-monogram" aria-hidden="true">{branding.label.slice(0,1)}</div><div><div className="eyebrow">{branding.eyebrow}</div><h1>{branding.label}</h1></div></div>}
+        {branding?.logo && <img className="auth-product-logo" src={branding.logo} alt={branding.label} />}
+        {branding && !branding.logo && <div className="auth-product-identity"><div className="auth-product-monogram" aria-hidden="true">{branding.label.slice(0,1)}</div><div><div className="eyebrow">{branding.eyebrow}</div><h1>{branding.label}</h1></div></div>}
         {!branding && <UneBrandLogo className="auth-brand-logo" src={logoUrl} />}
         {!branding && <div className="eyebrow">UNEENGINE WORKSPACE</div>}
         {branding ? <><h2 className="auth-product-heading">Welcome back</h2><p>{branding.signInDescription}</p></> : <><h1>Welcome back</h1><p>{mailAdminLogin?'Sign in to Mail Administration.':"Sign in to manage your organization’s metadata and workflows."}</p></>}

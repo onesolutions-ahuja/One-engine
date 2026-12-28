@@ -2,7 +2,7 @@ import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import './core/workspace/WorkspaceTheme/design-system.css';
 import MarketingSite, { PrivacyPolicyPage, TermsAccessPage } from './core/public/MarketingSite/MarketingSite';
-import { isQuidtillHost } from './core/public/QuidtillSite/quidtillHost';
+import { isQuidtillHost, showQuidtillIcon } from './core/public/QuidtillSite/quidtillHost';
 import { UneBrandLogo } from './core/branding/UneBrandLogo';
 import './core/workspace/WorkspaceTheme/bootSplash.css';
 import { registerUniversalShell } from './core/workspace/Bootstrap/universalShell';
@@ -152,6 +152,7 @@ const pathname = basePath && window.location.pathname.startsWith(basePath + '/')
 const workspaceDevelopmentRoot = import.meta.env.DEV && Boolean(import.meta.env.VITE_API_BASE_URL);
 const isMarketingHome = !workspaceDevelopmentRoot && (pathname === '/' || pathname === '/index.html' || (Boolean(basePath) && window.location.pathname === basePath));
 const isQuidtillSite = /^\/quidtill-website\/?$/.test(pathname) || (isMarketingHome && isQuidtillHost());
+if (isQuidtillSite || isQuidtillHost()) showQuidtillIcon();
 const isPrivacyRoute = pathname === '/privacy' || pathname === '/privacy/' || pathname === '/privacy-policy' || pathname === '/privacy-policy/';
 const isDisplayRoute = pathname === '/display' || pathname === '/display/';
 const isGuestRoute = /^\/guest\/[^/]+\/?$/.test(pathname);

@@ -13,6 +13,7 @@ import {smartIconPaint} from "../smart_icon/iconPaint.js";
  *  - Tab alignment / size / shape: Segmented is a compact macOS-style control (centred by
  *    default); Stretch keeps the old full-width bar.
  *  - Change event: runs with the tapped page key, e.g. @ThisPage.PayTab.Value = @Value.
+ *  - @ThisPage.<MultiPage>.Value: the key of the open tab.
  *  - Tab icons: each page's "Tab icon" (pageIcon); Tab icon colour / Selected tab icon colour
  *    on the MultiPage (blank: grey, and blue on the open tab).
  *  - SCREEN(page, MultiPage, n) opens tab n (the tab's id: data-page-requested on that page).
@@ -50,6 +51,13 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
  React.useLayoutEffect(()=>{if(again!==lastAgain.current){lastAgain.current=again;setPicked(requested?requested.key:null);}},[again]);
  const selected=builder?shown.find(page=>page.selected)?.key:undefined;
  const open=activePage(shown,{picked,active:formulaActive,selected});
+ // @ThisPage.<MultiPage>.Value is the page key of the open tab, however it was opened (a tap, SCREEN, the
+ // page opened again), like Value of a VBA MultiPage. "select" only keeps the value: Change is for a tap.
+ // Before the browser paints, so a menu bar that shows where you are is right in the same picture.
+ const openKey=open?.key,live=!builder&&!p.previewOnly&&typeof p.onAction==="function";
+ React.useLayoutEffect(()=>{
+  if(live&&openKey!==undefined)void Promise.resolve(p.onAction({event:"select",value:openKey})).catch(()=>{});
+ },[live,openKey]);
  const visited=React.useRef(new Set());
  if(open)visited.current.add(open.key);
  // An app published with Publish GO: its other tabs are built out of sight when nobody uses the

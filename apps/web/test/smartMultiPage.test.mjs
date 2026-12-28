@@ -174,3 +174,20 @@ test('MultiPage tabs show each tab icon; the open tab uses the selected icon col
  assert.match(String(smartIconPaint('spinner','#000').animation),/smart-spin/);
  assert.equal(smartIconPaint('check','#000').animation,undefined);
 });
+test('the open tab is the MultiPage value, however it was opened; the designer keeps none',async()=>{
+ const fs=await import('node:fs');const vm=await import('node:vm');const React=(await import('react')).default;
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const {buildBundledComponent}=await import('../../../scripts/component-catalog.mjs');
+ const descriptor=JSON.parse(fs.readFileSync(new URL('../src/component-libraries/smart_multipage/component.json',import.meta.url),'utf8'));
+ const built=await buildBundledComponent(descriptor);
+ // Drawn as text, effects do not run: run them here.
+ const sandbox={React:{...React,useLayoutEffect:run=>{run();}},module:{exports:{}},Date,Intl,URL,crypto:globalThis.crypto};
+ vm.runInNewContext(built.compiledJs,sandbox);
+ const kid=(key,requested)=>React.createElement('div',{key,'data-page-key':key,'data-page-requested':requested},key);
+ const told=(kids,more={})=>{const seen=[];renderToStaticMarkup(React.createElement(sandbox.module.exports.default,{
+  onAction:async action=>{seen.push(action);throw Error('No action for it');},...more,children:kids}));return seen.map(item=>({...item}));};
+ assert.deepEqual(told([kid('Sale'),kid('Tables')]),[{event:'select',value:'Sale'}],'its own event: no Change action runs');
+ assert.deepEqual(told([kid('Sale'),kid('Tables','3')]),[{event:'select',value:'Tables'}],'SCREEN(page, MultiPage, n)');
+ assert.deepEqual(told([kid('Sale')],{builderPreview:true}),[]);
+ assert.deepEqual(told([kid('Sale')],{previewOnly:true}),[]);
+});

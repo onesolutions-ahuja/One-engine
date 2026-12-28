@@ -1,7 +1,9 @@
 /** AppExchange on a real database: publish an App Studio app, install it elsewhere, hide it,
  * update it, keep an edited copy safe, and delete it from the store. */
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {once} from 'node:events';
 import test from 'node:test';
 import {pageTargets} from '../src/system-support/store-app-pages.js';
@@ -85,6 +87,14 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
   assert.equal(await store(shopA),undefined,'App Studio publish stays in the tenant');
   assert.equal((await call(shopA,'POST','/platform/apps/shoptill/publish',{})).status,403);
 
+  // A page whose device layout is at version 1 while its Desktop version 1 is gone.
+  const old=(await db.query<{tenant_id:string;id:string}>("SELECT tenant_id,id FROM md_page_definitions p WHERE api_name='till_pay' AND tenant_id=(SELECT id FROM md_tenants WHERE slug='maker')")).rows[0];
+  await db.query("DELETE FROM md_page_layout_heads WHERE tenant_id=$1 AND page_id=$2 AND variant='Tablet'",[old.tenant_id,old.id]);
+  await db.query("DELETE FROM md_page_layout_versions WHERE tenant_id=$1 AND page_id=$2 AND variant='Tablet'",[old.tenant_id,old.id]);
+  await db.query(`INSERT INTO md_page_layout_versions SELECT (jsonb_populate_record(v,'{"variant":"Tablet","version":1,"inherits_desktop":false}')).*
+   FROM md_page_layout_versions v WHERE tenant_id=$1 AND page_id=$2 AND variant='Desktop' ORDER BY version DESC LIMIT 1`,[old.tenant_id,old.id]);
+  await db.query("INSERT INTO md_page_layout_heads(tenant_id,page_id,variant,draft_version,published_version) VALUES($1,$2,'Tablet',1,1)",[old.tenant_id,old.id]);
+  assert.equal((await db.query("DELETE FROM md_page_layout_versions WHERE tenant_id=$1 AND page_id=$2 AND variant='Desktop' AND version=1",[old.tenant_id,old.id])).rowCount,1);
   // List: nothing ticked, and still complete.
   const found=await ok(maker,'GET','/platform/apps/shoptill/publish');
   assert.deepEqual(found.included,{pages:['till_home','till_pay','till_reports'],templates:['till_receipt'],missingTemplates:[]});
@@ -105,6 +115,31 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
    const custom=(await ok(shop,'GET','/metadata/pages/till_reports/layouts/Custom/editor')).page;
    assert.equal(custom.components.length,1);assert.ok(custom.publishedRevision>0);
    assert.equal((await ok(shop,'GET','/metadata/pages/till_receipt')).page.pageType,'Print Template');
+  }
+
+  // The installed app is the shop's own to release: a new App Studio version, then Publish GO.
+  const goRoot=mkdtempSync(join(tmpdir(),'app-store-go-')),goUi=join(goRoot,'ui');
+  mkdirSync(goUi);writeFileSync(join(goUi,'index.html'),'<title>x</title><div data-go-app=""></div>');
+  const before={root:process.env.GO_PUBLISH_ROOT,ui:process.env.GO_UI_DIR};
+  process.env.GO_PUBLISH_ROOT=join(goRoot,'apps');process.env.GO_UI_DIR=goUi;
+  try{
+   await new TenantProvisioning(db).provision({slug:'shopgo',name:'shopgo',domain:'shopgo.example.org',developerEmail:'admin@shopgo.example.org',developerPassword:password});
+   const shop=await login('shopgo');
+   await install(shop);
+   assert.equal(await release(shop,['till_home','till_reports','till_pay']),2);
+   assert.equal((await live(shop))?.version,2);
+   assert.equal((await ok(shop,'POST','/metadata/apps/shoptill/publish-go',{})).status,'published');
+   let build:Body={};
+   for(let i=0;i<120&&!['built','build-failed'].includes(build.status);i++){
+    await new Promise(resolve=>setTimeout(resolve,500));
+    build=(await ok(shop,'GET','/metadata/apps/shoptill/publish-go/report')).report?.build??{};
+   }
+   assert.equal(build.status,'built',JSON.stringify(build));
+   assert.deepEqual((await ok(shop,'GET','/go-publish/apps')).apps.map((row:Body)=>row.apiName),['shoptill']);
+  }finally{
+   for(const [key,value] of [['GO_PUBLISH_ROOT',before.root],['GO_UI_DIR',before.ui]] as const)
+    if(value===undefined)delete process.env[key];else process.env[key]=value;
+   rmSync(goRoot,{recursive:true,force:true});
   }
 
   // Hide: gone from the store for others, kept where installed. Show brings it back.

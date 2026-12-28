@@ -239,7 +239,9 @@ export class PageLayoutVersionRuntime{
    // Legacy initial copies inherit when still untouched; authored legacy
    // versions remain intact until a user explicitly saves device overrides.
    let untouchedSeed=!layout;
-   if(layout&&!layout.inheritsDesktop&&revision===1){
+   // A page may have no Desktop version 1: its device layout is then its own design.
+   if(layout&&!layout.inheritsDesktop&&revision===1&&(await this.db.query(`SELECT 1 FROM md_page_layout_versions
+     WHERE tenant_id=$1 AND page_id=$2 AND variant='Desktop' AND version=1`,[tenant,id])).rowCount){
     const initialParent=await this.snapshot(tenant,id,'Desktop',1);
     untouchedSeed=JSON.stringify(layout.components)===JSON.stringify(initialParent.components)
      &&layout.canvasFillColor===initialParent.canvasFillColor

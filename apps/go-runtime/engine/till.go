@@ -496,12 +496,20 @@ func (till *tillSync) takeSchema(ctx context.Context) error {
 			}
 		}
 		for _, table := range schema.Tables {
+			have, err := tableTriggers(ctx, tx, table.Name)
+			if err != nil {
+				return err
+			}
 			for _, trigger := range table.Triggers {
+				if have[trigger.Name] == trigger.SQL {
+					continue
+				}
 				if _, err := tx.exec(ctx, strings.Replace(trigger.SQL, "CREATE TRIGGER", "CREATE OR REPLACE TRIGGER", 1)); err != nil {
 					return fmt.Errorf("%s: %w", trigger.Name, err)
 				}
 			}
-			if nativeTablePattern.MatchString(table.Name) {
+			note := have["till_note"]
+			if nativeTablePattern.MatchString(table.Name) && !(strings.HasPrefix(note, "CREATE TRIGGER till_note AFTER INSERT OR UPDATE ON ") && strings.HasSuffix(note, " FOR EACH ROW EXECUTE FUNCTION till_note()")) {
 				if _, err := tx.exec(ctx, fmt.Sprintf(`CREATE OR REPLACE TRIGGER till_note AFTER INSERT OR UPDATE ON %q FOR EACH ROW EXECUTE FUNCTION till_note()`, table.Name)); err != nil {
 					return err
 				}
@@ -516,7 +524,9 @@ func (till *tillSync) takeSchema(ctx context.Context) error {
 }
 
 // takeTable makes a table, or brings one up to date. Nothing is taken away:
-// a column the platform dropped only stays empty here.
+// a column the platform dropped only stays empty here. What is there already is
+// not made again: even CREATE INDEX IF NOT EXISTS waits for every sale in that
+// table, and a till that sells all day would never find all its tables free at once.
 func takeTable(ctx context.Context, tx querier, table schemaTable) error {
 	columns := make([]string, len(table.Columns))
 	for index, column := range table.Columns {
@@ -528,7 +538,8 @@ func takeTable(ctx context.Context, tx querier, table schemaTable) error {
 	rows, err := tx.query(ctx, `
 SELECT 'column' AS kind, a.attname::text AS name, format_type(a.atttypid, a.atttypmod) AS type FROM pg_attribute a
 WHERE a.attrelid = to_regclass($1) AND a.attnum > 0 AND NOT a.attisdropped
-UNION ALL SELECT 'constraint', c.conname::text, '' FROM pg_constraint c WHERE c.conrelid = to_regclass($1)`, table.Name)
+UNION ALL SELECT 'constraint', c.conname::text, '' FROM pg_constraint c WHERE c.conrelid = to_regclass($1)
+UNION ALL SELECT 'index', c.relname::text, '' FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = to_regclass($1)`, table.Name)
 	if err != nil {
 		return err
 	}
@@ -559,6 +570,9 @@ UNION ALL SELECT 'constraint', c.conname::text, '' FROM pg_constraint c WHERE c.
 		}
 	}
 	for _, index := range table.Indexes {
+		if _, known := have["index "+index.Name]; known {
+			continue
+		}
 		sql := strings.Replace(index.SQL, "INDEX ", "INDEX IF NOT EXISTS ", 1)
 		if nativeTablePattern.MatchString(table.Name) {
 			// A number used on two tills: the platform keeps one, the other waits here for a person.
@@ -571,6 +585,16 @@ UNION ALL SELECT 'constraint', c.conname::text, '' FROM pg_constraint c WHERE c.
 		}
 	}
 	return nil
+}
+
+// tableTriggers: the triggers a table has now, each written as the platform sends it.
+func tableTriggers(ctx context.Context, tx querier, table string) (map[string]string, error) {
+	rows, err := tx.query(ctx, "SELECT tgname::text AS name, replace(pg_get_triggerdef(oid), quote_ident(current_schema()) || '.', '') AS sql FROM pg_trigger WHERE tgrelid = to_regclass($1) AND NOT tgisinternal", table)
+	have := map[string]string{}
+	for _, row := range rows {
+		have[rowString(row, "name")] = rowString(row, "sql")
+	}
+	return have, err
 }
 
 func columnType(sql string) string {

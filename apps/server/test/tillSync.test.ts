@@ -343,17 +343,25 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     }
    }
    assert.deepEqual(refused,[]);
-   // The worst moment, made by hand: the till waits for the table a sale is in, and the sale then needs one the till holds.
+   // Only the table that changed is waited for: a sale that is not finished yet, in any other table, holds nothing up.
    const saleTable=(await shop.pool.query("SELECT table_name FROM md_native_objects WHERE object_api='Sale'")).rows[0].table_name as string,slow=await shop.pool.connect();
+   const column=async(table:string,name:string)=>(await shop.pool.query('SELECT 1 FROM pg_attribute WHERE attrelid=$1::regclass AND attname=$2',[table,name])).rows.length>0;
    try{
-    await slow.query('BEGIN');await slow.query('LOCK TABLE '+saleTable+' IN ROW EXCLUSIVE MODE');
-    await db.query('ALTER TABLE md_tenants ADD COLUMN more_c text');await db.query("UPDATE md_tenants SET more_c='x'");
-    await until('the till waits for the sale',async()=>(await shop.pool.query('SELECT 1 FROM pg_locks WHERE NOT granted AND relation=$1::regclass',[saleTable])).rows.length>0);
+    await slow.query('BEGIN');await slow.query('LOCK TABLE '+saleTable+',md_records,md_field_exact_index_entries IN ROW EXCLUSIVE MODE');
+    await db.query('ALTER TABLE md_tenants ADD COLUMN more_d text');await db.query("UPDATE md_tenants SET more_d='x'");
+    await until('the till changes its table beside an open sale',()=>column('md_tenants','more_d'));
+    await slow.query('COMMIT');
+   }catch(error){slow.release(true);throw error;}
+   // The worst moment, made by hand: the till waits for a table a sale is in, and the sale then needs one the till holds.
+   try{
+    await slow.query('BEGIN');await slow.query('LOCK TABLE md_tenants IN ROW EXCLUSIVE MODE');
+    await db.query('ALTER TABLE md_field_exact_index_entries ADD COLUMN more_c text');await db.query('ALTER TABLE md_tenants ADD COLUMN more_c text');await db.query("UPDATE md_tenants SET more_c='x'");
+    await until('the till waits for the sale',async()=>(await shop.pool.query('SELECT 1 FROM pg_locks WHERE NOT granted AND relation=$1::regclass',['md_tenants'])).rows.length>0);
     await new Promise(done=>setTimeout(done,1200));
     await slow.query('LOCK TABLE md_field_exact_index_entries IN ROW EXCLUSIVE MODE');
     await slow.query('COMMIT');
    }finally{slow.release();}
-   await until('then the till has its tables',async()=>(await shop.pool.query("SELECT 1 FROM pg_attribute WHERE attrelid='md_tenants'::regclass AND attname='more_c'")).rows.length>0);
+   await until('then the till has its tables',()=>column('md_tenants','more_c'));
    await shop.synced('after the change');
    online=true;
    await shop.synced('rush');await shop.synced('rush');

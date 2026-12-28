@@ -22,9 +22,11 @@ const own = 'http://127.0.0.1:' + port;
 const appPage = (name) => own + '/' + String(name || env.TILL_APP || 'quidtill').toLowerCase() + '_go/';
 const pairPage = own + '/till-pair';
 const settingsPage = own + '/till-device';
-// The normal PC app (Windows): a window like any other program's, on a computer that is
-// used for other things too. Everything below that takes the screen over is for a till only.
+// The normal PC app (Windows): on a computer that is used for other things too. It opens full
+// screen like a till, but F11 (or Device settings) makes it a window, and it can be closed.
+// Everything below that takes the screen over for good is for a till only.
 const leavePage = own + '/till-leave';
+const windowPage = own + '/till-window';
 const asApp = process.platform === 'win32' && process.env.QUIDTILL_LEAVE === '1';
 // Which till window this is. The till's program brings its own window files:
 // after an update the files here change, and the window opens again when it is quiet.
@@ -131,8 +133,17 @@ async function open() {
     win.setFullScreen(true);
     win.setKiosk(true);
   };
-  window.once('ready-to-show', () => { window.show(); if (!asApp) fill(window, primary); });
+  window.once('ready-to-show', () => {
+    if (asApp) window.maximize(); // what F11 goes back to
+    window.show();
+    if (asApp) window.setFullScreen(true); else fill(window, primary);
+  });
   if (asApp) {
+    // The menu is there in a window only: full screen is all app.
+    const menu = (shown) => { window.setAutoHideMenuBar(!shown); window.setMenuBarVisibility(shown); };
+    window.on('enter-full-screen', () => menu(false));
+    window.on('leave-full-screen', () => menu(true));
+    menu(false);
     app.on('second-instance', () => { if (window.isMinimized()) window.restore(); window.show(); window.focus(); }); // its icon again
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       {label: 'Quidtill', submenu: [
@@ -161,6 +172,7 @@ async function open() {
     settings.webContents.on('will-navigate', (event, url) => { if (url !== settingsPage) event.preventDefault(); });
     settings.webContents.setWindowOpenHandler(({url}) => {
       if (url === leavePage && asApp) leave();
+      if (url === windowPage && asApp) { window.setFullScreen(!window.isFullScreen()); settings.close(); }
       return {action: 'deny'};
     });
     settings.webContents.on('render-process-gone', () => settings.destroy());

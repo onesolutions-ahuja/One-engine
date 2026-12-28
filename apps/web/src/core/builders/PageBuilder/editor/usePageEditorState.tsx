@@ -312,6 +312,8 @@ export function usePageEditorState(
     original:{x:number;y:number;width:number;height:number};
     element:HTMLElement;x:number;y:number;
     members:Array<{id:string;original:{x:number;y:number;width:number;height:number};element:HTMLElement}>;
+    /** Selected parts that are not drawn (hidden): shifted by the same distance on save. */
+    followers?:string[];
     /** Inside a container: the container's size (positions count from its top-left). */
     limits?:{width:number;height:number};nested?:boolean;
     /** Set once the pointer has travelled a few pixels: a click never nudges a shape. */

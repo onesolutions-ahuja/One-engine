@@ -1,5 +1,6 @@
 import type {PageComponentMetadata} from '../../metadata/Definitions/metadata';
 import {canvasGroupMembers} from './canvasLayerGroups';
+import {isLayerPopup} from './layerPopups';
 
 type Component = PageComponentMetadata;
 type Rect = {x:number;y:number;width:number;height:number};
@@ -51,6 +52,19 @@ export function marqueeCanvasIds(
   return unique([...existing,...expanded]);
 }
 
+/** The parts of a selection that move together: one level, not locked. A popup kept inside the
+ * same area is left out: it always sits in the middle of its area and is not drawn while closed,
+ * so it must not hold back (or be carried by) the parts around it. Selected alone it still moves. */
+export function movableSelection(
+  components:readonly Component[],ids:readonly string[],level:string|null
+):Component[]{
+  const selected=new Set(ids);
+  const targets=components.filter(item=>selected.has(item.id)&&item.position
+    &&parentOf(item)===level&&item.properties.editorLocked!==true);
+  const parts=targets.filter(item=>!isLayerPopup(item));
+  return parts.length?parts:targets;
+}
+
 /** Move all unlocked top-level shapes as one rigid selection, bounded as a unit. */
 export function translateCanvasSelection(
   components:readonly Component[],ids:readonly string[],dx:number,dy:number,page:PageSize
@@ -59,9 +73,7 @@ export function translateCanvasSelection(
   // Moves happen at one level: the page, or inside one container (positions count from it).
   const first=components.find(item=>selected.has(item.id)&&item.position);
   const level=first?parentOf(first):null;
-  const targets=components.filter(item=>selected.has(item.id)&&item.position
-    &&parentOf(item)===level&&item.properties.editorLocked!==true
-    );
+  const targets=movableSelection(components,ids,level);
   if(!targets.length||(!dx&&!dy))return [...components];
   const minX=Math.min(...targets.map(item=>item.position!.x));
   const minY=Math.min(...targets.map(item=>item.position!.y));

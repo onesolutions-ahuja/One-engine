@@ -29,9 +29,11 @@ export function useCanvasGroupGestures({members,bounds,width,height,scale,enable
     const candidates=Array.from(stage.querySelectorAll<HTMLElement>('.free-canvas-component[data-component-id]'));
     for(const member of members){
       const node=candidates.find(item=>item.dataset.componentId===member.id);
-      if(!node||!member.position)return;
-      nodes.set(member.id,node);
+      if(!member.position)return;
+      // A hidden part is not drawn: it moves with the group when the move is saved.
+      if(node)nodes.set(member.id,node);
     }
+    if(!nodes.size)return;
     event.preventDefault();event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     gesture.current={pointerId:event.pointerId,clientX:event.clientX,clientY:event.clientY,

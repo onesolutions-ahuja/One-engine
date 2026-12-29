@@ -120,7 +120,7 @@ export default function AppExchange(props: Props) {
     setBusy(true); busyRef.current = true; setConfirming(null); setRunning(operation === 'uninstall' ? 'Uninstalling…' : 'Installing…'); setError(''); setNotice(''); setDone(null);
     const installing = operation === 'install' || operation === 'grant-install';
     const report = (result: unknown) => {
-      const value = result as {publishWarning?: string; flowWarnings?: string[]; skippedFields?: string[]; installedConnectors?: string[]; needsKeys?: string[]} | undefined;
+      const value = result as {publishWarning?: string; flowWarnings?: string[]; skippedFields?: string[]; keptTemplates?: string[]; installedConnectors?: string[]; needsKeys?: string[]} | undefined;
       const parts: string[] = [];
       const warnings = value?.flowWarnings ?? [];
       const connectors = value?.installedConnectors ?? [];
@@ -129,6 +129,7 @@ export default function AppExchange(props: Props) {
       if (keys.length) parts.push('Enter the keys for ' + keys.join(', ') + ' to turn those features on: connectors in App Exchange, HTTP callouts in Setup → Named Credentials.');
       if (warnings.length) parts.push('Some flows stayed inactive: ' + warnings.join('; '));
       if (value?.skippedFields?.length) parts.push('Some calculated fields were left out: ' + value.skippedFields.join('; '));
+      if (value?.keptTemplates?.length) parts.push('Your own print templates were kept: ' + value.keptTemplates.join(', ') + '.');
       if (value?.publishWarning) parts.push('It is not live yet. Use Publish GO in App Studio: ' + value.publishWarning);
       if (parts.length) setNotice(parts.join(' '));
       setDone({key: app.AppKey__c, live: app.AppType__c !== 'ConnectorApp' && !value?.publishWarning});

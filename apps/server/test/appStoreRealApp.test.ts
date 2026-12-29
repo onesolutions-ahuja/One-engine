@@ -210,6 +210,23 @@ test('the real till app is published, installed, updated and published to GO (Po
   assert.equal(await picture(shopA,productPicture),false);assert.equal(await picture(maker,productPicture),true);
   const bundled=await db.query(ASSETS_BY_ID_QUERY,[await tenant('shopa'),[...pictures,productPicture]]);
   assert.deepEqual(bundled.rows.map((row:Body)=>row.id).sort(),pictures);
+  // A company's own receipt survives an app update; a template it never touched is updated.
+  const paper=async(token:string,name:string,label?:string)=>{
+   const path='/metadata/pages/'+name+'/layouts/Desktop',{page}=await ok(token,'GET',path+'/editor');
+   if(label===undefined)return String(page.components[0].label);
+   await ok(token,'PUT',path+'/draft',{...page,components:page.components.map((item:Body,index:number)=>index?item:{...item,label})});
+   await ok(token,'POST',path+'/publish',{});return label;
+  };
+  await paper(shopB,'smart_till_receipt_print','OUR RECEIPT');
+  await paper(maker,'smart_till_receipt_print','MAKER RECEIPT');await paper(maker,'smart_till_bill_print','MAKER BILL');
+  await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(true)});
+  for(let i=0;i<2;i++)await install('shopb');
+  assert.deepEqual([await paper(shopB,'smart_till_receipt_print'),await paper(shopB,'smart_till_bill_print')],['OUR RECEIPT','MAKER BILL']);
+  await install('shopa');
+  assert.deepEqual([await paper(shopA,'smart_till_receipt_print'),await paper(shopA,'smart_till_bill_print')],['MAKER RECEIPT','MAKER BILL']);
+  // And again with the next update: still its own.
+  await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(true)});
+  await install('shopb');assert.equal(await paper(shopB,'smart_till_receipt_print'),'OUR RECEIPT');
   // Uninstalled: gone from the menus with everything it brought kept, and an install brings it back.
   const goNames=async(token:string)=>(await ok(token,'GET','/go-publish/apps')).apps.map((row:Body)=>row.apiName);
   await ok(shopA,'POST','/records/Product',{Name:'Kept'});
@@ -248,6 +265,7 @@ test('the real till app is published, installed, updated and published to GO (Po
    WHERE v.tenant_id=$1 AND p.api_name='smart_till_billing_mp' AND v.value_kind='string' LIMIT 1)`,[makerId]);
   const whole=await counts(),list={tenant:'maker',apps:['oldkiosk','smarttill'],pages:['old_welcome','old_named','old_menu','smart_till_billing_mp','not_there']};
   const cleared=await clearOldMainAccount(db,list,'smarttill');
+  assert.deepEqual(cleared?.failed,[]);
   assert.deepEqual([cleared?.apps,cleared?.pages.sort(),cleared?.kept.sort()],[['oldkiosk'],['old_menu','old_welcome'],['old_named','smart_till_billing_mp']]);
   assert.deepEqual(await counts(),{...whole,p:String(Number(whole.p)-2)});
   assert.equal(await clearOldMainAccount(db,list,'smarttill'),null);

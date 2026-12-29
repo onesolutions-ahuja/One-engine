@@ -248,6 +248,8 @@ CREATE TABLE IF NOT EXISTS md_app_package_manifests (
     tenant_id uuid NOT NULL REFERENCES md_tenants(id), app_id uuid NOT NULL REFERENCES md_apps(id),
     store_version integer NOT NULL, app_version integer NOT NULL, written_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY(tenant_id,app_id))`);
+  // Print templates the company made its own: no store update writes over them.
+  await client.query(`ALTER TABLE md_app_store_copies ADD COLUMN IF NOT EXISTS own_templates text[] NOT NULL DEFAULT '{}'`);
   // App prerequisites (connectors / tenant callouts) detected at publish time.
   await client.query(`ALTER TABLE md_app_package_manifests
     ADD COLUMN IF NOT EXISTS prerequisites jsonb NOT NULL DEFAULT '[]'::jsonb`);

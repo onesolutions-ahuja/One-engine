@@ -17,7 +17,7 @@ import {connectionKey} from '../expression-engine/FormulaConnections.js';
 import {loadConnectionSnapshot,systemConnectorKeys,connectorAppForKey} from './tenant-connections.js';
 import {collectAppRequiredFields,fieldTypeChanges,inTenantSpelling,ensureAppRequiredFields,lockAppRequiredFields,parseRequiredObjects,
  requiredFieldsPlan,type SourceObject} from './app-required-fields.js';
-import {appContents,storeCopyEdited,writeStoreVersion} from './store-app-pages.js';
+import {editedTemplates,appContents,storeCopyEdited,writeStoreVersion} from './store-app-pages.js';
 import {publishAppVersion} from './app-version-service.js';
 import {detectAppPrerequisites,parsePrerequisites,connectorInstallNeeded,
  type AppPrerequisite,type ConnectorPrerequisite} from './app-prerequisites.js';
@@ -528,10 +528,11 @@ export class AppPublishingService{
    await installAppAssets(this.db,found.app_id,actor,found.assets);
    await seedAppLogo(this.db,found.app_id,actor.tenant_id,found.metadata_package.contents);
    let result:Record<string,unknown>|null=null;
+   const keep=await editedTemplates(this.db,actor.tenant_id,found.app_id,pkg.contents.pages.map(page=>page.apiName));
    const required=parseRequiredObjects(found.required_fields);
    if(!(await this.packageCurrent(actor.tenant_id,pkg)))
     result=await this.packages.install(actor.tenant_id,actor.user_id,pkg,
-     {credentialAliases:prerequisites.aliases,permissionSetsLater:true,layoutsLater:write,alsoRequired:required}) as unknown as Record<string,unknown>;
+     {credentialAliases:prerequisites.aliases,permissionSetsLater:true,layoutsLater:write,keepPages:keep,alsoRequired:required}) as unknown as Record<string,unknown>;
    // App field seeder: missing Objects / fields are created, existing ones left as they are.
    const seeded=await ensureAppRequiredFields(this.definitions,actor.tenant_id,required);
    await this.apps.install(actor.tenant_id,appApi,seed,actor.user_id);
@@ -561,8 +562,8 @@ export class AppPublishingService{
     (await this.db.query<{api_name:string}>(`SELECT api_name FROM md_tenant_app_navigation
      WHERE tenant_id=$1 AND app_id=$2 AND entry_type='App Page' ORDER BY sort_order`,
      [actor.tenant_id,found.app_id])).rows.map(row=>row.api_name),found.home_pages[0]?.pageApi??'',
-    new Set(result?.writtenPages as string[]??[]));
-   return {packaged:true,version:found.version,reused:result?.reused??[],
+    new Set(result?.writtenPages as string[]??[]),keep);
+   return {packaged:true,version:found.version,keptTemplates:[...keep].sort(),reused:result?.reused??[],
     addedFields:[...new Set([...(result?.addedFields as string[]??[]),...seeded.addedFields])],flowWarnings,
     skippedFields:[...new Set([...(result?.skippedFields as string[]??[]),...seeded.skippedFields])],
     installedConnectors:connectors.map(item=>item.label),

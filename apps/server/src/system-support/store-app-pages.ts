@@ -77,13 +77,27 @@ export async function storeCopyEdited(db:Pick<SqlPersistence,'query'>,tenant:str
  return Boolean(drafts.rowCount);
 }
 
+/** Print templates the company changed after the store last wrote them. Its own receipt stays its own,
+ * with every later update too (own_templates). */
+export async function editedTemplates(db:Pick<SqlPersistence,'query'>,tenant:string,appId:string,names:readonly string[]):Promise<Set<string>>{
+ return new Set((await db.query<{api_name:string}>(`SELECT DISTINCT p.api_name FROM md_app_store_copies s
+  JOIN md_page_definitions p ON p.tenant_id=s.tenant_id AND p.enabled=true AND p.api_name=ANY($3::text[])
+  JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id AND d.page_type=$4
+  JOIN md_page_layout_heads h ON h.tenant_id=p.tenant_id AND h.page_id=p.id
+  JOIN md_page_layout_versions v ON v.tenant_id=h.tenant_id AND v.page_id=h.page_id AND v.variant=h.variant
+   AND v.version IN (h.draft_version,h.published_version)
+  WHERE s.tenant_id=$1 AND s.app_id=$2 AND (v.created_at>s.written_at OR p.api_name=ANY(s.own_templates))`,[tenant,appId,[...names],TEMPLATE])).rows.map(row=>row.api_name));
+}
+
 type PackagedPage=MetadataPackage['contents']['pages'][number]&{layouts?:Array<Record<string,unknown>>};
 /** Write the package's pages as drafts and record them as the tenant's next App Studio version.
  * Runs inside the install transaction. Pages the tenant already owned are left alone. */
 export async function writeStoreVersion(db:SqlPersistence,pages:PageRuntime,actor:{tenant_id:string;user_id:string},
  app:{id:string;api:string;storeVersion:number},pkg:MetadataPackage,menu:readonly string[],home:string,
  /** Pages this same install has just saved: only their layouts are left to write. */
- saved:ReadonlySet<string>=new Set()):Promise<number>{
+ saved:ReadonlySet<string>=new Set(),
+ /** The company's own versions of print templates: not written over. */
+ keep:ReadonlySet<string>=new Set()):Promise<number>{
  const tenant=actor.tenant_id;
  const owned=new Set((await db.query<{component_api:string}>(`SELECT component_api FROM md_metadata_package_components
   WHERE tenant_id=$1 AND package_api=$2 AND component_type='page' AND component_state='Active'`,
@@ -92,7 +106,7 @@ export async function writeStoreVersion(db:SqlPersistence,pages:PageRuntime,acto
  for(const page of pkg.contents.pages as PackagedPage[]){
   const type=String((page as Record<string,unknown>).pageType);
   if(APP_TYPES.includes(type))names.push(page.apiName);
-  if(!owned.has(page.apiName))continue;
+  if(!owned.has(page.apiName)||keep.has(page.apiName))continue;
   const {layouts=[],...base}=page;
   const current=await pages.metadata(tenant,page.apiName) as unknown as Record<string,unknown>;
   if(!saved.has(page.apiName)){
@@ -116,8 +130,8 @@ export async function writeStoreVersion(db:SqlPersistence,pages:PageRuntime,acto
   }
  }
  const version=await recordAppVersion(db,tenant,app.api,names,[],actor.user_id,menu,home);
- await db.query(`INSERT INTO md_app_store_copies(tenant_id,app_id,store_version,app_version) VALUES($1,$2,$3,$4)
+ await db.query(`INSERT INTO md_app_store_copies(tenant_id,app_id,store_version,app_version,own_templates) VALUES($1,$2,$3,$4,$5::text[])
   ON CONFLICT(tenant_id,app_id) DO UPDATE SET store_version=EXCLUDED.store_version,app_version=EXCLUDED.app_version,
-  written_at=now()`,[tenant,app.id,app.storeVersion,version]);
+  own_templates=EXCLUDED.own_templates,written_at=now()`,[tenant,app.id,app.storeVersion,version,[...keep]]);
  return version;
 }

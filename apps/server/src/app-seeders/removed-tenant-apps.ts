@@ -61,14 +61,27 @@ export const OLD_MAIN_ACCOUNT={tenant:'unesolutions-dev',
 /** Once. A page that the kept app has, or names anywhere in its pages, code or menu, is not deleted. */
 export async function clearOldMainAccount(db:Pick<SqlPersistence,'transaction'>,
  old:{tenant:string;apps:readonly string[];pages:readonly string[]}=OLD_MAIN_ACCOUNT,keepApp='quidtill'):
- Promise<{apps:string[];pages:string[];kept:string[]}|null>{
+ Promise<{apps:string[];pages:string[];kept:string[];failed:string[]}|null>{
  return db.transaction(async client=>{
   const receipt='old-main-account-v1:'+old.tenant;
   if((await client.query('SELECT 1 FROM md_system_migrations WHERE version=$1',[receipt])).rowCount)return null;
   const {rows:[tenant]}=await client.query<{id:string}>('SELECT id FROM md_tenants WHERE slug=$1',[old.tenant]);
   if(!tenant)return null;
-  const apps=await removeApps(client,'a.tenant_owner_id=$1 AND COALESCE(m.api_name,a.api_name)=ANY($2::text[])',
-   [tenant.id,old.apps.filter(name=>name.toLowerCase()!==keepApp)]);
+  // One at a time: something that cannot be deleted is named and tried again at the next start,
+  // and never holds up the rest.
+  const failed:string[]=[],apps={removed:[] as string[],kept:[] as string[]};
+  const alone=async(name:string,run:()=>Promise<void>)=>{
+   await client.query('SAVEPOINT old_item');
+   try{await run();await client.query('RELEASE SAVEPOINT old_item');return true;}
+   catch(error){
+    await client.query('ROLLBACK TO SAVEPOINT old_item');await client.query('RELEASE SAVEPOINT old_item');
+    failed.push(name+': '+(error instanceof Error?error.message:String(error)));return false;
+   }
+  };
+  for(const name of old.apps)if(name.toLowerCase()!==keepApp)await alone(name,async()=>{
+   const done=await removeApps(client,'a.tenant_owner_id=$1 AND COALESCE(m.api_name,a.api_name)=$2',[tenant.id,name]);
+   apps.removed.push(...done.removed);apps.kept.push(...done.kept);
+  });
   const {rows}=await client.query<{id:string;api_name:string;used:boolean}>(`
    WITH own AS (SELECT DISTINCT page_api FROM md_app_version_pages WHERE tenant_id=$1 AND lower(app_api)=$3),
    words AS MATERIALIZED (
@@ -84,9 +97,11 @@ export async function clearOldMainAccount(db:Pick<SqlPersistence,'transaction'>,
    SELECT p.id,p.api_name,(p.api_name IN (SELECT page_api FROM own)
     OR EXISTS(SELECT 1 FROM words w WHERE w.text ~ ('\\m'||p.api_name||'\\M'))) AS used
    FROM md_page_definitions p WHERE p.tenant_id=$1 AND p.api_name=ANY($2::text[])`,[tenant.id,[...old.pages],keepApp]);
-  const gone=rows.filter(row=>!row.used);
-  if(gone.length)await purgeRows(client,'md_page_definitions','tenant_id=$1 AND id=ANY($2::uuid[])',[tenant.id,gone.map(row=>row.id)]);
-  await client.query("INSERT INTO md_system_migrations(version,checksum) VALUES($1,'tenant') ON CONFLICT(version) DO NOTHING",[receipt]);
-  return {apps:apps.removed,pages:gone.map(row=>row.api_name),kept:[...apps.kept,...rows.filter(row=>row.used).map(row=>row.api_name)]};
+  const gone:string[]=[];
+  for(const row of rows.filter(item=>!item.used))if(await alone(row.api_name,async()=>{
+   await purgeRows(client,'md_page_definitions','tenant_id=$1 AND id=$2',[tenant.id,row.id]);}))gone.push(row.api_name);
+  if(!failed.length)
+   await client.query("INSERT INTO md_system_migrations(version,checksum) VALUES($1,'tenant') ON CONFLICT(version) DO NOTHING",[receipt]);
+  return {apps:apps.removed,pages:gone,kept:[...apps.kept,...rows.filter(row=>row.used).map(row=>row.api_name)],failed};
  });
 }

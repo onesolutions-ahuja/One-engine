@@ -41,6 +41,8 @@ export type InstallOptions={credentialAliases?:Readonly<Record<string,string>>;
  permissionSetsLater?:boolean;
  /** The caller writes the layouts of app pages and templates itself, once, with writeStoreVersion(). */
  layoutsLater?:boolean;
+ /** Pages the company made its own: an update leaves them exactly as they are. */
+ keepPages?:ReadonlySet<string>;
  /** Objects and fields the app uses beyond those it packages: created with them, never owned by the package. */
  alsoRequired?:readonly RequiredObject[]};
 const credentialAlias=(options:InstallOptions,name:string)=>
@@ -931,7 +933,7 @@ export class MetadataPackageService{
    const pageMap=new Map(currentPages.map(item=>[item.apiName,item]));
    for(const page of pkg.contents.pages){
     const existing=pageMap.get(page.apiName);
-    if(existing&&isReused('page',page.apiName))continue;
+    if(existing&&(isReused('page',page.apiName)||options.keepPages?.has(page.apiName)))continue;
     if(existing&&!oldPageNames.has(page.apiName))throw Error('Package page is not owned by this package: '+page.apiName);
     if(existing&&preview.preservedCustomizations.some(item=>item.type==='page'&&item.apiName===page.apiName))continue;
     const {layouts,...base}=page as MetadataPage&{layouts?:Array<Record<string,unknown>>};

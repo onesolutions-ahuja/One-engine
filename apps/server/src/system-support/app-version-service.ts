@@ -289,7 +289,7 @@ export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tena
   const variant=pageLayoutVariant(row.layout_variant);
   await assertMetadataPackageEditable(db,tenant,'page',row.page_api);
   if(row.draft_version!==row.page_version)await pages.rollbackLayout(tenant,row.page_api,variant,row.page_version,actor);
-    await pages.publishLayout(tenant,row.page_api,variant,row.page_version,actor,true);
+    await pages.publishLayout(tenant,row.page_api,variant,row.page_version,actor,true,!fromStore);
  }
  await db.transaction(async client=>{
   await client.query(`UPDATE md_app_versions SET published=(version=$3),

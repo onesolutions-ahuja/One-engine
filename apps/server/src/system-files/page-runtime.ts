@@ -1,3 +1,4 @@
+import {insertPageNodes} from '../system-support/page-node-rows.js';
 import {pageDesignIssues,uniqueComponentNames} from '../system-support/page-design-check.js';
 import {requireAvailableMetadataName} from '../system-support/metadata-name-guard.js';
 import {encodeMetadataValue,decodeMetadataValues,type MetadataValueRow} from './component-runtime.js';
@@ -12,7 +13,6 @@ import {mirrorPagesSoon,pageCodeRoot} from '../page-compiler/source/pageCodeFold
 
 type PropRow=MetadataValueRow;
 type NodeRow={component_key:string;component_type:string;label:string;region:string;visible:boolean};
-const encodePageValue=encodeMetadataValue;
 const decodePageValues=decodeMetadataValues;
 
 export class PageRuntime {
@@ -168,6 +168,10 @@ export class PageRuntime {
     const base=await this.metadata(tenantId,pageApi,variant);
     return this.layouts.saveDraft(tenantId,pageApi,variant,payload,base,actor);
   }
+  /** saveLayoutDraft without reading the page before and after: for an install, which has it all. */
+  writeLayoutDraft(tenantId:string,pageApi:string,variant:PageLayoutVariant,payload:unknown,actor?:string):Promise<void>{
+    return this.layouts.writeDraft(tenantId,pageApi,variant,payload,actor);
+  }
   /** Refuses (PublishFormulaError) while the draft, or the given version, has formula errors. */
   async assertFormulas(tenantId:string,pageApi:string,variant:PageLayoutVariant,version?:number){
     const page=version?await this.version(tenantId,pageApi,variant,version):await this.editor(tenantId,pageApi,variant);
@@ -202,13 +206,15 @@ export class PageRuntime {
     await this.assertPageLinks(tenantId,pageApi,variant);
     return this.publishLayout(tenantId,pageApi,variant,expected,actor);
   }
-    async publishLayout(tenantId:string,pageApi:string,variant:PageLayoutVariant,expected?:number,actor?:string,skipAppRebuild=false){
+    async publishLayout(tenantId:string,pageApi:string,variant:PageLayoutVariant,expected?:number,actor?:string,skipAppRebuild=false,
+      /** False for an app that runs as GO: its TS page code is made if the TS app is ever published. */
+      pageCode=true){
     // One transaction: the publish and its generated code version commit together.
     // Publish to code never blocks a publish: its own failures are logged and skipped.
     const rebuilt:string[]=[];
     await this.db.transaction(async()=>{
       await this.layouts.publish(tenantId,pageApi,variant,expected,actor);
-      await recordPublishedPageCode(this.db,{tenantId,pageApi,variant,actor,
+      if(pageCode)await recordPublishedPageCode(this.db,{tenantId,pageApi,variant,actor,
         loadPage:()=>this.metadata(tenantId,pageApi,variant)});
       // The app's one-file package is rebuilt from the same pages, in the same transaction
       // (so a device told "published" at commit already gets the new file). Never blocks.
@@ -375,23 +381,8 @@ export class PageRuntime {
           ['Desktop','Mobile','Tablet','Custom'].includes(String(p.layoutVariant))?p.layoutVariant:'Desktop']);
       await client.query('DELETE FROM md_lightning_page_nodes WHERE tenant_id=$1 AND page_id=$2',[tenantId,pageId]);
       await client.query('DELETE FROM md_lightning_page_activation WHERE tenant_id=$1 AND page_id=$2',[tenantId,pageId]);
-      for(const [index,c] of components.entries()){
-        await client.query(`INSERT INTO md_lightning_page_nodes
-          (tenant_id,page_id,component_key,component_type,label,region,visible,sort_order)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [tenantId,pageId,c.id,c.type,c.label,c.region??'main',c.visible!==false,index]);
-        const extra=Object.fromEntries(Object.entries(c).filter(([key])=>
-          !['id','type','label','region','visible','properties'].includes(key)));
-        const props:Array<{path:string;kind:string;text:string|null}>=[];
-        encodePageValue(c.properties??{},'/props',props);
-        encodePageValue(extra,'/extra',props);
-        for(const item of props){
-          if(item.path.length>1024)throw new Error('Invalid Page property path');
-          await client.query(`INSERT INTO md_lightning_page_node_properties
-            (tenant_id,page_id,component_key,property_path,value_kind,value_text)
-            VALUES($1,$2,$3,$4,$5,$6)`,[tenantId,pageId,c.id,item.path,item.kind,item.text]);
-        }
-      }
+      await insertPageNodes(client,{nodes:'md_lightning_page_nodes',properties:'md_lightning_page_node_properties',
+        key:[['tenant_id','uuid',tenantId],['page_id','uuid',pageId]]},components);
       for(const [index,a] of assignments.entries())await client.query(`INSERT INTO md_lightning_page_activation
         (tenant_id,page_id,assignment_id,scope,app_api,profile_id,record_type_id,desktop,phone,tablet,custom,sort_order)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,

@@ -1,4 +1,4 @@
-import {requireAvailableMetadataName} from '../system-support/metadata-name-guard.js';
+import {requireAvailableMetadataName,validateMetadataName} from '../system-support/metadata-name-guard.js';
 import {validateFieldDefinitionAttributes} from './field-definition-attributes.js';
 import type {PoolClient} from 'pg';
 import type {SqlPersistence} from './sql-persistence.js';
@@ -597,6 +597,70 @@ export class ObjectDefinitionService {
       if(persistSupplemental)await persistSupplemental(client);
     });
     return this.get(tenantId,apiName);
+  }
+  /**
+   * Many new fields in one go, on any number of Objects. Only plain ones and lookups are taken here:
+   * what depends on another field (formula, roll-up, dependent list, Master-Detail) or on something
+   * else to check is left for addField. Returns the fields added, as Object.Field; one that is refused
+   * is simply not among them, so addField can say why.
+   */
+  async addPlainFields(tenantId:string,items:ReadonlyArray<{object:string;field:Record<string,unknown>}>):Promise<Set<string>>{
+    const ready:Array<{object:string;field:ParsedField}>=[],seen=new Set<string>();
+    for(const {object,field:raw} of items){
+      let field:ParsedField;
+      try{
+        field=parseFieldDefinition({...raw,relatedObject:raw.relationship??raw.relatedObject},object);
+        validateMetadataName(field.apiName);
+      }catch{continue;}
+      const key=(object+'.'+field.apiName).toLowerCase();
+      if(seen.has(key)||['formula','rollup'].includes(field.dataType)||field.controllerFieldApiName
+        ||field.globalValueSetApiName||(field.relationshipType!==null&&field.relationshipType!=='Lookup'))continue;
+      seen.add(key);ready.push({object,field});
+    }
+    if(!ready.length)return new Set();
+    const taken=new Set((await this.db.query<{key:string}>(`SELECT lower(object_api||'.'||api_name) AS key
+      FROM md_field_definitions WHERE tenant_id=$1 AND object_api=ANY($2::text[])`,
+      [tenantId,[...new Set(ready.map(item=>item.object))]])).rows.map(row=>row.key));
+    const fresh=ready.filter(item=>!taken.has((item.object+'.'+item.field.apiName).toLowerCase()));
+    if(!fresh.length)return new Set();
+    try{
+      return await this.db.transaction(async client=>{
+        // The insert trigger sets up each field's storage (md_native_field_changed).
+        const inserted=await client.query<{object_api:string;api_name:string}>(`INSERT INTO md_field_definitions
+          (tenant_id,object_api,api_name,data_type,related_object,max_length,label,picklist_restricted,required,
+           relationship_type,is_unique,external_id,case_sensitive,default_value,help_text,description,precision,scale,
+           auto_number_format,rollup_filter_logic,relationship_name,child_relationship_name,delete_behavior,
+           allow_reparenting,track_history)
+          SELECT $1,f.object_api,f.api_name,f.data_type,f.related_object,f.max_length,f.label,f.picklist_restricted,f.required,
+           f.relationship_type,f.is_unique,f.external_id,f.case_sensitive,f.default_value,f.help_text,f.description,f.precision,f.scale,
+           f.auto_number_format,'All',f.relationship_name,f.child_relationship_name,f.delete_behavior,
+           f.allow_reparenting,f.track_history
+          FROM jsonb_to_recordset($2::jsonb) f(object_api text,api_name text,data_type text,related_object text,max_length integer,
+           label text,picklist_restricted boolean,required boolean,relationship_type text,is_unique boolean,external_id boolean,
+           case_sensitive boolean,default_value text,help_text text,description text,precision integer,scale integer,
+           auto_number_format text,relationship_name text,child_relationship_name text,delete_behavior text,
+           allow_reparenting boolean,track_history boolean)
+          RETURNING object_api,api_name`,[tenantId,JSON.stringify(fresh.map(({object,field})=>({
+            object_api:object,api_name:field.apiName,data_type:field.dataType,related_object:field.relatedObject,
+            max_length:field.maxLength,label:field.label,picklist_restricted:field.restricted,required:field.required,
+            relationship_type:field.relationshipType,is_unique:field.unique,external_id:field.externalId,
+            case_sensitive:field.caseSensitive,default_value:field.defaultValue,help_text:field.helpText,
+            description:field.description,precision:field.precision,scale:field.scale,
+            auto_number_format:field.autoNumberFormat,relationship_name:field.relationshipName,
+            child_relationship_name:field.childRelationshipName,delete_behavior:field.deleteBehavior,
+            allow_reparenting:field.allowReparenting,track_history:field.trackHistory})))]);
+        const values=fresh.flatMap(({object,field})=>field.picklistValues.map((value,order)=>({object_api:object,
+          field_api:field.apiName,value,sort_order:order})));
+        if(values.length)await client.query(`INSERT INTO md_field_picklist_values(tenant_id,object_api,field_api,value,sort_order)
+          SELECT $1,v.object_api,v.field_api,v.value,v.sort_order
+          FROM jsonb_to_recordset($2::jsonb) v(object_api text,field_api text,value text,sort_order integer)`,
+          [tenantId,JSON.stringify(values)]);
+        return new Set(inserted.rows.map(row=>row.object_api+'.'+row.api_name));
+      });
+    }catch{
+      // One of them cannot be stored: addField takes them one by one and names it.
+      return new Set();
+    }
   }
   async addField(tenantId:string,objectApi:string,fieldApi:string,dataType:string,relatedObject?:string,label?:string,settings?:Record<string,unknown>,persistSupplemental?:(client:PoolClient)=>Promise<void>) {
     const field=parseFieldDefinition({...(settings??{}),apiName:fieldApi,dataType,relatedObject:settings?.relationship??relatedObject,label:label??settings?.label},objectApi);

@@ -39,6 +39,8 @@ type PortableProfile={id:string;apiName:string};
 export type InstallOptions={credentialAliases?:Readonly<Record<string,string>>;
  /** The caller writes the permission sets itself, with installPermissionSets(), once the app is in. */
  permissionSetsLater?:boolean;
+ /** The caller writes the layouts of app pages and templates itself, once, with writeStoreVersion(). */
+ layoutsLater?:boolean;
  /** Objects and fields the app uses beyond those it packages: created with them, never owned by the package. */
  alsoRequired?:readonly RequiredObject[]};
 const credentialAlias=(options:InstallOptions,name:string)=>
@@ -587,15 +589,18 @@ export class MetadataPackageService{
    throw Error('RBAC metadata packaging is unavailable');
   const currentPermissionSets=new Map((rbacSnapshot?.permissionSets??[]).map(item=>[item.apiName,item]));
   const currentConfigurations=new Map<string,ObjectConfiguration>();
+  // Every Object's settings in one read (each one alone also read all Objects again).
+  const compared=(pkg.contents.objectConfigurations??[]).map(config=>config.apiName).filter(name=>existingObjects.has(name));
+  if(compared.length)await this.rbac.require(tenant,user,'ObjectDefinition','read');
+  const settings=compared.length&&this.objectManager?await this.objectManager.loadForObjects(tenant,compared):undefined;
   for(const config of pkg.contents.objectConfigurations??[]){
    if(!this.objectManager)throw Error('Object Manager metadata packaging is unavailable');
    // An Object this very package brings has nothing here to compare with yet.
    if(!existingObjects.has(config.apiName))continue;
-   const [configuration,object]=await Promise.all([
-    this.objectManager.load(tenant,user,config.apiName),this.definitions.get(tenant,config.apiName)
-   ]);
-   currentConfigurations.set(config.apiName,portableObjectConfiguration(config.apiName,configuration,
-    object as Record<string,unknown>,rbacSnapshot?.profiles??[]));
+   const object=existingObjects.get(config.apiName);
+   const configuration=settings?.get(config.apiName)??await this.objectManager.load(tenant,user,config.apiName);
+   currentConfigurations.set(config.apiName,portableObjectConfiguration(config.apiName,configuration as Record<string,unknown>,
+    object as unknown as Record<string,unknown>,rbacSnapshot?.profiles??[]));
   }
   const conflicts:Array<{type:string;apiName:string;reason:string}>=[];
   const preserved:Array<{type:string;apiName:string}>=[];
@@ -921,6 +926,7 @@ export class MetadataPackageService{
      await packageAdmin.saveWithin(client,tenant,user,{...state,permissionSets});
    }
    const oldPageNames=new Set(previous.filter(item=>item.component_type==='page').map(item=>item.component_api));
+   const writtenPages:string[]=[];
    const currentPages=await pages.list(tenant) as MetadataPage[];
    const pageMap=new Map(currentPages.map(item=>[item.apiName,item]));
    for(const page of pkg.contents.pages){
@@ -930,6 +936,8 @@ export class MetadataPackageService{
     if(existing&&preview.preservedCustomizations.some(item=>item.type==='page'&&item.apiName===page.apiName))continue;
     const {layouts,...base}=page as MetadataPage&{layouts?:Array<Record<string,unknown>>};
     await pages.save(tenant,page.apiName,{...base,revision:existing?.revision});
+    writtenPages.push(page.apiName);
+    if(options.layoutsLater&&['App Page','In-Screen Page','Print Template'].includes(String((page as Record<string,unknown>).pageType)))continue;
     for(const layout of layouts??[]){
      const variant=layout.layoutVariant as typeof DEVICE_LAYOUT_VARIANTS[number];
      const editor=await pages.editor(tenant,page.apiName,variant) as Record<string,unknown>;
@@ -1040,7 +1048,7 @@ export class MetadataPackageService{
      packageApi:pkg.package.apiName,version:pkg.package.version,type:pkg.package.type,digest:pkg.digest
     })]);
    return {package:pkg.package,operation:preview.operation,preservedCustomizations:preview.preservedCustomizations,
-    reused:preview.reused,addedFields:preview.addedFields,skippedFields};
+    reused:preview.reused,addedFields:preview.addedFields,skippedFields,writtenPages};
   });
  }
  async uninstall(tenant:string,user:string,packageApi:string){

@@ -81,7 +81,9 @@ type PackagedPage=MetadataPackage['contents']['pages'][number]&{layouts?:Array<R
 /** Write the package's pages as drafts and record them as the tenant's next App Studio version.
  * Runs inside the install transaction. Pages the tenant already owned are left alone. */
 export async function writeStoreVersion(db:SqlPersistence,pages:PageRuntime,actor:{tenant_id:string;user_id:string},
- app:{id:string;api:string;storeVersion:number},pkg:MetadataPackage,menu:readonly string[],home:string):Promise<number>{
+ app:{id:string;api:string;storeVersion:number},pkg:MetadataPackage,menu:readonly string[],home:string,
+ /** Pages this same install has just saved: only their layouts are left to write. */
+ saved:ReadonlySet<string>=new Set()):Promise<number>{
  const tenant=actor.tenant_id;
  const owned=new Set((await db.query<{component_api:string}>(`SELECT component_api FROM md_metadata_package_components
   WHERE tenant_id=$1 AND package_api=$2 AND component_type='page' AND component_state='Active'`,
@@ -93,8 +95,10 @@ export async function writeStoreVersion(db:SqlPersistence,pages:PageRuntime,acto
   if(!owned.has(page.apiName))continue;
   const {layouts=[],...base}=page;
   const current=await pages.metadata(tenant,page.apiName) as unknown as Record<string,unknown>;
-  await pages.save(tenant,page.apiName,{...base,revision:current.revision,
-   activationAssignments:current.activationAssignments});
+  if(!saved.has(page.apiName)){
+   await pages.save(tenant,page.apiName,{...base,revision:current.revision,
+    activationAssignments:current.activationAssignments});
+  }
   const desktop={...base,layoutVariant:'Desktop'} as Record<string,unknown>;
   // A device layout the publisher no longer has of its own shows the Desktop design again.
   const packaged=new Set((layouts as Array<Record<string,unknown>>).map(layout=>layout.layoutVariant));
@@ -104,12 +108,11 @@ export async function writeStoreVersion(db:SqlPersistence,pages:PageRuntime,acto
    .filter(row=>!packaged.has(row.variant)).map(row=>({...desktop,layoutVariant:row.variant}));
   for(const layout of [desktop,...layouts,...stale] as Array<Record<string,unknown>>){
    const variant=layout.layoutVariant as Variant;
-   const editor=await pages.editor(tenant,page.apiName,variant) as unknown as Record<string,unknown>;
-   await pages.saveLayoutDraft(tenant,page.apiName,variant,{...layout,apiName:page.apiName,label:editor.label,
-    activationAssignments:editor.activationAssignments,draftRevision:editor.draftRevision,
-    desktopDraftRevision:editor.desktopDraftRevision},actor.user_id);
+   // Inside the install's own transaction, on the newest draft: there is no other edit to check for.
+   await pages.writeLayoutDraft(tenant,page.apiName,variant,{...layout,apiName:page.apiName,label:page.label,
+    activationAssignments:current.activationAssignments,draftRevision:undefined,desktopDraftRevision:undefined},actor.user_id);
    // Templates are not part of a version's page list: they go live with the app's own publish.
-   if(type===TEMPLATE)await pages.publishLayout(tenant,page.apiName,variant,undefined,actor.user_id,true);
+   if(type===TEMPLATE)await pages.publishLayout(tenant,page.apiName,variant,undefined,actor.user_id,true,false);
   }
  }
  const version=await recordAppVersion(db,tenant,app.api,names,[],actor.user_id,menu,home);

@@ -38,7 +38,7 @@ test('the real till app is published, installed, updated and published to GO (Po
  try{
   await db.query(readFileSync(new URL('../src/system-files/schema.sql',import.meta.url),'utf8'));
   await applySystemMigrations(db);
-  for(const slug of ['maker','shopa','shopb'])await new TenantProvisioning(db).provision({slug,name:slug,
+  for(const slug of ['maker','single','shopa','shopb'])await new TenantProvisioning(db).provision({slug,name:slug,
    domain:slug+'.example.org',developerEmail:'admin@'+slug+'.example.org',developerPassword:password});
   server=createSystemServer(db).listen(0,'127.0.0.1');await once(server,'listening');
   const address=server.address();assert.ok(address&&typeof address==='object');
@@ -64,6 +64,15 @@ test('the real till app is published, installed, updated and published to GO (Po
   const made=await addFieldsInOrder(definitions,makerId,fixture.objects.flatMap(object=>(object.fields as Body[])
    .filter(field=>!have.get(object.apiName)?.has(field.apiName)).map(({id:_id,...field})=>({object:object.apiName,field:field as never}))));
   assert.deepEqual(made.skipped,[]);
+  // Added in bulk or one by one: the same fields, down to each setting.
+  const singleId=await tenant('single'),single=new Map((await definitions.list(singleId)).map(object=>[object.apiName,new Set(object.fields.map(field=>field.apiName))]));
+  for(const object of fixture.objects)if(!single.has(object.apiName))await definitions.create(singleId,object.apiName,object.label,[]);
+  await addFieldsInOrder({addField:definitions.addField.bind(definitions),addPlainFields:async()=>new Set<string>()},singleId,
+   fixture.objects.flatMap(object=>(object.fields as Body[]).filter(field=>field.apiName!=='VATRate'&&!single.get(object.apiName)?.has(field.apiName))
+    .map(({id:_id,...field})=>({object:object.apiName,field:field as never}))));
+  const designOf=async(id:string)=>(await definitions.list(id)).map(object=>[object.apiName,(object.fields as Body[])
+   .filter(field=>field.apiName.toLowerCase()!=='vatrate').map(({id:_id,...field})=>field).sort((a,b)=>String(a.apiName)<String(b.apiName)?-1:1)]);
+  assert.deepEqual(await designOf(makerId),await designOf(singleId));
 
   // Its pages, read back from the app's own code.
   const files=new Map<string,Record<string,string>>();
@@ -137,10 +146,20 @@ test('the real till app is published, installed, updated and published to GO (Po
   await computed(shopB,true);
   await install('shopa');
   await computed(shopA,true);
+  for(const token of [shopA,shopB])for(const [key] of files){
+   const path='/metadata/pages/'+key.split('|')[0]+'/layouts/'+key.split('|')[1]+'/editor';
+   const [mine,theirs]=await Promise.all([ok(maker,'GET',path),ok(token,'GET',path)]);
+   const shape=(page:Body)=>page.components.map((item:Body)=>[item.id,item.type,item.label,item.region,item.visible,item.position,Object.keys(item.properties).length]);
+   assert.deepEqual(shape(theirs.page),shape(mine.page),key);
+  }
 
   // Installed is live: as the GO app, and not as the TS one.
   for(const token of [shopA,shopB])
    assert.deepEqual((await ok(token,'GET','/go-publish/apps')).apps.map((row:Body)=>row.apiName),['smarttill']);
+  // The TS app is made when a tenant publishes it itself in App Studio.
+  const live=(await ok(shopB,'GET','/metadata/apps/smarttill/versions')).versions.find((row:Body)=>row.published);
+  const ts=await ok(shopB,'POST','/metadata/apps/smarttill/versions/'+live.version+'/publish',{});
+  assert.ok(ts.standalone.version>0,JSON.stringify(ts.standalone));assert.equal(ts.standalone.error,null);
   assert.equal((await ok(shopB,'POST','/metadata/apps/smarttill/publish-go',{})).status,'published');
   let build:Body={};
   for(let i=0;i<240&&!['built','build-failed'].includes(build.status);i++){

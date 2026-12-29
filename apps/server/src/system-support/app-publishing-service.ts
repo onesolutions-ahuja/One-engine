@@ -524,7 +524,7 @@ export class AppPublishingService{
    const required=parseRequiredObjects(found.required_fields);
    if(!(await this.packageCurrent(actor.tenant_id,pkg)))
     result=await this.packages.install(actor.tenant_id,actor.user_id,pkg,
-     {credentialAliases:prerequisites.aliases,permissionSetsLater:true,alsoRequired:required}) as unknown as Record<string,unknown>;
+     {credentialAliases:prerequisites.aliases,permissionSetsLater:true,layoutsLater:write,alsoRequired:required}) as unknown as Record<string,unknown>;
    // App field seeder: missing Objects / fields are created, existing ones left as they are.
    const seeded=await ensureAppRequiredFields(this.definitions,actor.tenant_id,required);
    await this.apps.install(actor.tenant_id,appApi,seed,actor.user_id);
@@ -553,7 +553,8 @@ export class AppPublishingService{
     {id:found.app_id,api:appApi,storeVersion:found.version},pkg,
     (await this.db.query<{api_name:string}>(`SELECT api_name FROM md_tenant_app_navigation
      WHERE tenant_id=$1 AND app_id=$2 AND entry_type='App Page' ORDER BY sort_order`,
-     [actor.tenant_id,found.app_id])).rows.map(row=>row.api_name),found.home_pages[0]?.pageApi??'');
+     [actor.tenant_id,found.app_id])).rows.map(row=>row.api_name),found.home_pages[0]?.pageApi??'',
+    new Set(result?.writtenPages as string[]??[]));
    return {packaged:true,version:found.version,reused:result?.reused??[],
     addedFields:[...new Set([...(result?.addedFields as string[]??[]),...seeded.addedFields])],flowWarnings,
     skippedFields:[...new Set([...(result?.skippedFields as string[]??[]),...seeded.skippedFields])],

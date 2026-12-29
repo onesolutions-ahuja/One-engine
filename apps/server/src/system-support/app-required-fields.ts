@@ -269,14 +269,15 @@ export type PendingField={object:string;field:RequiredField};
  * A formula or roll-up that cannot work here (it reads something this tenant does not have) is
  * skipped and reported: it holds no data, and one must not stop a whole app.
  */
-export async function addFieldsInOrder(definitions:Pick<ObjectDefinitionService,'addField'>,tenant:string,
+export async function addFieldsInOrder(definitions:Pick<ObjectDefinitionService,'addField'|'addPlainFields'>,tenant:string,
  items:readonly PendingField[]):Promise<{added:string[];skipped:string[]}>{
  const computed=(f:RequiredField)=>/^(roll-up summary|rollup|formula)/.test(baseFieldType(f.dataType))
   ||isRecord(f.rollup)||isRecord(f.formula);
  const rank=(f:RequiredField)=>computed(f)?3:typeof f.controllerFieldApiName==='string'?2
   :isRecord(f.relationship)||typeof f.relatedObject==='string'?1:0;
  let pending=items.map(item=>({...item,reason:''})).sort((a,b)=>rank(a.field)-rank(b.field));
- const added:string[]=[];
+ const added=[...await definitions.addPlainFields(tenant,items)],done=new Set(added);
+ pending=pending.filter(item=>!done.has(item.object+'.'+item.field.apiName));
  while(pending.length){
   const failed:typeof pending=[];
   for(const item of pending){

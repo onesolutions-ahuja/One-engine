@@ -1,4 +1,5 @@
 import {createDeviceComponentOverrides,applyDeviceComponentOverrides,type InheritedComponent} from './page-layout-device-inheritance.js';
+import {insertPageNodes} from '../system-support/page-node-rows.js';
 import {uniqueComponentNames} from '../system-support/page-design-check.js';
 import type {PoolClient} from 'pg';
 import {encodeMetadataValue,decodeMetadataValues,type MetadataValueRow} from './component-runtime.js';
@@ -271,6 +272,11 @@ export class PageLayoutVersionRuntime{
    layoutVariant:variant,readonlyVersion:version};
  }
  async saveDraft(tenant:string,name:string,variant:PageLayoutVariant,raw:unknown,base:PageSnapshot,actor?:string){
+  await this.writeDraft(tenant,name,variant,raw,actor);
+  return this.load(tenant,name,variant,'draft',base);
+ }
+ /** saveDraft for a caller that has no use for the saved page (an install writes many). */
+ async writeDraft(tenant:string,name:string,variant:PageLayoutVariant,raw:unknown,actor?:string):Promise<void>{
   if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid Page layout draft');
   const sent=raw as PageSnapshot & {draftRevision?:number};
   this.validate(sent,name);
@@ -317,21 +323,9 @@ export class PageLayoutVersionRuntime{
       variant!=='Desktop',variant!=='Desktop'&&Boolean(desktop)&&
        (page.canvasFillColor??'#ffffff')!==(desktop?.canvasFillColor??'#ffffff'),
        variant==='Desktop'?null:parentRevision]);
-   for(const [index,c] of nodes.entries()){
-    await client.query(`INSERT INTO md_page_layout_version_nodes
-     (tenant_id,page_id,variant,version,component_key,component_type,label,region,visible,sort_order)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-     [tenant,found.id,variant,version,c.id,c.type,c.label,c.region??'main',c.visible!==false,index]);
-    const props:Array<{path:string;kind:string;text:string|null}>=[];
-    const extra=Object.fromEntries(Object.entries(c).filter(([k])=>!['id','type','label','region','visible','properties'].includes(k)));
-    encodeMetadataValue(c.properties??{},'/props',props);encodeMetadataValue(extra,'/extra',props);
-    for(const p of props){
-     if(p.path.length>1024)throw new Error('Invalid Page property path');
-     await client.query(`INSERT INTO md_page_layout_version_properties
-      (tenant_id,page_id,variant,version,component_key,property_path,value_kind,value_text)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[tenant,found.id,variant,version,c.id,p.path,p.kind,p.text]);
-    }
-   }
+   await insertPageNodes(client,{nodes:'md_page_layout_version_nodes',properties:'md_page_layout_version_properties',
+    key:[['tenant_id','uuid',tenant],['page_id','uuid',found.id],['variant','text',variant],['version','integer',version]]},
+    nodes as unknown as Parameters<typeof insertPageNodes>[2]);
    for(const [index,a] of (page.activationAssignments??[]).entries())await client.query(`INSERT INTO md_page_layout_version_activation
     (tenant_id,page_id,variant,version,assignment_id,scope,app_api,profile_id,record_type_id,desktop,phone,tablet,custom,sort_order)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
@@ -344,7 +338,6 @@ export class PageLayoutVersionRuntime{
       (tenant_id,page_id,actor_user_id,variant,version,operation)
       VALUES($1,$2,$3,$4,$5,'SaveDraft')`,[tenant,found.id,actor,variant,version]);
   });
-  return this.load(tenant,name,variant,'draft',base);
  }
  async publish(tenant:string,name:string,variant:PageLayoutVariant,expected?:number,actor?:string){
   await this.db.transaction(async client=>{

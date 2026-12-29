@@ -128,6 +128,11 @@ test('the real till app is published, installed, updated and published to GO (Po
    for(const id of pictures)assert.ok(!used.includes(id),'still the maker\'s picture '+id);
    for(const row of own)assert.ok(used.includes('asset:'+row.id),row.name+' is shown nowhere');
   };
+  // Its pages show the company's logo: a new company starts with the one the app was designed with.
+  const logo=(color:string)=>JSON.stringify({logoUrl:'https://logos.example.com/'+color+'.png'});
+  await db.query("INSERT INTO md_tenant_settings(tenant_id,setting_key,properties) VALUES($1,'company-profile',$2::jsonb) ON CONFLICT(tenant_id,setting_key) DO UPDATE SET properties=EXCLUDED.properties",[makerId,logo('maker')]);
+  await db.query("INSERT INTO md_tenant_settings(tenant_id,setting_key,properties) VALUES($1,'company-profile',$2::jsonb) ON CONFLICT(tenant_id,setting_key) DO UPDATE SET properties=EXCLUDED.properties",[await tenant('shopb'),logo('own')]);
+  const staff=async(token:string)=>(await ok(token,'GET','/records/StaffMember')).records.map((row:Body)=>[row.Name,row.Role]);
   await db.query("UPDATE md_apps SET api_name='smarttill' WHERE tenant_owner_id IS NOT NULL");
   const {version}=await ok(maker,'POST','/metadata/apps/smarttill/versions',{pages:names,menu:[names[0]],home:names[0]});
   assert.equal(await twice(),1,'saving the app gives the second one its own name');
@@ -160,6 +165,12 @@ test('the real till app is published, installed, updated and published to GO (Po
   await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(false)});
   const shopA=await install('shopa');
   await computed(shopA,false);
+  assert.match((await ok(shopA,'GET','/tenant/brand')).logo,/maker\.png$/);
+  assert.deepEqual(await staff(shopA),[['Owner','Owner']]);
+  // As shops made before have it: corrected once, by the next install.
+  const owner=(await ok(shopA,'GET','/records/StaffMember')).records[0].Id;
+  await ok(shopA,'PATCH','/records/StaffMember/'+owner,{Role:'Manager'});
+  await db.query("DELETE FROM md_system_migrations WHERE version LIKE 'owner-staff-role-v1:%'");
   await pictured('shopa');
   assert.equal((await db.query('SELECT 1 FROM md_app_package_assets')).rowCount,pictures.length);
   // A package listed before that: the names are still made unique on install.
@@ -170,9 +181,11 @@ test('the real till app is published, installed, updated and published to GO (Po
   await db.query('DELETE FROM md_app_package_assets');
   const shopB=await install('shopb');
   await computed(shopB,true);
+  assert.match((await ok(shopB,'GET','/tenant/brand')).logo,/own\.png$/);
   await pictured('shopb');
   await install('shopa');
   await computed(shopA,true);
+  assert.deepEqual(await staff(shopA),[['Owner','Owner']]);
   await pictured('shopa');
   for(const token of [shopA,shopB])for(const [key] of files){
    const path='/metadata/pages/'+key.split('|')[0]+'/layouts/'+key.split('|')[1]+'/editor';

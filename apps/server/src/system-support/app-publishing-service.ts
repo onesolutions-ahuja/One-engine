@@ -6,7 +6,7 @@ import type {PageRuntime} from '../system-files/page-runtime.js';
 import type {FlowRuntime} from '../system-files/flow-runtime.js';
 import type {ComponentLibraryService} from './component-library-service.js';
 import type {MetadataPackage,MetadataPackageService} from './metadata-package-service.js';
-import {installAppAssets,storeAppAssets,withTenantAssets} from './app-package-assets.js';
+import {installAppAssets,seedAppLogo,storeAppAssets,withTenantAssets} from './app-package-assets.js';
 import {packageDigest} from './metadata-package-service.js';
 import {pageLayoutVariant} from '../system-files/page-layout-version-runtime.js';
 import {PublishFormulaError} from '../page-compiler/source/publishedPageCode.js';
@@ -527,6 +527,7 @@ export class AppPublishingService{
    }
    if(pending.length)prerequisites=await this.prerequisiteStatus(actor,items);
    await installAppAssets(this.db,found.app_id,actor,found.assets);
+   await seedAppLogo(this.db,found.app_id,actor.tenant_id,found.metadata_package.contents);
    let result:Record<string,unknown>|null=null;
    const required=parseRequiredObjects(found.required_fields);
    if(!(await this.packageCurrent(actor.tenant_id,pkg)))

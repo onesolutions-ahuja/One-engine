@@ -11,8 +11,14 @@ const menus = new Set<() => void>();
 
 function loadGoApps(request: <T>(path: string) => Promise<T>): Promise<GoApp[]> {
   if (!cache) {
-    cache = request<{ apps: GoApp[] }>('/go-publish/apps')
-      .then((body) => (Array.isArray(body?.apps) ? body.apps : []))
+    cache = request<{ apps: GoApp[]; tenantId?: string }>('/go-publish/apps')
+      .then((body) => {
+        const apps = Array.isArray(body?.apps) ? body.apps : [];
+        // /<app>_go/ typed by hand opens this company's app, also after signing in to another one.
+        if (body?.tenantId) rememberGoTenant(body.tenantId);
+        openAskedGoApp(apps);
+        return apps;
+      })
       .catch(() => {
         cache = undefined; // try again next time the menu renders
         return [];
@@ -33,6 +39,23 @@ export function useGoApps(request: <T>(path: string) => Promise<T>): GoApp[] {
   return apps;
 }
 
+function rememberGoTenant(tenantId: string): void {
+  if (typeof document === 'undefined') return;
+  document.cookie = `go_tenant=${encodeURIComponent(tenantId)}; path=/; SameSite=Lax`
+    + (location.protocol === 'https:' ? '; Secure' : '');
+}
+
+/** A GO app's address was opened while signed out (findapp.go): open it now that somebody signed in. */
+function openAskedGoApp(apps: readonly GoApp[]): void {
+  try {
+    const asked = window.sessionStorage.getItem('md_open_go');
+    if (!asked) return;
+    window.sessionStorage.removeItem('md_open_go');
+    const app = apps.find((item) => item.apiName.toLowerCase() === asked.toLowerCase());
+    if (app) openGoAppValue(goAppValue(app));
+  } catch { /* storage is blocked: the person opens it from the menu */ }
+}
+
 /** Menu value for a GO app; read back by openGoAppValue. */
 export const goAppValue = (app: GoApp) => `${GO_PREFIX}${app.tenantId}:${app.apiName}`;
 
@@ -43,8 +66,7 @@ export function openGoAppValue(value: string): boolean {
   if (!tenantId || !apiName) return false;
   // The Go server serves this tenant's build at /<app>_go/; the cookie only
   // picks the build (code, no data). Data calls use the user's own session.
-  document.cookie = `go_tenant=${encodeURIComponent(tenantId)}; path=/; SameSite=Lax`
-    + (location.protocol === 'https:' ? '; Secure' : '');
+  rememberGoTenant(tenantId);
   window.location.assign(`/${apiName.toLowerCase()}_go/`);
   return true;
 }

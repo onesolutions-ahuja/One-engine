@@ -997,13 +997,13 @@ func (server *Server) handleWeb(writer http.ResponseWriter, request *http.Reques
 		} else if server.till != nil {
 			tenant = server.till.tenantID() // a till has one company
 		}
-		if tenant == "" {
-			http.NotFound(writer, request)
-			return
-		}
 		pkg := server.loader.currentByAPIFold(tenant, match[1])
 		if pkg == nil {
-			http.NotFound(writer, request)
+			if server.till != nil {
+				http.NotFound(writer, request)
+				return
+			}
+			serveFindApp(writer, request, match[1], match[2])
 			return
 		}
 		server.serveWebBuild(writer, request, pkg, match[2], "/"+match[1]+"_go/")

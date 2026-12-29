@@ -1,26 +1,42 @@
 import type {PoolClient} from 'pg';
+import {loadNativeFields,readNativeValueRows} from '../system-files/native-object-query.js';
 import {writeNativeValues} from '../system-files/native-values.js';
 import type {RecordStoredValue} from '../system-files/record-value-write.js';
 
 export const ownerStaffReceipt=(tenantId:string)=>'owner-staff-v1:'+tenantId;
+const base={value_text:null,reference_record_id:null,is_unique:false,case_sensitive:false};
+
+/** Once per tenant: the staff member "Owner" was first made with the role Manager. */
+async function correctOwnerRole(client:PoolClient,tenantId:string):Promise<void>{
+ const receipt='owner-staff-role-v1:'+tenantId;
+ if((await client.query('SELECT 1 FROM md_system_migrations WHERE version=$1',[receipt])).rowCount)return;
+ const native=await loadNativeFields(client,tenantId,'StaffMember');
+ const {rows}=await client.query<{id:string}>(`SELECT r.id FROM md_records r ${readNativeValueRows(native,'r')}
+  WHERE r.tenant_id=$1 AND r.object_api='StaffMember' AND r.is_deleted=false GROUP BY r.id
+  HAVING bool_or(v.field_api='Name' AND v.value_text='Owner') AND bool_or(v.field_api='Role' AND v.value_text='Manager')`,[tenantId]);
+ for(const row of rows)await writeNativeValues(client,tenantId,'StaffMember',row.id,new Map([['Role',{...base,value_text:'Owner'}]]));
+ await client.query(`INSERT INTO md_system_migrations(version,checksum) VALUES($1,'tenant') ON CONFLICT(version) DO NOTHING`,[receipt]);
+}
 
 /** Once per tenant, when it installs an app: if it has no staff yet, the installing user becomes
- * staff member "Owner" (Manager, active). A till's PIN sign-in lists staff to pick from, so a new
+ * staff member "Owner" (role Owner, active). A till's PIN sign-in lists staff to pick from, so a new
  * shop is never left with nobody to sign in as. No PIN is set: Owner creates one on first sign-in.
  * Deleting Owner later never brings it back (the receipt stays). */
 export async function seedOwnerStaff(client:PoolClient,tenantId:string,userId:string):Promise<'seeded'|'done'|'waiting'>{
  const receipt=ownerStaffReceipt(tenantId);
- if((await client.query('SELECT 1 FROM md_system_migrations WHERE version=$1',[receipt])).rowCount)return 'done';
+ if((await client.query('SELECT 1 FROM md_system_migrations WHERE version=$1',[receipt])).rowCount){
+  await correctOwnerRole(client,tenantId);
+  return 'done';
+ }
  if(!(await client.query(`SELECT 1 FROM md_native_objects WHERE tenant_id=$1 AND object_api='StaffMember'`,[tenantId])).rowCount)
   return 'waiting';
  const user=await client.query('SELECT 1 FROM md_users WHERE tenant_id=$1 AND id=$2 AND enabled=true',[tenantId,userId]);
  if(!user.rowCount)return 'waiting';
  const staff=await client.query(`SELECT 1 FROM md_records WHERE tenant_id=$1 AND object_api='StaffMember' AND is_deleted=false LIMIT 1`,[tenantId]);
  if(!staff.rowCount){
-  const base={value_text:null,reference_record_id:null,is_unique:false,case_sensitive:false};
   const values=new Map<string,RecordStoredValue>([
    ['Name',{...base,value_text:'Owner'}],
-   ['Role',{...base,value_text:'Manager'}],
+   ['Role',{...base,value_text:'Owner'}],
    ['Active',{...base,value_boolean:true}],
    ['PinSet',{...base,value_boolean:false}],
    // A User lookup keeps the user's id as text (Users are not records).
@@ -31,6 +47,7 @@ export async function seedOwnerStaff(client:PoolClient,tenantId:string,userId:st
    [tenantId,userId]);
   await writeNativeValues(client,tenantId,'StaffMember',rows[0].id,values);
  }
- await client.query(`INSERT INTO md_system_migrations(version,checksum) VALUES($1,'tenant') ON CONFLICT(version) DO NOTHING`,[receipt]);
+ await client.query(`INSERT INTO md_system_migrations(version,checksum) VALUES($1,'tenant'),($2,'tenant') ON CONFLICT(version) DO NOTHING`,
+  [receipt,'owner-staff-role-v1:'+tenantId]);
  return 'seeded';
 }

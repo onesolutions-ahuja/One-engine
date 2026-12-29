@@ -1069,7 +1069,10 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    assert.equal(code.status,200);
    assert.match(code.headers.get('content-type')??'',/javascript/);
    assert.equal(await code.text(),'start()');
-   assert.equal((await fetch(goBase+'/'+APP+'_go/')).status,404,'no company, no app');
+   // No company known (a typed address): a page that finds it with the person's sign-in.
+   const typed=await fetch(goBase+'/'+APP+'_go/');
+   assert.equal(typed.status,404,'no company, no app');assert.match(await typed.text(),/go-publish\/apps/);
+   assert.doesNotMatch(await (await fetch(goBase+'/'+APP+'_go/assets/gone.js')).text(),/<script>/);
   });
  }catch(error){
   if(log)console.error(log.slice(-4000));

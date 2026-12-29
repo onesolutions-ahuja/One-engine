@@ -15,6 +15,7 @@ const WorkspaceShortcutHelp = React.lazy(() => import('../Navigation/WorkspaceSh
 const GlobalQuickActionLauncher=React.lazy(()=>import('./GlobalQuickActionLauncher'));
 import { MobileAppLauncher, MobilePageActions } from './MobileAppLauncher';
 import { GoAppOptions } from './GoAppOptions';
+import {SetupAccessWait} from './SetupAccessWait';
 import {openGoApp,  openGoAppValue, refreshGoApps } from './goApps';
 import { resolvePageToolbarActions } from '../../pages/PageRuntime/pageToolbarActions';
 import { appPageOpensOn } from './appPageDevices';
@@ -254,7 +255,7 @@ export function renderSetupShell(ctx: any) {
         <main className={`workspace ${route.kind !== 'setup' ? 'workspace-records' : ''} ${workspace === 'flow-builder' ? 'workspace-flow' : ''}`}>
           {setupAccessNotice && <div className="info-callout" role="alert">{setupAccessNotice}</div>}
           {route.kind==='setup' && !sessionPermissionsLoaded &&
-            <section className="setup-card" role="status">Checking Setup permissions…</section>}
+            <SetupAccessWait/>}
           {route.kind==='setup' && sessionPermissionsLoaded && !setupRouteAllowed &&
             <section className="setup-card" role="alert">
               <h1>{workspace==='rbac'&&route.resourceApiName==='Queues'?'Queues access required':

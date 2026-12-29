@@ -279,7 +279,10 @@ export function useSetupMetadata(ctx: any) {
       // App pages draw at once from this browser's last bootstrap (same user only) and take
       // the fresh one in the background. Setup screens always wait for the fresh answer.
       const saved = !entryTiming?.landing && route.kind !== 'setup' ? cachedLanding<Landing>() : undefined;
-      let landing = saved ?? await freshLanding;
+      // One slow answer must not hold every Setup screen at "Checking Setup permissions": after
+      // 6 seconds its parts are asked for on their own (/auth/me is small and fast).
+      let landing = saved ?? await Promise.race([freshLanding,
+        new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 6000))]);
       if (saved) {
         // The full load below applies the fresh objects/pages/apps/session when they arrive.
         const fromFresh = <T,>(path: string, pick: (value: Landing) => T, fallback: T): Promise<T> =>

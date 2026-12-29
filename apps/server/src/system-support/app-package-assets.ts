@@ -68,3 +68,19 @@ export async function installAppAssets(db:Db,appId:string,actor:{tenant_id:strin
   ON CONFLICT(id) DO NOTHING`,[appId,assets,actor.tenant_id,actor.user_id,
   assets.map(id=>tenantAssetId(actor.tenant_id,id))])).rowCount??0;
 }
+
+/**
+ * Pages show a logo as @ThisTenant.Company.Logo: the company's own, which a new company does not have
+ * yet. Until it uploads one in Company Settings it gets the logo the app was designed with (the
+ * publisher's). A logo the company has is never replaced.
+ */
+export async function seedAppLogo(db:Db,appId:string,tenant:string,design:unknown):Promise<boolean>{
+ if(!/@ThisTenant\.Company\.Logo/i.test(JSON.stringify(design)??''))return false;
+ return Boolean((await db.query(`INSERT INTO md_tenant_settings(tenant_id,setting_key,properties)
+  SELECT $2,'company-profile',jsonb_build_object('logoUrl',s.properties->>'logoUrl') FROM md_app_publications p
+   JOIN md_tenant_settings s ON s.tenant_id=p.source_tenant_id AND s.setting_key='company-profile'
+   WHERE p.app_id=$1 AND p.source_tenant_id<>$2 AND COALESCE(s.properties->>'logoUrl','')<>''
+  ON CONFLICT(tenant_id,setting_key) DO UPDATE SET properties=md_tenant_settings.properties||EXCLUDED.properties,
+   revision=md_tenant_settings.revision+1,updated_at=now()
+   WHERE COALESCE(md_tenant_settings.properties->>'logoUrl','')=''`,[appId,tenant])).rowCount);
+}

@@ -409,7 +409,7 @@ export function registerPublishGoRoutes(app:Express,deps:PublishGoDeps){
    }catch{/* no access: not listed */}
   }
   res.setHeader('Cache-Control','private, no-store');
-  res.status(200).json({apps});
+  res.status(200).json({apps,tenantId:actor.tenant_id});
  }));
  app.get('/api/metadata/apps/:apiName/publish-go/report',wrap(async(req,res)=>{
   const actor=authenticated(req);

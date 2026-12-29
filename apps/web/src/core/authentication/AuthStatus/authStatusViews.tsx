@@ -3,6 +3,7 @@ import { useState, useRef, useEffect, type FormEvent } from 'react';
 import { ChevronDown, X, Wifi, WifiOff } from 'lucide-react';
 import {useDismissOnOutside} from '../../accessibility/Dismiss/useDismissOnOutside';
 import { apiRequest, apiBase } from '../Client/authClient';
+import { getAuthenticatedFormulaBindingContext } from '../../components/RegisteredComponent/fieldExpressionRuntime';
 import { appLockHere, lockTillScreen } from '../TillDevice/tillDevice';
 
 export function ProfilePasswordMenu({ onLogout, onPasswordChanged }: { onLogout: () => Promise<void> | void; onPasswordChanged: () => void }) {
@@ -48,10 +49,24 @@ export function ProfilePasswordMenu({ onLogout, onPasswordChanged }: { onLogout:
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not change password'); }
     finally { setBusy(false); }
   };
+  // Who is signed in: already in memory from the session, so no extra request.
+  const session = getAuthenticatedFormulaBindingContext();
+  const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+  const email = text(session?.user?.Email);
+  const name = text(session?.user?.Name) || email;
+  const staff = text(session?.user?.StaffName);
+  const company = text(session?.organization?.Name);
   return <div className="profile-menu-wrap" ref={profileMenuRef}>
-    <button type="button" className="user-menu" aria-label="User profile" aria-expanded={open}
-      onClick={() => setOpen((state) => !state)}>Profile <ChevronDown size={13} /></button>
+    <button type="button" className="user-menu" aria-label={name ? `User profile: ${name}` : 'User profile'} title={email || undefined} aria-expanded={open}
+      onClick={() => setOpen((state) => !state)}><span className="user-menu-name">{name || 'Profile'}</span> <ChevronDown size={13} /></button>
     {open && <div className="profile-menu-panel">
+      {name && <div className="profile-menu-identity">
+        <span>Signed in as</span>
+        <strong>{name}</strong>
+        {email && email !== name && <span>{email}</span>}
+        {staff && <span>Staff: {staff}</span>}
+        {company && <span>{company}</span>}
+      </div>}
       <button type="button" onClick={() => { setEditing(true); setOpen(false); reset(); }}>Change Password</button>
       <button type="button" onClick={() => { setPhoneOpen(true); setOpen(false); }}>Recovery Mobile</button>
       <button type="button" onClick={() => { resetPin(); setPinOpen(true); setOpen(false); }}>Till PIN</button>

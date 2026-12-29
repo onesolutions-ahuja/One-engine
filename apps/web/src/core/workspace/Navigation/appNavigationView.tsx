@@ -17,7 +17,7 @@ declare const __METADRIVE_WEB_RELEASE__: { commit: string | null; builtAt: strin
 type ProductionStatus = {
  configured: boolean; canDeploy: boolean; latestCommit: string | null;
  error?: string;
- permission?: {hasOneEngine:boolean;hasPlatformTenant:boolean;hasOperationsManage:boolean};
+ permission?: {hasOneEngine:boolean;hasOperationsManage:boolean};
  oci?: {
   state:'idle'|'running'|'succeeded'|'failed';
   sha:string|null;
@@ -380,7 +380,7 @@ export function NavigationLoadTime({ routeKey, startedAt, ready, kind, authMs, r
             !deployment.latestCommit || deploymentBusy || deployment.active || deploymentRequested ||
             (deployment.latestCommit === oracle.release?.commit &&
              deployment.latestCommit === webRelease?.commit)}
-          title={!deployment?.canDeploy ? 'Platform OneEngine deployment permission required'
+          title={!deployment?.canDeploy ? 'OneEngine permission set required'
             : !deployment.configured ? 'The OCI deployment helper is unavailable'
             : deployment.active ? 'An OCI deployment is running'
             : undefined}
@@ -390,9 +390,7 @@ export function NavigationLoadTime({ routeKey, startedAt, ready, kind, authMs, r
         </button>
         </div>
         {deployment && !deployment.canDeploy && <p className="navigation-diagnostics-note" role="alert">
-          Deployment blocked: {!deployment.permission?.hasPlatformTenant
-            ? 'Deployment is restricted to the platform tenant. '
-            : ''}{!deployment.permission?.hasOneEngine
+          Deployment blocked: {!deployment.permission?.hasOneEngine
             ? 'OneEngine permission set is not assigned to your account. '
             : ''}{!deployment.permission?.hasOperationsManage
             ? 'PlatformOperations manage permission is missing or denied in OneEngine RBAC. '

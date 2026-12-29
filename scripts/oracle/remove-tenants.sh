@@ -35,7 +35,7 @@ BEGIN
    JOIN information_schema.tables b USING(table_schema,table_name)
    WHERE c.table_schema=current_schema() AND b.table_type='BASE TABLE'
     AND c.column_name IN ('tenant_id','target_tenant_id','tenant_owner_id') AND c.table_name<>'md_tenants' LOOP
-  EXECUTE format('DELETE FROM %I WHERE %I IN (SELECT id FROM gone)',r.t,r.k);
+  EXECUTE format('DELETE FROM %I WHERE %I::text IN (SELECT id::text FROM gone)',r.t,r.k);
   GET DIAGNOSTICS n=ROW_COUNT; total:=total+n;
  END LOOP;
  DELETE FROM md_tenants WHERE id IN (SELECT id FROM gone);

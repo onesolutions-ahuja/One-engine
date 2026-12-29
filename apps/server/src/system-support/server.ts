@@ -27,6 +27,7 @@ import {applySystemMigrations} from './system-migrations.js';
 import {loadFlowCapabilityCatalog} from '../system-files/flow-capability-catalog.js';
 import {finishFlowOrchestrationDecision} from '../system-files/flow-orchestration-runtime.js';
 import {seedConnectorAppCatalog} from '../app-seeders/connector-apps.js';
+import {backfillAppAssets} from './app-package-assets.js';
 import {deleteRemovedTenantApps} from '../app-seeders/removed-tenant-apps.js';
 import {retireRemovedApps,deleteRetiredChatterMetadata} from '../app-seeders/retired-apps.js';
 import {migrateSmartRendererKeys} from '../app-seeders/smart-components.js';
@@ -3838,6 +3839,8 @@ export async function startSystemServer() {
   const db=new SqlPersistence(process.env.DATABASE_URL??'');
   try { await applySystemMigrations(db); await db.verifySchema();
     await retireRemovedApps(db); // Discontinue catalog listings without removing tenant records.
+    await backfillAppAssets(db).then(count=>{if(count)console.info('App pictures stored:',count);})
+      .catch(error=>console.error('App pictures not stored',error));
     // Never stops the start: a failure is logged and the apps stay as they are.
     await deleteRemovedTenantApps(db).then(({removed,kept})=>{
       if(removed.length||kept.length)console.log('Removed tenant apps:',removed.join(', ')||'none','- kept:',kept.join(', ')||'none');

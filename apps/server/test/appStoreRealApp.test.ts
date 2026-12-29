@@ -24,6 +24,8 @@ test('the real till app is published, installed, updated and published to GO (Po
  const {applySystemMigrations}=await import('../src/system-support/system-migrations.js');
  const {TenantProvisioning}=await import('../src/system-files/tenant-provisioning.js');
  const {deleteRemovedTenantApps}=await import('../src/app-seeders/removed-tenant-apps.js');
+ const {backfillAppAssets}=await import('../src/system-support/app-package-assets.js');
+ const {ASSETS_BY_ID_QUERY}=await import('../src/go-converter/sql-input/queries.mjs') as unknown as {ASSETS_BY_ID_QUERY:string};
  const {createSystemServer}=await import('../src/system-support/server.js');
  const schema='app_store_real_'+Date.now(),password='Local-test-Pw-12345';
  const setup=new Pool({connectionString:url});
@@ -197,6 +199,16 @@ test('the real till app is published, installed, updated and published to GO (Po
   // Installed is live: as the GO app, and not as the TS one.
   for(const token of [shopA,shopB])
    assert.deepEqual((await ok(token,'GET','/go-publish/apps')).apps.map((row:Body)=>row.apiName),['smarttill']);
+  // A shop whose pages still name the maker's pictures (installed before they came along) sees them too:
+  // from the app it has installed. Nobody else does, and a product's picture is nobody else's.
+  await db.query('DELETE FROM md_app_package_assets');await db.query("DELETE FROM md_system_migrations WHERE version='app-package-assets-v1'");
+  assert.equal(await backfillAppAssets(db),pictures.length);assert.equal(await backfillAppAssets(db),0);
+  const picture=async(token:string,id:string)=>{const answer=await fetch(base+'/media-assets/'+id+'/raw',{headers:{authorization:'Bearer '+token}});
+   return answer.ok?Buffer.from(await answer.arrayBuffer()).equals(bytes(id)):false;};
+  for(const id of pictures){assert.equal(await picture(shopA,id),true);assert.equal(await picture(await login('single'),id),false);}
+  assert.equal(await picture(shopA,productPicture),false);assert.equal(await picture(maker,productPicture),true);
+  const bundled=await db.query(ASSETS_BY_ID_QUERY,[await tenant('shopa'),[...pictures,productPicture]]);
+  assert.deepEqual(bundled.rows.map((row:Body)=>row.id).sort(),pictures);
   // Uninstalled: gone from the menus with everything it brought kept, and an install brings it back.
   const goNames=async(token:string)=>(await ok(token,'GET','/go-publish/apps')).apps.map((row:Body)=>row.apiName);
   await ok(shopA,'POST','/records/Product',{Name:'Kept'});

@@ -471,11 +471,18 @@ WHERE tenant_id = $1`;
 
 // ---- assets ----------------------------------------------------------------------
 // Referenced from metadata as the string asset:<uuid>. $2 = asset ids.
+// The tenant's own files, else the pictures of an AppExchange app it has installed.
 // content is bytea; the reader base64-encodes it into the bundle.
 export const ASSETS_BY_ID_QUERY = `
 SELECT id, name, content_type, byte_size, checksum, content
 FROM md_tenant_media_assets
-WHERE tenant_id = $1 AND id = ANY($2::uuid[])`;
+WHERE tenant_id = $1 AND id = ANY($2::uuid[])
+UNION ALL
+SELECT * FROM (SELECT DISTINCT ON (s.asset_id) s.asset_id, s.name, s.content_type, s.byte_size, s.checksum, s.content
+ FROM md_app_package_assets s
+ JOIN md_app_installations i ON i.app_id = s.app_id AND i.tenant_id = $1
+ WHERE s.asset_id = ANY($2::uuid[]) AND NOT EXISTS (SELECT 1 FROM md_tenant_media_assets m WHERE m.tenant_id = $1 AND m.id = s.asset_id)
+ ORDER BY s.asset_id, s.app_id) shared`;
 
 /** Every query, by name -- tests assert $1 tenant scoping on all of them. */
 export const QUERIES = {

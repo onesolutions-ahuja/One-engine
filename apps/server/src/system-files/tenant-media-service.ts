@@ -7,6 +7,10 @@ import {loadNativeFields,readNativeValueRows} from './native-object-query.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const limit=512*1024*1024;
 const pdfType='application/pdf';
+/** A company reads its own files, and the pictures of the pages of an AppExchange app it has installed. */
+const readable=`(SELECT name,content_type,byte_size,checksum,content,0 AS shared FROM md_tenant_media_assets WHERE tenant_id=$1 AND id=$2
+ UNION ALL SELECT s.name,s.content_type,s.byte_size,s.checksum,s.content,1 FROM md_app_package_assets s
+  JOIN md_app_installations i ON i.app_id=s.app_id AND i.tenant_id=$1 WHERE s.asset_id=$2) found ORDER BY shared LIMIT 1`;
 /** Fail closed: safe base64, bounded bytes and a document signature. */
 export function validateTenantDocument(contentType:string,contentBase64:string,maxBytes=5*1024*1024){
  if(contentType!==pdfType||!contentBase64||contentBase64.length>Math.ceil(maxBytes/3)*4)
@@ -65,7 +69,7 @@ export class TenantMediaService {
     if(!uuid.test(id))throw new Error('Invalid media asset ID');
     const {rows}=await this.db.query<{
       name:string;content_type:string;byte_size:number;checksum:string;content:Buffer
-    }>('SELECT name,content_type,byte_size,checksum,content FROM md_tenant_media_assets WHERE tenant_id=$1 AND id=$2',
+    }>('SELECT name,content_type,byte_size,checksum,content FROM '+readable,
       [tenantId,id]);
     const asset=rows[0];
     if(!asset)throw new Error('Media asset not found');
@@ -84,7 +88,7 @@ export class TenantMediaService {
     if(!uuid.test(id))throw new Error('Invalid media asset ID');
     const {rows}=await this.db.query<{
       content_type:string;byte_size:number;checksum:string;content:Buffer
-    }>('SELECT content_type,byte_size,checksum,content FROM md_tenant_media_assets WHERE tenant_id=$1 AND id=$2',
+    }>('SELECT content_type,byte_size,checksum,content FROM '+readable,
       [tenantId,id]);
     const asset=rows[0];
     if(!asset)throw new Error('Media asset not found');

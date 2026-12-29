@@ -271,7 +271,6 @@ export class AppPublishingService{
   await this.db.transaction(async client=>{
    await client.query('UPDATE md_app_publications SET listed=false,removed_at=now() WHERE app_id=$1',[entry.app_id]);
    await client.query('DELETE FROM md_app_package_manifests WHERE app_id=$1',[entry.app_id]);
-   await client.query('DELETE FROM md_app_package_assets WHERE app_id=$1',[entry.app_id]);
    await client.query(`INSERT INTO md_security_events(tenant_id,actor_user_id,action,details)
     VALUES($1,$2,'app-exchange.removed',$3::jsonb)`,[actor.tenant_id,actor.user_id,
     JSON.stringify({app:entry.api_name,installs:entry.installs})]);

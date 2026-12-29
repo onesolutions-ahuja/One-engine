@@ -23,13 +23,29 @@ export function designAssetIds(design:unknown):string[]{
   .map(match=>(match[1]??match[2]).toLowerCase()))].sort();
 }
 
-/** Publish: keep the design's pictures with the app. They replace those of the version before. */
+/** Publish: keep the design's pictures with the app. Those of older versions stay: a company may still run one. */
 export async function storeAppAssets(db:Db,appId:string,tenant:string,design:unknown):Promise<number>{
  const ids=designAssetIds(design);
- await db.query('DELETE FROM md_app_package_assets WHERE app_id=$1',[appId]);
  return (await db.query(`INSERT INTO md_app_package_assets(app_id,asset_id,name,content_type,byte_size,checksum,content)
   SELECT $1,id,name,content_type,byte_size,checksum,content FROM md_tenant_media_assets
-  WHERE tenant_id=$2 AND id=ANY($3::uuid[])`,[appId,tenant,ids])).rowCount??0;
+  WHERE tenant_id=$2 AND id=ANY($3::uuid[]) ON CONFLICT(app_id,asset_id) DO NOTHING`,[appId,tenant,ids])).rowCount??0;
+}
+
+/** Once: the pictures of every app version listed before they were stored with the app. */
+export async function backfillAppAssets(db:Pick<SqlPersistence,'transaction'>):Promise<number>{
+ return db.transaction(async client=>{
+  const receipt='app-package-assets-v1';
+  if((await client.query('SELECT 1 FROM md_system_migrations WHERE version=$1',[receipt])).rowCount)return 0;
+  const {rows}=await client.query<{app_id:string;tenant:string;version:number}>(`SELECT p.app_id,p.source_tenant_id AS tenant,m.version
+   FROM md_app_publications p JOIN md_app_package_manifests m ON m.app_id=p.app_id ORDER BY 1,3`);
+  let stored=0;
+  for(const row of rows){
+   const {rows:[found]}=await client.query<{design:unknown}>("SELECT metadata_package->'contents' AS design FROM md_app_package_manifests WHERE app_id=$1 AND version=$2",[row.app_id,row.version]);
+   stored+=await storeAppAssets(client as never,row.app_id,row.tenant,found.design);
+  }
+  await client.query("INSERT INTO md_system_migrations(version,checksum) VALUES($1,'platform') ON CONFLICT(version) DO NOTHING",[receipt]);
+  return stored;
+ });
 }
 
 /** One picture has one id per company, the same on every install and update of the app. */

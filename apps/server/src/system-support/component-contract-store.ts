@@ -64,20 +64,28 @@ export async function writeComponentContract(client:Pick<PoolClient,'query'>,ten
 /** Resolve trusted, published tenant schemas in one tenant-scoped query. Never accept a schema from a page payload. */
 export async function validatePageComponentContracts(client:Pick<PoolClient,'query'>,tenant:string,
  components:readonly {type?:unknown;properties?:unknown}[],device?:PropertyDevice){
+ const [first]=await componentContractIssues(client,tenant,components,device);
+ if(first)throw Error('Invalid Page component settings: '+first.message);
+}
+/** Every component whose settings its library contract refuses, by its place in the list. */
+export async function componentContractIssues(client:Pick<PoolClient,'query'>,tenant:string,
+ components:readonly {type?:unknown;properties?:unknown}[],device?:PropertyDevice):Promise<Array<{index:number;message:string}>>{
+ const found:Array<{index:number;message:string}>=[];
  const names=[...new Set(components.flatMap(c=>typeof c.type==='string'&&c.type.startsWith('Custom:')?[c.type.slice(7)]:[]))];
- if(!names.length)return;
+ if(!names.length)return found;
  const {rows}=await client.query<MetadataValueRow&{component_api:string;version:number}>(`SELECT p.component_api,p.version,p.property_path,p.value_kind,p.value_text
   FROM md_component_library_contract_properties p JOIN md_component_library_heads h
    ON h.tenant_id=p.tenant_id AND h.component_api=p.component_api AND h.published_version=p.version
   WHERE p.tenant_id=$1 AND p.component_api=ANY($2::text[])`,[tenant,names]);
  const byName=new Map(names.map(name=>[name,decodeMetadataValues(rows.filter(r=>r.component_api===name)) as ComponentContract]));
- for(const component of components){
+ for(const [index,component] of components.entries()){
   if(typeof component.type!=='string'||!component.type.startsWith('Custom:'))continue;
   const api=component.type.slice(7),contract=byName.get(api);
   const definitions=availableComponentSettings(contract?.propertyDefinitions??[],device,rows.find(r=>r.component_api===api)?.version);
   if(!definitions.length)continue;
   const values=isPropertyRecord(component.properties)?component.properties:{};
   const issues=validateComponentSettings(definitions.filter(d=>d.schemaVersion===1),resolveComponentSettings(definitions,values));
-  if(issues.length)throw Error('Invalid Page component settings: '+issues.map(i=>i.path+' '+i.message).join('; '));
+  if(issues.length)found.push({index,message:issues.map(i=>i.path+' '+i.message).join('; ')});
  }
+ return found;
 }

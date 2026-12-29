@@ -5,9 +5,11 @@ import type {PageRuntime} from '../system-files/page-runtime.js';
 import {pageLayoutVariant} from '../system-files/page-layout-version-runtime.js';
 import {PublishFormulaError} from '../page-compiler/source/publishedPageCode.js';
 import {answerWhenReady} from './long-answer.js';
+import {uniqueComponentNames} from './page-design-check.js';
 import {rebuildStandalone,type StandaloneBuilder} from '../page-compiler/standalone/standaloneStore.js';
 import {assertMetadataPackageEditable} from './metadata-package-service.js';
 import {deletePagePermanently} from './page-permanent-delete.js';
+import {pageTargets} from './store-app-pages.js';
 import {assertPrintTemplateUnused} from './print-template-lock.js';
 import type {PoolClient} from 'pg';
 import {exportInventoryCsv,inventoryDefinitions,type InventoryPage} from './page-inventory-csv.js';
@@ -125,6 +127,31 @@ export async function recordAppVersion(db:SqlPersistence,tenant:string,app:strin
  });
 }
 
+/**
+ * Two components of one page with the same name (an old import): the page is saved again, which
+ * gives the second one its own name. Pages without any are not touched.
+ */
+export async function repairComponentNames(db:SqlPersistence,pages:PageRuntime,tenant:string,actor:string):Promise<string[]>{
+ const {rows}=await db.query<{api_name:string;variant:string}>(`SELECT p.api_name,h.variant
+  FROM md_page_definitions p JOIN md_page_layout_heads h ON h.tenant_id=p.tenant_id AND h.page_id=p.id
+  JOIN md_page_layout_version_properties v ON v.tenant_id=h.tenant_id AND v.page_id=h.page_id
+   AND v.variant=h.variant AND v.version=h.draft_version AND v.property_path='/props/navigatorName'
+  WHERE p.tenant_id=$1 AND p.enabled=true AND btrim(COALESCE(v.value_text,''))<>''
+   AND NOT EXISTS(SELECT 1 FROM md_metadata_package_components c JOIN md_metadata_package_installations i
+    ON i.tenant_id=c.tenant_id AND i.package_api=c.package_api AND i.active AND i.package_type='Managed'
+    WHERE c.tenant_id=p.tenant_id AND c.component_type='page' AND c.component_api=p.api_name)
+  GROUP BY p.api_name,h.variant
+  HAVING count(*)>count(DISTINCT regexp_replace(lower(btrim(v.value_text)),'[ -]+','_','g'))
+  ORDER BY p.api_name,(h.variant<>'Desktop')`,[tenant]);
+ for(const row of rows){
+  const variant=pageLayoutVariant(row.variant);
+  const page=await pages.editor(tenant,row.api_name,variant) as unknown as Record<string,unknown>&{components:unknown[]};
+  await pages.saveLayoutDraft(tenant,row.api_name,variant,{...page,desktopDraftRevision:undefined,
+   components:uniqueComponentNames(page.components)},actor);
+ }
+ return rows.map(row=>row.api_name+'.'+row.variant);
+}
+
 /** App Studio page bar ×, applied on Save: the page is hidden (not wiped) while a kept version
  * still uses it, so Restore can bring it back. Wiped for good when none does. */
 export async function deleteAppPage(db:SqlPersistence,tenant:string,app:string,page:string,actor:string):Promise<void>{
@@ -204,7 +231,9 @@ export type PublishResult={standalone:{version:number|null;issues:string[];error
  * The app's standalone build is rebuilt on EVERY publish, even when no page layout changed: a
  * fix to the build itself must reach the app on the next publish, not never. */
 export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tenant:string,app:string,
- version:number,actor:string,build?:StandaloneBuilder):Promise<PublishResult>{
+ version:number,actor:string,build?:StandaloneBuilder,
+ /** An app from AppExchange: checked before it was listed, and run as its GO app (no TS build). */
+ fromStore=false):Promise<PublishResult>{
  const found=await db.query<{error_count:number}>(`SELECT error_count FROM md_app_versions
   WHERE tenant_id=$1 AND app_api=$2 AND version=$3`,[tenant,app,version]);
  if(!found.rowCount)throw new Error('App version not found');
@@ -236,12 +265,25 @@ export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tena
   ON CONFLICT DO NOTHING`,[tenant,app,version]);
  // Formula errors on any page stop the whole publish, before anything goes live.
  const problems:string[]=[];
- for(const row of rows){
-  if(row.published_version===row.page_version&&row.draft_version===row.page_version)continue;
-  try{await pages.assertFormulas(tenant,row.page_api,pageLayoutVariant(row.layout_variant),row.page_version);}
-  catch(error){if(error instanceof PublishFormulaError)problems.push(...error.issues.map(issue=>row.page_api+': '+issue));else throw error;}
+ if(!fromStore){
+  const printed=new Set<string>();
+  for(const row of rows){
+   const variant=pageLayoutVariant(row.layout_variant);
+   const page=await pages.version(tenant,row.page_api,variant,row.page_version);
+   for(const name of pageTargets(JSON.stringify((page as {components?:unknown}).components??[])).templates)printed.add(name);
+   problems.push(...(await pages.publishIssues(tenant,page,variant)).map(issue=>row.page_api+': '+issue));
+  }
+  // The receipts and labels it prints go live with it.
+  const templates=(await db.query<{api_name:string;variant:string;draft_version:number}>(`SELECT p.api_name,h.variant,h.draft_version
+   FROM md_page_definitions p JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id AND d.page_type='Print Template'
+   JOIN md_page_layout_heads h ON h.tenant_id=p.tenant_id AND h.page_id=p.id AND h.variant='Desktop' AND h.draft_version IS NOT NULL
+   WHERE p.tenant_id=$1 AND p.enabled=true AND p.api_name=ANY($2::text[]) ORDER BY p.api_name`,[tenant,[...printed]])).rows;
+  for(const row of templates){
+   const page=await pages.version(tenant,row.api_name,'Desktop',row.draft_version);
+   problems.push(...(await pages.publishIssues(tenant,page,'Desktop')).map(issue=>row.api_name+': '+issue));
+  }
  }
- if(problems.length)throw new PublishFormulaError(problems,'this app version');
+ if(problems.length)throw new PublishFormulaError([...new Set(problems)],'this app version');
  for(const row of rows){
   if(row.published_version===row.page_version&&row.draft_version===row.page_version)continue;
   const variant=pageLayoutVariant(row.layout_variant);
@@ -256,6 +298,7 @@ export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tena
    WHERE tenant_id=$1 AND app_api=$2`,[tenant,app,version,actor]);
   await pruneAppVersions(client,tenant,app);
  });
+  if(fromStore)return {standalone:{version:null,issues:[],error:null}};
   await pages.rebuildAppPackage(tenant,app);
  // Always, after the version is live: the app link opens this build, and publishing with no page
  // change used to leave the app with no build at all (version 0, "publish it" forever).
@@ -312,6 +355,7 @@ export function registerAppVersionRoutes(app:Express,db:SqlPersistence,rbac:Rbac
   await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
   await rbac.require(actor.tenant_id,actor.user_id,'App:'+name,'manage');
   const pageNames=Array.isArray(req.body?.pages)?req.body.pages.filter((item:unknown):item is string=>typeof item==='string'):[];
+  await repairComponentNames(db,pages,actor.tenant_id,actor.user_id);
   const strings=(value:unknown)=>Array.isArray(value)?value.filter((item:unknown):item is string=>typeof item==='string'):[];
   const version=await recordAppVersion(db,actor.tenant_id,name,pageNames,errorLines(req.body?.errors),actor.user_id,
    strings(req.body?.menu),typeof req.body?.home==='string'?req.body.home:'');

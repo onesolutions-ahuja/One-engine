@@ -13,8 +13,8 @@ export function setPublishFormulaCheck(next:PublishFormulaCheck|null):void{formu
 /** Publish is refused while a page has formula errors (unknown function, bad field, does not convert). */
 export class PublishFormulaError extends Error{
  constructor(readonly issues:string[],page:string){
-  super('Not published: '+page+' has '+issues.length+' formula error'+(issues.length===1?'':'s')+' to fix: '
-   +issues.slice(0,5).join('; ')+(issues.length>5?' …':''));
+  super('Not published: '+page+' has '+issues.length+' error'+(issues.length===1?'':'s')+' to fix: '
+   +issues.slice(0,20).join('; ')+(issues.length>20?' … and '+(issues.length-20)+' more':''));
   this.name='PublishFormulaError';
  }
 }

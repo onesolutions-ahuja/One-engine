@@ -69,8 +69,8 @@ function serialised<T>(run:()=>Promise<T>):Promise<T>{
  return result;
 }
 let buildChain:Promise<unknown>=Promise.resolve();
-function queueBuild(run:()=>Promise<void>):void{
- buildChain=buildChain.then(run,run).catch(error=>{console.error('PublishGO build failed',error);});
+function queueBuild(run:()=>Promise<void>):Promise<unknown>{
+ return buildChain=buildChain.then(run,run).catch(error=>{console.error('PublishGO build failed',error);});
 }
 
 /** Role rules for things outside this app are left out of the package and
@@ -94,7 +94,7 @@ export const drawnByLiveUi=(warning:string)=>/^ERROR: page "[^"]*": .*, setting 
  ||/^setting \S+ is not known to GO/.test(warning)||/^referenced asset:/.test(warning)||/: this is a template page /.test(warning);
 
 type PublishOutcome=
- |{status:'published';body:Record<string,unknown>}
+ |{status:'published';body:Record<string,unknown>;built:Promise<Record<string,unknown>>}
  |{status:'blocked';body:Record<string,unknown>};
 
 type PoolClient={
@@ -221,10 +221,10 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     assets:result.manifest.assetCount??0,
    },build,warnings:all});
   kept=true;
-  queueBuild(async()=>{
+  let report:Record<string,unknown>={status:'published',build:{status:'build-failed',error:'The build did not run'}};
+  const built=queueBuild(async()=>{
    const started=Date.now();
    await recordPublishReport(deps,actor,apiName,'published',body({status:'building',version}));
-   let report:Record<string,unknown>;
    try{
     const built=await (deps.buildApp??buildLiveApp)(folder,version,input,deps);
     const pruned=await folder.finish(version,{version,appApi:apiName,tenantId:actor.tenant_id,appId,
@@ -236,8 +236,8 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     report=body({status:'build-failed',version,error:(error as Error).message});
    }
    await recordPublishReport(deps,actor,apiName,'published',report);
-  });
-  return {status:'published',body:body({status:'queued',version})};
+  }).then(()=>report);
+  return {status:'published',body:body({status:'queued',version}),built};
  }finally{
   if(!kept)await folder.discard(version).catch(()=>undefined);
  }
@@ -341,6 +341,36 @@ async function lastPublishReport(deps:PublishGoDeps,actor:{tenant_id:string},
  }
 }
 
+/** One publish, guarded and reported: the route and an AppExchange install both come here. */
+async function reportedPublish(deps:PublishGoDeps,actor:{tenant_id:string;user_id:string},apiName:string,
+ version?:number):Promise<PublishOutcome>{
+ return serialised(async()=>{
+  try{
+   const result=await publishGo(deps,actor,apiName,version);
+   await recordPublishReport(deps,actor,apiName,result.status,result.body);
+   return result;
+  }catch(error){
+   await recordPublishReport(deps,actor,apiName,'failed',{
+    status:'failed',
+    error:error instanceof Error?error.message:String(error),
+    blocked:[],warnings:[],
+    ...(version!==undefined?{appVersion:version}:{}),
+   });
+   throw error;
+  }
+ });
+}
+/** Publish GO and wait for its build. Null: the app is live; otherwise why it is not. */
+export async function publishGoAndBuild(deps:PublishGoDeps,actor:{tenant_id:string;user_id:string},
+ apiName:string,version:number):Promise<string|null>{
+ await deps.rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
+ await deps.rbac.require(actor.tenant_id,actor.user_id,'App:'+apiName,'manage');
+ const result=await reportedPublish(deps,actor,apiName,version);
+ if(result.status==='blocked')return (result.body.blocked as string[]).slice(0,10).join('; ')||'Publish GO was blocked';
+ const build=(await result.built).build as {status?:string;error?:string}|undefined;
+ return build?.status==='built'?null:build?.error??'The GO app could not be built';
+}
+
 export function registerPublishGoRoutes(app:Express,deps:PublishGoDeps){
  app.post('/api/metadata/apps/:apiName/publish-go',wrap(async(req,res)=>{
   const actor=authenticated(req);
@@ -355,27 +385,10 @@ export function registerPublishGoRoutes(app:Express,deps:PublishGoDeps){
   // normal 403, and no SQL bundle is read for them.
   await deps.rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
   await deps.rbac.require(actor.tenant_id,actor.user_id,'App:'+apiName,'manage');
-  // Record the last report inside the serialised publish, so a later
-  // publish cannot overwrite it out of order. A thrown failure is recorded
-  // as 'failed' (message only), then rethrown unchanged.
   res.setHeader('Cache-Control','private, no-store');
   // Blocked is 422; on a very long publish the 200 is already sent and the body says 'blocked'.
-  await answerWhenReady(res,()=>serialised(async()=>{
-   try{
-    const result=await publishGo(deps,actor,apiName,
-     typeof requested==='number'?requested:undefined);
-    await recordPublishReport(deps,actor,apiName,result.status,result.body);
-    return result.body;
-   }catch(error){
-    await recordPublishReport(deps,actor,apiName,'failed',{
-     status:'failed',
-     error:error instanceof Error?error.message:String(error),
-     blocked:[],warnings:[],
-     ...(typeof requested==='number'?{appVersion:requested}:{}),
-    });
-    throw error;
-   }
-  }),START_MS,EVERY_MS,body=>body.status==='published'?200:422);
+  await answerWhenReady(res,async()=>(await reportedPublish(deps,actor,apiName,
+   typeof requested==='number'?requested:undefined)).body,START_MS,EVERY_MS,body=>body.status==='published'?200:422);
  }));
  // Live GO apps of this tenant (built and switched on) for the Apps menu:
  // "<App> (GO)" opens /<app>_go/ beside the current app.

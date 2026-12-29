@@ -106,7 +106,7 @@ import {registerCloudPrntPublicRoutes,queueDeviceJob} from './cloudprnt-routes.j
 import {sendActionCommunication} from './action-formula-communication-service.js';
 import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScript} from '../api/PageScriptController.js';
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
-import {registerPublishGoRoutes} from './publish-go-routes.js';
+import {publishGoAndBuild,registerPublishGoRoutes} from './publish-go-routes.js';
 import {appDownloads,registerAppDownloadOwnerRoutes,registerAppDownloadPublicRoutes} from './app-download-routes.js';
 import {registerAppReportRoutes} from './app-reports.js';
 import {AppSignInService} from './app-sign-in-service.js';
@@ -427,7 +427,8 @@ export function createSystemServer(db:SqlPersistence) {
     flowRecordTriggers.mayRun(client,tenantId,objectApi,operation,phase));
   const apps=new AppRuntime(db);
   installTillLogins(db);
-  const appPublishing=new AppPublishingService(db,rbac,apps,metadataPackages,definitions,pages,library,flows);
+  const appPublishing=new AppPublishingService(db,rbac,apps,metadataPackages,definitions,pages,library,flows,
+    (actor,appApi,version)=>publishGoAndBuild({db,rbac,live:{pages,apps,db}},actor,appApi,version));
   const platformTenants=new PlatformTenantService(db,rbac);
   const platformTenantUsers=new PlatformTenantUserService(db,rbac);
   const recoveryContacts=new TenantRecoveryContacts(db,rbac,mfa,namedCredentials);
@@ -2370,7 +2371,8 @@ export function createSystemServer(db:SqlPersistence) {
       await shareWiringWithDesktop(db,pages,actor.tenant_id,req.params.apiName,variant,req.body,actor.user_id);
       return variant==='Desktop'?saved:await pages.editor(actor.tenant_id,req.params.apiName,variant);
     });
-    res.json({page});
+    // Saved whatever is wrong with it; what must be fixed before publishing is said now.
+    res.json({page,warnings:await pages.designIssues(actor.tenant_id,page,variant)});
   }));
   app.post('/api/metadata/pages/:apiName/layouts/:variant/publish',route(async(req,res)=>{
     const actor=req.actor!;

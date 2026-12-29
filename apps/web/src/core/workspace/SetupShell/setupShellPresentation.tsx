@@ -15,7 +15,7 @@ const WorkspaceShortcutHelp = React.lazy(() => import('../Navigation/WorkspaceSh
 const GlobalQuickActionLauncher=React.lazy(()=>import('./GlobalQuickActionLauncher'));
 import { MobileAppLauncher, MobilePageActions } from './MobileAppLauncher';
 import { GoAppOptions } from './GoAppOptions';
-import { openGoAppValue } from './goApps';
+import {openGoApp,  openGoAppValue } from './goApps';
 import { resolvePageToolbarActions } from '../../pages/PageRuntime/pageToolbarActions';
 import { appPageOpensOn } from './appPageDevices';
 import { type ObjectMetadata, type LightningPageMetadata, type LightningAppMetadata } from '../../metadata/Definitions/metadata';
@@ -584,6 +584,7 @@ export function renderSetupShell(ctx: any) {
               if(Array.isArray(snapshot.credentials))setNamedCredentials(snapshot.credentials);
               return result;
             }}
+            openApp={(appKey:string)=>openGoApp(apiRequest,appKey)}
             previewInstall={(appKey:string)=>apiRequest('/apps/'+encodeURIComponent(appKey)+'/install-preview')}
             uninstallApp={async(appKey:string)=>{
               await apiRequest('/metadata/apps/'+encodeURIComponent(appKey),{method:'DELETE'});

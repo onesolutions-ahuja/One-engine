@@ -1,5 +1,4 @@
-import {validatePageComponentContracts} from '../system-support/component-contract-store.js';
-import {requirePagePropertyContract} from '../system-support/page-property-contract.js';
+import {pageDesignIssues,uniqueComponentNames} from '../system-support/page-design-check.js';
 import {requireAvailableMetadataName} from '../system-support/metadata-name-guard.js';
 import {encodeMetadataValue,decodeMetadataValues,type MetadataValueRow} from './component-runtime.js';
 import {expandAppProperties} from '../system-support/app-page-seeder.js';
@@ -172,7 +171,20 @@ export class PageRuntime {
   /** Refuses (PublishFormulaError) while the draft, or the given version, has formula errors. */
   async assertFormulas(tenantId:string,pageApi:string,variant:PageLayoutVariant,version?:number){
     const page=version?await this.version(tenantId,pageApi,variant,version):await this.editor(tenantId,pageApi,variant);
-    await assertPublishableFormulas(tenantId,pageApi,page);
+    const issues=await this.publishIssues(tenantId,page,variant);
+    if(issues.length)throw new PublishFormulaError(issues,pageApi);
+  }
+  /** Every reason this design cannot be published: component names and settings, then formulas. */
+  async publishIssues(tenantId:string,page:unknown,variant:PageLayoutVariant):Promise<string[]>{
+    const issues=await this.designIssues(tenantId,page,variant);
+    try{await assertPublishableFormulas(tenantId,'',page);}
+    catch(error){if(error instanceof PublishFormulaError)issues.push(...error.issues);else throw error;}
+    return issues;
+  }
+  /** The problems Save warns about (formulas have their own check in the builder). */
+  designIssues(tenantId:string,page:unknown,variant:PageLayoutVariant):Promise<string[]>{
+    return pageDesignIssues(this.db as unknown as Parameters<typeof pageDesignIssues>[0],tenantId,
+      (page as {components?:Array<{id?:string}>}).components??[],variant);
   }
   /** Refuses (PublishFormulaError) while the draft opens a page that does not exist, or opens an
    * In-Screen page / Print Template with SCREEN(page) or SCREEN(page, current). */
@@ -291,15 +303,13 @@ export class PageRuntime {
       const found=await this.db.query('SELECT 1 FROM md_object_definitions WHERE tenant_id=$1 AND api_name=$2',[tenantId,p.targetObject]);
       if(!found.rowCount)throw new Error('Invalid Page target object');
     }
-    const components=p.components as Array<Record<string,unknown>>;
+    const components=uniqueComponentNames(p.components as Array<Record<string,unknown>>);
     const keys=new Set<string>();
     for(const c of components){
       if(!c||typeof c!=='object'||Array.isArray(c)||!id(c.id)||!id(c.type)
         ||typeof c.label!=='string'||c.label.length>200||keys.has(String(c.id).toLowerCase()))throw new Error('Invalid Page component or duplicate Component ID');
-      requirePagePropertyContract(String(c.type),c.properties);
       keys.add(String(c.id).toLowerCase());
     }
-    await validatePageComponentContracts(this.db,tenantId,components);
     const assignments=p.activationAssignments as Array<Record<string,unknown>>|undefined ?? [];
     if(p.status==='Active'&&!['App Page','In-Screen Page','Print Template'].includes(String(p.pageType))&&!assignments.length)
       throw new Error('Invalid Page activation');

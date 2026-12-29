@@ -46,6 +46,15 @@ export function openGoAppValue(value: string): boolean {
   return true;
 }
 
+/** An app just published as GO is not in the list read earlier: read it again. */
+export function forgetGoApps(): void { cache = undefined; }
+/** Open the GO app by its name. False when this tenant has none live. */
+export async function openGoApp(request: <T>(path: string) => Promise<T>, apiName: string): Promise<boolean> {
+  forgetGoApps();
+  const app = (await loadGoApps(request)).find((item) => item.apiName.toLowerCase() === apiName.toLowerCase());
+  return app ? openGoAppValue(goAppValue(app)) : false;
+}
+
 export function goAppLabel(app: GoApp, apps: readonly { apiName: string; label: string }[]): string {
   const current = apps.find((item) => item.apiName === app.apiName);
   return `${current?.label || app.apiName} (GO)`;

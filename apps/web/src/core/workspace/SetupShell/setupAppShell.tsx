@@ -1040,9 +1040,9 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
       }
       const draftUrl=`/metadata/pages/${encodeURIComponent(previousApiName)}/layouts/${variant}/draft`;
       const draftBody=nextPage;
-      let payload:{page:LightningPageMetadata};
+      let payload:{page:LightningPageMetadata;warnings?:string[]};
       try {
-        payload=await apiRequest<{page:LightningPageMetadata}>(draftUrl,{
+        payload=await apiRequest<{page:LightningPageMetadata;warnings?:string[]}>(draftUrl,{
           method:'PUT',body:JSON.stringify(draftBody)
         });
       } catch (error) {
@@ -1057,7 +1057,7 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
           throw new Error('Cannot verify current draft revision. Your unsaved edits remain in the builder.');
         if (!window.confirm('This page was saved in another revision. Your current edits are still here. Save your edits as a new draft revision? The previous revision remains in version history. Cancel keeps your edits unsaved.'))
           return false;
-        payload=await apiRequest<{page:LightningPageMetadata}>(draftUrl,{
+        payload=await apiRequest<{page:LightningPageMetadata;warnings?:string[]}>(draftUrl,{
           method:'PUT',body:JSON.stringify({...nextPage,draftRevision:revision})
         });
       }
@@ -1069,7 +1069,10 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
       setPage(current=>current.apiName===previousApiName?savedPage:current);
       setPages(current=>current.map(item=>item.apiName===previousApiName?savedPage:item));
       pageDefinitionCache.current.clear();
-      notify(successMessage ?? (wasActive
+      const toFix=payload.warnings??[];
+      if(toFix.length)notify('Saved. '+toFix.length+(toFix.length===1?' error':' errors')+' to fix before you publish: '
+        +toFix.slice(0,5).join('; ')+(toFix.length>5?' …':''));
+      else notify(successMessage ?? (wasActive
         ? 'Saved (not live yet). Publish to make it live.'
         : 'Saved (not live yet). Activate to make it live.'));
       return savedPage;

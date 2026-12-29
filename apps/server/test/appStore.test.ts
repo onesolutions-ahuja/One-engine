@@ -33,6 +33,11 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
  const isolated=new URL(url!);isolated.searchParams.set('options','-c search_path='+[schema,...new Set([...extensions,'public'])].join(','));
  const db=new SqlPersistence(isolated.toString());
  let server:import('node:http').Server|undefined;
+ // Installing an app publishes it as the company's GO app.
+ const goRoot=mkdtempSync(join(tmpdir(),'app-store-go-')),goUi=join(goRoot,'ui');
+ mkdirSync(goUi);writeFileSync(join(goUi,'index.html'),'<title>x</title><div data-go-app=""></div>');
+ const before={GO_PUBLISH_ROOT:process.env.GO_PUBLISH_ROOT,GO_UI_DIR:process.env.GO_UI_DIR};
+ process.env.GO_PUBLISH_ROOT=join(goRoot,'apps');process.env.GO_UI_DIR=goUi;
  try{
   await db.query(readFileSync(new URL('../src/system-files/schema.sql',import.meta.url),'utf8'));
   await applySystemMigrations(db);
@@ -83,6 +88,14 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
   await design(maker,'till_pay',button('=PRINT(till_receipt, "00000000-0000-4000-8000-000000000001")'));
 
   assert.equal((await call(maker,'POST','/platform/apps/shoptill/publish',{})).status,400,'not published in App Studio yet');
+  // Save keeps a page with an error and says so; publishing the app names it, on a printed page too.
+  const {page:receipt}=await ok(maker,'GET','/metadata/pages/till_receipt/layouts/Desktop/editor');
+  const wrong=await ok(maker,'PUT','/metadata/pages/till_receipt/layouts/Desktop/draft',{...receipt,components:button('=SCREEN(till_home)','Session')});
+  assert.match(wrong.warnings.join(),/Session is a reserved formula name/);
+  const {version:first}=await ok(maker,'POST','/metadata/apps/shoptill/versions',{pages:['till_home','till_reports','till_pay'],menu:['till_home'],home:'till_home'});
+  const refused=await call(maker,'POST','/metadata/apps/shoptill/versions/'+first+'/publish',{});
+  assert.equal(refused.status,400);assert.match(refused.body.error,/till_receipt: Session is a reserved formula name/);
+  assert.deepEqual((await ok(maker,'PUT','/metadata/pages/till_receipt/layouts/Desktop/draft',{...wrong.page,components:button('=SCREEN(till_home)','Total')})).warnings,[]);
   await release(maker,['till_home','till_reports','till_pay']);
   assert.equal(await store(shopA),undefined,'App Studio publish stays in the tenant');
   assert.equal((await call(shopA,'POST','/platform/apps/shoptill/publish',{})).status,403);
@@ -144,11 +157,7 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
   }
 
   // The installed app is the shop's own to release: a new App Studio version, then Publish GO.
-  const goRoot=mkdtempSync(join(tmpdir(),'app-store-go-')),goUi=join(goRoot,'ui');
-  mkdirSync(goUi);writeFileSync(join(goUi,'index.html'),'<title>x</title><div data-go-app=""></div>');
-  const before={root:process.env.GO_PUBLISH_ROOT,ui:process.env.GO_UI_DIR};
-  process.env.GO_PUBLISH_ROOT=join(goRoot,'apps');process.env.GO_UI_DIR=goUi;
-  try{
+  {
    await new TenantProvisioning(db).provision({slug:'shopgo',name:'shopgo',domain:'shopgo.example.org',developerEmail:'admin@shopgo.example.org',developerPassword:password});
    const shop=await login('shopgo');
    // The shop already has this Object, with other sizes for the same types.
@@ -167,10 +176,6 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
    }
    assert.equal(build.status,'built',JSON.stringify(build));
    assert.deepEqual((await ok(shop,'GET','/go-publish/apps')).apps.map((row:Body)=>row.apiName),['shoptill']);
-  }finally{
-   for(const [key,value] of [['GO_PUBLISH_ROOT',before.root],['GO_UI_DIR',before.ui]] as const)
-    if(value===undefined)delete process.env[key];else process.env[key]=value;
-   rmSync(goRoot,{recursive:true,force:true});
   }
 
   // Hide: gone from the store for others, kept where installed. Show brings it back.
@@ -207,6 +212,8 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
   assert.equal((await ok(maker,'POST','/platform/apps/shoptill/publish',{})).version,3);
   assert.ok(await store(shopC));
  }finally{
+  for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value;
+  rmSync(goRoot,{recursive:true,force:true});
   if(server){server.closeAllConnections();server.close();}
   await db.close();
   await setup.query('DROP SCHEMA '+schema+' CASCADE');await setup.end();

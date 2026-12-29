@@ -192,6 +192,9 @@ async function performApiRequest<T>(path: string, init?: RequestInit): Promise<T
       payload, response.status
     );
   }
+  // A long request that failed after its answer had begun (server: long-answer.ts).
+  const late = (payload as { lateError?: unknown } | null)?.lateError;
+  if (typeof late === 'string') throw new ApiRequestError(late, payload, response.status);
   invalidateAfterWrite(path,init);
   if(path==='/auth/me' && payload && typeof payload==='object' && 'user' in payload)
     setAuthenticatedFormulaBindingContext((payload as {user:unknown}).user);

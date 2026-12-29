@@ -447,3 +447,11 @@
 .exchange-prerequisite.is-will-install, .exchange-prerequisite.is-needs-keys { border-left-color: #2563eb; }
 .exchange-prerequisite.is-needs-licence, .exchange-prerequisite.is-missing { border-left-color: #dc2626; background: #fef2f2; }
 .exchange-prerequisite-tag { font-size: 0.75rem; color: #475569; margin-left: 4px; }
+
+/* The install box: its result inside it, and its button always in view. */
+.exchange-result { border-left: 3px solid #2563eb; border-radius: 6px; background: #f8fafc; padding: 8px 12px; margin: 10px 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.exchange-result p { margin: 4px 0 0; }
+.exchange-result.is-done { border-left-color: #16a34a; }
+.exchange-result.is-failed { border-left-color: #dc2626; background: #fef2f2; }
+.exchange-plan-more summary { cursor: pointer; color: var(--brand); }
+.exchange-detail-footer { position: sticky; bottom: -20px; background: var(--md-surface, #fff); padding-bottom: 12px; }

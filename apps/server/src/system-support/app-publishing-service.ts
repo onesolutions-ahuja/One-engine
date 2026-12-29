@@ -7,6 +7,9 @@ import type {FlowRuntime} from '../system-files/flow-runtime.js';
 import type {ComponentLibraryService} from './component-library-service.js';
 import type {MetadataPackage,MetadataPackageService} from './metadata-package-service.js';
 import {packageDigest} from './metadata-package-service.js';
+import {pageLayoutVariant} from '../system-files/page-layout-version-runtime.js';
+import {PublishFormulaError} from '../page-compiler/source/publishedPageCode.js';
+import {uniqueComponentNames} from './page-design-check.js';
 import {PlatformTenantService} from '../system-files/platform-tenant-service.js';
 import {connectorApps} from '../app-seeders/connector-apps.js';
 import {connectionKey} from '../expression-engine/FormulaConnections.js';
@@ -57,7 +60,9 @@ export class AppPublishingService{
  constructor(private readonly db:SqlPersistence,private readonly rbac:RbacEngine,
   private readonly apps:AppRuntime,private readonly packages:MetadataPackageService,
   private readonly definitions:ObjectDefinitionService,private readonly pages:PageRuntime,
-  private readonly library:ComponentLibraryService,private readonly flows:FlowRuntime){
+  private readonly library:ComponentLibraryService,private readonly flows:FlowRuntime,
+  /** Publish GO for an installed app version. Null: live; otherwise why it is not. */
+  private readonly goLive:(actor:Actor,appApi:string,version:number)=>Promise<string|null>){
   this.platform=new PlatformTenantService(db,rbac);
  }
 
@@ -173,6 +178,7 @@ export class AppPublishingService{
   const manifest=await this.packages.export(actor.tenant_id,actor.user_id,{
    apiName:packageApi,label:app.label,version,type:'Unlocked',...selection
   },{portablePages:true});
+  await this.assertNoDesignErrors(actor.tenant_id,manifest.contents.pages);
   const prerequisites=await this.detectPrerequisites(actor.tenant_id,manifest.contents);
   // App field seeder: every Object and field the packaged pages and flows use (design only).
   const requiredFields=collectAppRequiredFields({pages:manifest.contents.pages,flows:manifest.contents.flows},
@@ -222,6 +228,18 @@ export class AppPublishingService{
     activateFlows:activeFlows.rows.map(r=>r.api_name),prerequisites,
     requiredFields:requiredFields.reduce((n,o)=>n+o.fields.length,0)};
   });
+ }
+
+ /** What is listed has no errors, so a company that installs it never meets one. */
+ private async assertNoDesignErrors(tenant:string,packaged:MetadataPackage['contents']['pages']){
+  const problems:string[]=[];
+  for(const page of packaged as Array<Record<string,unknown>&{layouts?:Array<Record<string,unknown>>}>){
+   const {layouts=[],...desktop}=page;
+   for(const layout of [{...desktop,layoutVariant:'Desktop'},...layouts])
+    problems.push(...(await this.pages.publishIssues(tenant,layout,pageLayoutVariant(layout.layoutVariant)))
+     .map(issue=>String(page.apiName)+': '+issue));
+  }
+  if(problems.length)throw new PublishFormulaError([...new Set(problems)],'this app');
  }
 
  private async storeEntry(actor:Actor,appApi:string){
@@ -281,8 +299,16 @@ export class AppPublishingService{
   const {digest:_digest,...body}=found.metadata_package;
   const own=await inTenantSpelling(this.db,tenant,{body,required},
    [...required,...body.contents.objects as unknown as typeof required]);
-  if(own.changed){
-   found.metadata_package={...own.value.body,digest:packageDigest(own.value.body)};
+  // Listed before names were made unique: two components with one name get their own here.
+  const twice=own.value.body.contents.pages.map(page=>{
+   const {layouts}=page as typeof page&{layouts?:Array<Record<string,unknown>&{components:unknown[]}>};
+   return {...page,components:uniqueComponentNames(page.components as unknown[]),
+    ...(layouts?{layouts:layouts.map(layout=>({...layout,components:uniqueComponentNames(layout.components)}))}:{})} as typeof page;
+  });
+  const renamed=JSON.stringify(twice)!==JSON.stringify(own.value.body.contents.pages);
+  if(own.changed||renamed){
+   const adapted={...own.value.body,contents:{...own.value.body.contents,pages:twice}};
+   found.metadata_package={...adapted,digest:packageDigest(adapted)};
    found.required_fields=own.value.required;
   }
   return found;
@@ -534,12 +560,13 @@ export class AppPublishingService{
     installedConnectors:connectors.map(item=>item.label),
     needsKeys:prerequisites.items.filter(item=>item.status==='needs-keys').map(item=>item.label)};
   });
-  // Live straight away, like any version published in App Studio. A design problem never undoes
-  // the install: the version is there to fix and publish by hand.
+  // Live straight away as the company's GO app (/<app>_go). The TS app (/<app>) is not built here:
+  // Publish in App Studio does that. A problem never undoes the install.
   let publishWarning:string|undefined;
   if(appVersion!==null)try{
-   const {standalone}=await publishAppVersion(this.db,this.pages,actor.tenant_id,appApi,appVersion,actor.user_id);
-   if(standalone.error)publishWarning=standalone.error;
+   await publishAppVersion(this.db,this.pages,actor.tenant_id,appApi,appVersion,actor.user_id,undefined,true);
+   const problem=await this.goLive(actor,appApi,appVersion);
+   if(problem)publishWarning=problem;
   }catch(error){publishWarning=error instanceof Error?error.message:'could not be published';}
   return {...installed,appVersion,...(publishWarning?{publishWarning}:{})};
  }

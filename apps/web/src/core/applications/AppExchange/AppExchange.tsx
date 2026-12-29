@@ -43,6 +43,8 @@ type Props = {
   executeLifecycleFlow: (flowName: string, appKey: string) => Promise<void>;
   installApp: (appKey: string) => Promise<unknown>;
   previewInstall?: (appKey: string) => Promise<AppInstallPreview>;
+  /** Opens the installed app; false when it is not live. */
+  openApp?: (appKey: string) => Promise<boolean>;
   uninstallApp: (appKey: string) => Promise<void>;
   grantLicence: (appKey: string) => Promise<void>;
   canManageLicences: boolean;
@@ -66,6 +68,9 @@ export default function AppExchange(props: Props) {
   const [selected, setSelected] = useState<string | null>(null);
   const [openedKey, setOpenedKey] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  /** The app just installed: the box stays open and says so. */
+  const [done, setDone] = useState<{key: string; live: boolean} | null>(null);
+  const busyRef = useRef(false);
   const [preview, setPreview] = useState<{key: string; value?: AppInstallPreview; error?: string} | null>(null);
 
   const refresh = useCallback(async () => {
@@ -89,7 +94,8 @@ export default function AppExchange(props: Props) {
   const installed = apps.filter((app) => app.Installed__c).length;
   const details = selected ? apps.find((app) => app.AppKey__c === selected) : undefined;
   const detailFocus=useRef<HTMLElement>(null);
-  const closeDetails=useCallback(()=>setSelected(null),[]);
+  // Closing the box never stops an install, so it stays open and shows the result.
+  const closeDetails=useCallback(()=>{if(busyRef.current)return;setSelected(null);setDone(null);setError('');},[]);
   useModalAccessibility(Boolean(details),detailFocus,closeDetails);
   const opened = openedKey ? apps.find((app) => app.AppKey__c === openedKey) : undefined;
   const previewKey = details && details.AppType__c !== 'ConnectorApp' && props.previewInstall
@@ -108,7 +114,8 @@ export default function AppExchange(props: Props) {
 
   const action = async (app: ConnectorApp, operation: 'install'|'trial'|'uninstall'|'grant-install') => {
     if (busy) return;
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); busyRef.current = true; setError(''); setNotice(''); setDone(null);
+    const installing = operation === 'install' || operation === 'grant-install';
     const report = (result: unknown) => {
       const value = result as {publishWarning?: string; flowWarnings?: string[]; skippedFields?: string[]; installedConnectors?: string[]; needsKeys?: string[]} | undefined;
       const parts: string[] = [];
@@ -119,8 +126,9 @@ export default function AppExchange(props: Props) {
       if (keys.length) parts.push('Enter the keys for ' + keys.join(', ') + ' to turn those features on: connectors in App Exchange, HTTP callouts in Setup → Named Credentials.');
       if (warnings.length) parts.push('Some flows stayed inactive: ' + warnings.join('; '));
       if (value?.skippedFields?.length) parts.push('Some calculated fields were left out: ' + value.skippedFields.join('; '));
-      if (value?.publishWarning) parts.push('It is not live yet. Open it in App Studio and publish it: ' + value.publishWarning);
-      if (parts.length) setNotice(app.Name + ' installed. ' + parts.join(' '));
+      if (value?.publishWarning) parts.push('It is not live yet. Use Publish GO in App Studio: ' + value.publishWarning);
+      if (parts.length) setNotice(parts.join(' '));
+      setDone({key: app.AppKey__c, live: app.AppType__c !== 'ConnectorApp' && !value?.publishWarning});
     };
     try {
       if (operation === 'install') {
@@ -137,11 +145,11 @@ export default function AppExchange(props: Props) {
         await props.executeLifecycleFlow(app.TrialFlow__c, app.AppKey__c);
       }
       await refresh();
-      setSelected(null);
+      if (!installing) setSelected(null);
       if (operation === 'uninstall') setOpenedKey(null);
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'Unable to complete application lifecycle');
-    } finally { setBusy(false); }
+    } finally { setBusy(false); busyRef.current = false; }
   };
 
   const uninstallFromCard = (app: ConnectorApp) => {
@@ -178,8 +186,8 @@ export default function AppExchange(props: Props) {
       </div>
     </section></PlatformPageSlot>
     <div className="exchange-content">
-      {error && <div className="records-message" role="alert">{error}</div>}
-      {notice && <div className="records-message" role="status">{notice}</div>}
+      {error && !details && <div className="records-message" role="alert">{error}</div>}
+      {notice && !details && <div className="records-message" role="status">{notice}</div>}
       <PlatformPageSlot slotKey="marketplace-filters"><div className="exchange-tabs" role="tablist" aria-label="Marketplace views">
         {(['discover','installed'] as const).map(tab=><button key={tab} type="button" role="tab"
           id={'exchange-tab-'+tab} aria-controls="exchange-panel" aria-selected={view===tab}
@@ -237,35 +245,37 @@ export default function AppExchange(props: Props) {
       </div>
       <div className="exchange-safe-note"><LockKeyhole size={15}/> Uninstall deactivates package resources while preserving saved credentials and tenant records.</div>
     </div>
-    {details && <PlatformPageSlot slotKey="marketplace-details"><div className="exchange-backdrop" role="presentation" onMouseDown={(event) => {if (event.target === event.currentTarget) setSelected(null);}}>
+    {details && <PlatformPageSlot slotKey="marketplace-details"><div className="exchange-backdrop" role="presentation" onMouseDown={(event) => {if (event.target === event.currentTarget) closeDetails();}}>
       <section ref={detailFocus} tabIndex={-1} className="exchange-detail" role="dialog" aria-modal="true" aria-labelledby="app-detail-title">
-        <button className="exchange-close" aria-label="Close" onClick={() => setSelected(null)}><X size={18}/></button>
+        <button className="exchange-close" aria-label="Close" disabled={busy} onClick={closeDetails}><X size={18}/></button>
         <div className="exchange-detail-head"><span className="exchange-app-mark green"><Puzzle size={25}/></span>
           <div><div className="exchange-detail-category">{details.Category__c || 'Applications'}</div>
             <h2 id="app-detail-title">{details.Name}</h2><div className="exchange-detail-publisher">Configured through metadata and Flows</div></div></div>
         <p className="exchange-detail-description">{details.Description__c}</p>
-        <div className="exchange-detail-columns">
-          <div><h3>Includes</h3><p>{details.AppType__c === 'ConnectorApp' ? 'HTTP callouts, credentials, connection settings and provider metadata.' : 'Published app metadata, navigation, pages and shared runtime components.'}</p></div>
-          <div><h3>Access</h3><p>Uses existing tenant licensing, OneEngine permissions and shared platform services.</p></div>
-        </div>
-        <div className="exchange-data-note"><ShieldCheck size={15}/><span>Installing or updating preserves existing tenant data and customisations. Licences are checked server-side.</span></div>
-        {!details.Installed__c && <div className="exchange-data-note"><LockKeyhole size={15}/>
-          <span>Access is granted through user profiles and permission sets. Installation does not grant credentials access to every user.</span>
-        </div>}
-        {previewKey && <div className="exchange-install-plan" aria-live="polite">
-          <h3>What installing does in your workspace</h3>
-          {!preview?.value && !preview?.error && <p role="status">Checking your existing objects and fields…</p>}
+        {done?.key === details.AppKey__c && !busy && <div className="exchange-result is-done" role="status">
+          <strong>{details.Name} is installed{done.live ? ' and live' : ''}.</strong>{notice && <p>{notice}</p>}</div>}
+        {busy && <div className="exchange-result" role="status"><strong>Installing…</strong>
+          <p>This can take a few minutes. Keep this page open; the result shows here.</p></div>}
+        {error && <div className="exchange-result is-failed" role="alert"><strong>Not completed.</strong><p>{error}</p></div>}
+        {previewKey && !busy && !done && <div className="exchange-install-plan" aria-live="polite">
+          <h3>What installing adds</h3>
+          {!preview?.value && !preview?.error && <p role="status">Checking your workspace…</p>}
           {preview?.error && <p role="alert">{preview.error}</p>}
           {plan?.packaged && plan.locked && <p role="alert">Updates are locked: this app was edited in your workspace, and an update would replace your changes.</p>}
           {plan?.packaged && plan.upToDate && <p>Metadata is already up to date; this refreshes the app's navigation.</p>}
-          {plan?.packaged && !plan.upToDate && <ul>
-            {plan.create.objects.length > 0 && <li>Creates {plural(plan.create.objects.length, 'object')}: {plan.create.objects.join(', ')}</li>}
-            {plan.addedFields.length > 0 && <li>Adds {plural(plan.addedFields.length, 'missing field')} to objects you already have</li>}
-            {plan.reused.length > 0 && <li>Reuses {plural(plan.reused.length, 'item')} you already have, unchanged: {plan.reused.map((item) => item.apiName).join(', ')}</li>}
-            {plan.create.pages.length > 0 && <li>Adds {plural(plan.create.pages.length, 'page')}</li>}
-            {plan.create.flows.length > 0 && <li>Adds {plural(plan.create.flows.length, 'flow')}{plan.activateFlows.length ? ' (' + plan.activateFlows.length + ' activated after install)' : ''}</li>}
-            {plan.create.permissionSets.length > 0 && <li>Adds permission sets: {plan.create.permissionSets.join(', ')}</li>}
-          </ul>}
+          {plan?.packaged && !plan.upToDate && <p>{[
+            plan.create.pages.length > 0 && plural(plan.create.pages.length, 'page'),
+            plan.create.objects.length > 0 && plural(plan.create.objects.length, 'new object'),
+            plan.addedFields.length > 0 && plural(plan.addedFields.length, 'field'),
+            plan.create.flows.length > 0 && plural(plan.create.flows.length, 'flow'),
+            plan.create.permissionSets.length > 0 && plural(plan.create.permissionSets.length, 'permission set')
+          ].filter(Boolean).join(' · ') || 'Nothing new to add'}. Your existing data is kept.</p>}
+          {plan?.packaged && !plan.upToDate && <details className="exchange-plan-more"><summary>Show everything</summary><ul>
+            {plan.create.objects.length > 0 && <li>New objects: {plan.create.objects.join(', ')}</li>}
+            {plan.create.permissionSets.length > 0 && <li>Permission sets: {plan.create.permissionSets.join(', ')}</li>}
+            {plan.activateFlows.length > 0 && <li>{plural(plan.activateFlows.length, 'flow')} switched on after install</li>}
+            {plan.reused.length > 0 && <li>Already here, kept: {[...new Set(plan.reused.map((item) => item.apiName))].join(', ')}</li>}
+          </ul></details>}
           {plan?.packaged && (plan.prerequisites?.length ?? 0) > 0 && <div className="exchange-prerequisites">
             <h3>Connections this app uses</h3>
             <ul>{plan.prerequisites!.map((item: AppPrerequisiteStatus) => <li key={item.kind + item.name}
@@ -293,13 +303,15 @@ export default function AppExchange(props: Props) {
                     onClick={() => void action(details,'install')}>{busy ? 'Updating…' : 'Update package'}</button>}
                 {details.AppType__c === 'ConnectorApp'
                   ? <button className="btn btn-brand" onClick={() => {setOpenedKey(details.AppKey__c);setSelected(null);}}>Configure connector</button>
-                  : <span>Open this application using the app dropdown.</span>}
+                  : <button className="btn btn-brand" disabled={busy || !props.openApp}
+                      onClick={() => void props.openApp?.(details.AppKey__c).then((opened) => {
+                        if (!opened) setError('This app is not live yet. Open it in App Studio and use Publish GO.'); })}>Open app <ArrowRight size={14}/></button>}
               </>
-            : <button className="btn btn-brand" disabled={busy || blocked || !props.canInstall ||
+            : <button className="btn btn-brand" disabled={busy || blocked || (!!previewKey && !preview?.value && !preview?.error) || !props.canInstall ||
                 (details.LicenceStatus__c !== 'ACTIVE' && !props.canManageLicences)}
                 onClick={() => void action(details,details.LicenceStatus__c === 'ACTIVE' ? 'install' : 'grant-install')}>
                 {busy ? 'Installing…' : details.LicenceStatus__c === 'ACTIVE'
-                  ? (plan?.packaged && plan.prerequisites?.some((item) => item.kind === 'connector' && item.status === 'will-install') ? 'Install both' : 'Confirm install')
+                  ? (plan?.packaged && plan.prerequisites?.some((item) => item.kind === 'connector' && item.status === 'will-install') ? 'Install both' : error ? 'Try again' : 'Install')
                   : props.canManageLicences ? 'Grant licence & install' : 'Licence required'} <ArrowRight size={14}/></button>}
         </div>
       </section>

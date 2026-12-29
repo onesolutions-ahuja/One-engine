@@ -65,7 +65,7 @@ test('a long publish keeps the browser waiting, and its answer is still plain JS
   const slow=await fetch(base+'/slow'),text=await slow.text();
   assert.match(text,/^ +\{"done":true\}$/);assert.deepEqual(JSON.parse(text),{done:true});
   assert.equal((await fetch(base+'/early')).status,400);
-  await assert.rejects(fetch(base+'/late').then(res=>res.json()),'a late failure is never read as published');
+  assert.deepEqual(await (await fetch(base+'/late')).json(),{lateError:'no'},'a late failure says it failed, and why');
  }finally{server.closeAllConnections();server.close();}
 });
 

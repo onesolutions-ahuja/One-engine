@@ -1,7 +1,5 @@
-import {validatePageComponentContracts} from '../system-support/component-contract-store.js';
 import {createDeviceComponentOverrides,applyDeviceComponentOverrides,type InheritedComponent} from './page-layout-device-inheritance.js';
-import {validateExplicitComponentNames} from '../system-support/page-component-names.js';
-import {requirePagePropertyContract} from '../system-support/page-property-contract.js';
+import {uniqueComponentNames} from '../system-support/page-design-check.js';
 import type {PoolClient} from 'pg';
 import {encodeMetadataValue,decodeMetadataValues,type MetadataValueRow} from './component-runtime.js';
 import type {SqlPersistence} from './sql-persistence.js';
@@ -154,11 +152,8 @@ export class PageLayoutVersionRuntime{
   for(const component of page.components){
    if(!component||!validKey(component.id)||!validKey(component.type)||typeof component.label!=='string'
       ||component.label.length>200||ids.has(String(component.id).toLowerCase()))throw new Error('Invalid Page layout block or duplicate Component ID');
-   requirePagePropertyContract(String(component.type),component.properties);
    ids.add(String(component.id).toLowerCase());
   }
-  // Enforced by the shared SQL write path, not only by the browser ribbon.
-  validateExplicitComponentNames(page.components as Array<{id:string;type:string;properties:Record<string,unknown>}>);
   const assignmentIds=new Set<string>();
   for(const a of page.activationAssignments??[]){
    if(!a||!validKey(a.id)||assignmentIds.has(a.id)
@@ -277,9 +272,10 @@ export class PageLayoutVersionRuntime{
  }
  async saveDraft(tenant:string,name:string,variant:PageLayoutVariant,raw:unknown,base:PageSnapshot,actor?:string){
   if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid Page layout draft');
-  const page=raw as PageSnapshot & {draftRevision?:number};
-  this.validate(page,name);
-  await validatePageComponentContracts(this.db,tenant,page.components,variant);
+  const sent=raw as PageSnapshot & {draftRevision?:number};
+  this.validate(sent,name);
+  // A draft is saved with its problems (page-design-check.ts); publishing refuses them.
+  const page={...sent,components:uniqueComponentNames(sent.components)};
   await this.db.transaction(async client=>{
    const found=await this.pageId(tenant,name,client);
    const before=await client.query<HeadRow>(`SELECT draft_version,published_version FROM md_page_layout_heads

@@ -87,8 +87,19 @@ test('the real till app is published, installed, updated and published to GO (Po
    if(page.pageType!=='Print Template')names.push(apiName);
    else await ok(maker,'POST','/metadata/pages/'+apiName+'/layouts/'+variant+'/publish',{}).catch(()=>undefined);
   }
+  // As the live till has it: two components of a receipt with one name, saved before names were checked.
+  const twice=async()=>(await db.query<{value_text:string}>(`SELECT v.value_text FROM md_page_layout_version_properties v
+   JOIN md_page_layout_heads h ON h.tenant_id=v.tenant_id AND h.page_id=v.page_id AND h.variant=v.variant AND h.draft_version=v.version
+   JOIN md_page_definitions p ON p.tenant_id=v.tenant_id AND p.id=v.page_id
+   WHERE v.tenant_id=$1 AND p.api_name='smart_till_receipt_print' AND v.variant='Desktop' AND v.property_path='/props/navigatorName'
+    AND v.value_text='PrGift'`,[makerId])).rowCount;
+  const spoil=()=>db.query(`UPDATE md_page_layout_version_properties v SET value_text='PrGift' FROM md_page_definitions p
+   WHERE p.tenant_id=v.tenant_id AND p.id=v.page_id AND v.tenant_id=$1 AND p.api_name='smart_till_receipt_print'
+    AND v.property_path='/props/navigatorName' AND v.value_text IN ('PrThanks','PrGift')`,[makerId]);
+  await spoil();assert.equal(await twice(),2);
   await db.query("UPDATE md_apps SET api_name='smarttill' WHERE tenant_owner_id IS NOT NULL");
   const {version}=await ok(maker,'POST','/metadata/apps/smarttill/versions',{pages:names,menu:[names[0]],home:names[0]});
+  assert.equal(await twice(),1,'saving the app gives the second one its own name');
   await ok(maker,'POST','/metadata/apps/smarttill/versions/'+version+'/publish',{});
 
   const install=async(slug:string)=>{
@@ -118,6 +129,8 @@ test('the real till app is published, installed, updated and published to GO (Po
   await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(false)});
   const shopA=await install('shopa');
   await computed(shopA,false);
+  // A package listed before that: the names are still made unique on install.
+  await db.query("UPDATE md_app_package_manifests SET metadata_package=replace(metadata_package::text,'\"PrThanks\"','\"PrGift\"')::jsonb");
   // Everything ticked: a new tenant, and an update of the one that has it.
   await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(true)});
   const shopB=await install('shopb');
@@ -125,6 +138,9 @@ test('the real till app is published, installed, updated and published to GO (Po
   await install('shopa');
   await computed(shopA,true);
 
+  // Installed is live: as the GO app, and not as the TS one.
+  for(const token of [shopA,shopB])
+   assert.deepEqual((await ok(token,'GET','/go-publish/apps')).apps.map((row:Body)=>row.apiName),['smarttill']);
   assert.equal((await ok(shopB,'POST','/metadata/apps/smarttill/publish-go',{})).status,'published');
   let build:Body={};
   for(let i=0;i<240&&!['built','build-failed'].includes(build.status);i++){

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -106,6 +107,26 @@ test('the real till app is published, installed, updated and published to GO (Po
    WHERE p.tenant_id=v.tenant_id AND p.id=v.page_id AND v.tenant_id=$1 AND p.api_name='smart_till_receipt_print'
     AND v.property_path='/props/navigatorName' AND v.value_text IN ('PrThanks','PrGift')`,[makerId]);
   await spoil();assert.equal(await twice(),2);
+  // The pictures its pages show, and one of a product: the maker's own.
+  const pictures=[...new Set([...JSON.stringify(fixture.rows).matchAll(/asset:([0-9a-f-]{36})/g)].map(match=>match[1]))].sort();
+  assert.ok(pictures.length>3);
+  const productPicture='00000000-0000-4000-8000-00000000beef';
+  const bytes=(id:string)=>Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==','base64'),Buffer.from(id)]);
+  const makerUser=(await db.query<{id:string}>('SELECT id FROM md_users WHERE tenant_id=$1 LIMIT 1',[makerId])).rows[0].id;
+  for(const id of [...pictures,productPicture])await db.query(`INSERT INTO md_tenant_media_assets(id,tenant_id,name,content_type,byte_size,checksum,content,created_by)
+   VALUES($1,$2,$3,'image/png',$4,$5,$6,$7)`,[id,makerId,id+'.png',bytes(id).length,createHash('sha256').update(bytes(id)).digest('hex'),bytes(id),makerUser]);
+  await ok(maker,'POST','/records/Product',{Name:'Cola',ImageUrl:'asset:'+productPicture});
+  /** The company has each picture of the design once, under its own ids, and its pages show those. */
+  const pictured=async(slug:string)=>{
+   const own=(await db.query<{id:string;name:string;content:Buffer}>('SELECT id,name,content FROM md_tenant_media_assets WHERE tenant_id=$1 ORDER BY name',[await tenant(slug)])).rows;
+   assert.deepEqual(own.map(row=>row.name),pictures.map(id=>id+'.png'));
+   for(const row of own){assert.ok(!pictures.includes(row.id));assert.ok(row.content.equals(bytes(row.name.slice(0,36))));}
+   const used=JSON.stringify((await db.query(`SELECT DISTINCT v.value_text FROM md_page_layout_version_properties v
+    JOIN md_page_layout_heads h ON h.tenant_id=v.tenant_id AND h.page_id=v.page_id AND h.variant=v.variant AND h.published_version=v.version
+    WHERE v.tenant_id=$1 AND v.value_text LIKE '%asset:%'`,[await tenant(slug)])).rows);
+   for(const id of pictures)assert.ok(!used.includes(id),'still the maker\'s picture '+id);
+   for(const row of own)assert.ok(used.includes('asset:'+row.id),row.name+' is shown nowhere');
+  };
   await db.query("UPDATE md_apps SET api_name='smarttill' WHERE tenant_owner_id IS NOT NULL");
   const {version}=await ok(maker,'POST','/metadata/apps/smarttill/versions',{pages:names,menu:[names[0]],home:names[0]});
   assert.equal(await twice(),1,'saving the app gives the second one its own name');
@@ -138,14 +159,20 @@ test('the real till app is published, installed, updated and published to GO (Po
   await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(false)});
   const shopA=await install('shopa');
   await computed(shopA,false);
+  await pictured('shopa');
+  assert.equal((await db.query('SELECT 1 FROM md_app_package_assets')).rowCount,pictures.length);
   // A package listed before that: the names are still made unique on install.
   await db.query("UPDATE md_app_package_manifests SET metadata_package=replace(metadata_package::text,'\"PrThanks\"','\"PrGift\"')::jsonb");
   // Everything ticked: a new tenant, and an update of the one that has it.
   await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(true)});
+  // An app listed before pictures were stored with it: the maker's own are used.
+  await db.query('DELETE FROM md_app_package_assets');
   const shopB=await install('shopb');
   await computed(shopB,true);
+  await pictured('shopb');
   await install('shopa');
   await computed(shopA,true);
+  await pictured('shopa');
   for(const token of [shopA,shopB])for(const [key] of files){
    const path='/metadata/pages/'+key.split('|')[0]+'/layouts/'+key.split('|')[1]+'/editor';
    const [mine,theirs]=await Promise.all([ok(maker,'GET',path),ok(token,'GET',path)]);

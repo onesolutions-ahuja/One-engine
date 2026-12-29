@@ -4,6 +4,7 @@ import {applySmartTicketBoard} from './smart-ticket-board.js';
 import {applySmartMultiPage} from './smart-multipage.js';
 import {applySmartNumpadRound} from './smart-numpad-round.js';
 import {applySmartSavedPropertyDefaults} from './smart-saved-property-defaults.js';
+import {APP_PACKAGE_ASSETS_DDL} from './app-package-assets.js';
 import {NATIVE_OBJECT_DDL,applyNativeObjectStorage} from './native-object-storage.js';
 import {RECORD_ACCESS_FAST_DDL} from './record-access-fast.js';
 import {STAFF_PERMISSIONS_DDL} from './staff-permissions.js';
@@ -250,6 +251,8 @@ CREATE TABLE IF NOT EXISTS md_app_package_manifests (
   // App prerequisites (connectors / tenant callouts) detected at publish time.
   await client.query(`ALTER TABLE md_app_package_manifests
     ADD COLUMN IF NOT EXISTS prerequisites jsonb NOT NULL DEFAULT '[]'::jsonb`);
+  // The pictures an AppExchange app's design uses.
+  await client.query(APP_PACKAGE_ASSETS_DDL);
   // App field seeder: fields each AppExchange app needs, locked while it is installed.
   await client.query(APP_FIELD_LOCK_DDL);
   // Staff Members: PIN hashes, and who is working on a signed-in device (per session family).

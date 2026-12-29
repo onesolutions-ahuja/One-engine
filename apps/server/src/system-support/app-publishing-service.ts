@@ -6,6 +6,7 @@ import type {PageRuntime} from '../system-files/page-runtime.js';
 import type {FlowRuntime} from '../system-files/flow-runtime.js';
 import type {ComponentLibraryService} from './component-library-service.js';
 import type {MetadataPackage,MetadataPackageService} from './metadata-package-service.js';
+import {installAppAssets,storeAppAssets,withTenantAssets} from './app-package-assets.js';
 import {packageDigest} from './metadata-package-service.js';
 import {pageLayoutVariant} from '../system-files/page-layout-version-runtime.js';
 import {PublishFormulaError} from '../page-compiler/source/publishedPageCode.js';
@@ -220,6 +221,8 @@ export class AppPublishingService{
     activeFlows.rows.map(r=>r.api_name),
     JSON.stringify(homes.rows.map(h=>({pageApi:h.api_name,formFactor:h.form_factor}))),actor.user_id,
     JSON.stringify(prerequisites),JSON.stringify(requiredFields)]);
+   // The pictures its design uses travel with it (records, and their pictures, never do).
+   await storeAppAssets(this.db,appId,actor.tenant_id,manifest.contents);
    await client.query(`INSERT INTO md_security_events(tenant_id,actor_user_id,action,details)
     VALUES($1,$2,'app-exchange.published',$3::jsonb)`,[actor.tenant_id,actor.user_id,JSON.stringify({
      app:app.api_name,version,packageApi,digest:manifest.digest,
@@ -268,6 +271,7 @@ export class AppPublishingService{
   await this.db.transaction(async client=>{
    await client.query('UPDATE md_app_publications SET listed=false,removed_at=now() WHERE app_id=$1',[entry.app_id]);
    await client.query('DELETE FROM md_app_package_manifests WHERE app_id=$1',[entry.app_id]);
+   await client.query('DELETE FROM md_app_package_assets WHERE app_id=$1',[entry.app_id]);
    await client.query(`INSERT INTO md_security_events(tenant_id,actor_user_id,action,details)
     VALUES($1,$2,'app-exchange.removed',$3::jsonb)`,[actor.tenant_id,actor.user_id,
     JSON.stringify({app:entry.api_name,installs:entry.installs})]);
@@ -306,12 +310,14 @@ export class AppPublishingService{
     ...(layouts?{layouts:layouts.map(layout=>({...layout,components:uniqueComponentNames(layout.components)}))}:{})} as typeof page;
   });
   const renamed=JSON.stringify(twice)!==JSON.stringify(own.value.body.contents.pages);
-  if(own.changed||renamed){
-   const adapted={...own.value.body,contents:{...own.value.body.contents,pages:twice}};
+  const {design,assets}=await withTenantAssets(this.db,found.app_id,tenant,
+   {...own.value.body.contents,pages:twice});
+  if(own.changed||renamed||assets.length){
+   const adapted={...own.value.body,contents:design};
    found.metadata_package={...adapted,digest:packageDigest(adapted)};
    found.required_fields=own.value.required;
   }
-  return found;
+  return {...found,assets};
  }
  private async packageCurrent(tenant:string,pkg:MetadataPackage){
   const {rows}=await this.db.query<{version:number;active:boolean}>(`SELECT version,active
@@ -520,6 +526,7 @@ export class AppPublishingService{
     await this.apps.install(actor.tenant_id,item.appApi);
    }
    if(pending.length)prerequisites=await this.prerequisiteStatus(actor,items);
+   await installAppAssets(this.db,found.app_id,actor,found.assets);
    let result:Record<string,unknown>|null=null;
    const required=parseRequiredObjects(found.required_fields);
    if(!(await this.packageCurrent(actor.tenant_id,pkg)))

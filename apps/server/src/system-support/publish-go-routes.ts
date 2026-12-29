@@ -11,7 +11,7 @@ import {UserActionError} from './screen-pairing-service.js';
 import {readBundle as realReadBundle} from '../go-converter/index.mjs';
 import {runBuildJob} from './build-process.js';
 import {convertGoPackage,type GoConverted,type GoConvertSteps} from './go-publish-convert.js';
-import {GoAppFolder,findGoApp,goApps,goPublishRoot} from './go-publish-folder.js';
+import {GO_SOURCE_FILE,GoAppFolder,findGoApp,goApps,goPublishRoot,markGoPublishing,type GoSource} from './go-publish-folder.js';
 import type {CompilerObject} from '../page-compiler/compilePage.js';
 import {goLivePages,type GoLiveSource} from './go-live-pages.js';
 import {answerWhenReady,EVERY_MS,START_MS} from './long-answer.js';
@@ -153,7 +153,17 @@ export async function buildLiveApp(folder:GoAppFolder,version:number,input:GoApp
  return {issues:[...issues,...app.issues],files:app.files.length+names.length};
 }
 
+/** While an app is being published the app version it is made from is not cleared away. */
 async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:string},
+ apiName:string,requestedVersion:number|undefined):Promise<PublishOutcome>{
+ const done=markGoPublishing(actor.tenant_id,apiName);
+ try{
+  const outcome=await convertAndBuild(deps,actor,apiName,requestedVersion);
+  if(outcome.status==='published')void outcome.built.then(done,done);else done();
+  return outcome;
+ }catch(error){done();throw error;}
+}
+async function convertAndBuild(deps:PublishGoDeps,actor:{tenant_id:string;user_id:string},
  apiName:string,requestedVersion:number|undefined):Promise<PublishOutcome>{
  const root=deps.publishRoot??goPublishRoot(deps.env??process.env);
  if(!root)throw new UserActionError('Publish GO has no folder to publish to: GO_PUBLISH_ROOT is not set on the server'
@@ -198,6 +208,9 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
   const warnings=summarizeWarnings([...bundleWarnings,...(result.report.warnings??[])].filter(line=>!drawnByLiveUi(line)));
   for(const name of ['manifest','ui','data','functions','permissions'] as const)
    await folder.write(version,name+'.json',JSON.stringify(result.packages[name]));
+  const source:GoSource={appVersion:appVersion??null,pages:Object.values((bundle.pages??{}) as Record<string,Record<string,unknown>>)
+   .filter(page=>Number.isInteger(page.version)).map(page=>({page:String(page.apiName),layout:String(page.variant??'Desktop'),version:page.version as number}))};
+  await folder.write(version,GO_SOURCE_FILE,JSON.stringify(source));
   for(const asset of result.packages.assets)
    await folder.write(version,asset.path,Buffer.from(asset.contentBase64,'base64'));
 

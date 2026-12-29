@@ -12,18 +12,21 @@ import {deletePagePermanently} from './page-permanent-delete.js';
 import {pageTargets} from './store-app-pages.js';
 import {assertPrintTemplateUnused} from './print-template-lock.js';
 import type {PoolClient} from 'pg';
+import {existsSync} from 'node:fs';
+import {prunePageVersions} from './page-property-storage.js';
+import {goPublishRoot,runningGoSources} from './go-publish-folder.js';
 import {exportInventoryCsv,inventoryDefinitions,type InventoryPage} from './page-inventory-csv.js';
 
 /**
  * App versions: every Save of an app (from Page Builder) records which saved revision of each
- * page layout the app had, plus the broken links found then. Only the last 10 are kept (and
- * always the published one). Publishing a version makes exactly those page revisions live; a
+ * page layout the app had, plus the broken links found then. Only the last 7 are kept (and
+ * always the first and the published one), and page copies no kept version uses are deleted. Publishing a version makes exactly those page revisions live; a
  * version with broken links cannot be published. Page revisions themselves are the existing
  * immutable md_page_layout_versions rows, so a version stores references, not copies.
  */
 export {APP_VERSION_DDL} from './app-version-ddl.js';
 
-export const APP_VERSIONS_KEPT=10;
+export const APP_VERSIONS_KEPT=7;
 const apiName=/^[A-Za-z][A-Za-z0-9_]*$/;
 type Actor={tenant_id:string;user_id:string};
 type Handler=(req:Request&{actor?:Actor},res:Response)=>Promise<void>;
@@ -77,13 +80,37 @@ export async function listAppVersions(db:SqlPersistence,tenant:string,app:string
  });
 }
 
-/** Keep the newest versions (and always the published one), then wipe for good the pages deleted
+/** The app versions the running GO app was made from; null when that cannot be said for certain. */
+export async function goVersionsInUse(client:Pick<PoolClient,'query'>,tenant:string,app:string):Promise<number[]|null>{
+ const root=goPublishRoot();
+ if(!root||!existsSync(root)){
+  // This process cannot see the GO apps (the worker, or a disk that is away): are there any?
+  const {rowCount}=await client.query('SELECT 1 FROM md_go_publish_reports WHERE tenant_id=$1 LIMIT 1',[tenant]);
+  return rowCount?null:[];
+ }
+ try{
+  const running=await runningGoSources(root,tenant),own=app.toLowerCase();
+  // A GO app published under a name the app no longer has counts for every app of the tenant.
+  const names=new Set((await client.query<{app:string}>('SELECT DISTINCT lower(app_api) AS app FROM md_app_versions WHERE tenant_id=$1',[tenant])).rows.map(row=>row.app));
+  const mine=[...running].filter(([name])=>name===own||!names.has(name)).map(([,version])=>version);
+  return mine.includes(null)?null:mine as number[];
+ }catch(error){
+  console.error('The running GO app could not be read; no version of '+app+' is deleted',error);
+  return null;
+ }
+}
+/** Keep the newest versions (and always the first, the published one and the one the running GO app was
+ * made from; all of them when that is not known), then wipe for good the pages deleted
  * in App Studio that no kept version of any app still uses. */
 export async function pruneAppVersions(client:PoolClient,tenant:string,app:string):Promise<void>{
- await client.query(`DELETE FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2 AND published=false
+ const inGo=await goVersionsInUse(client,tenant,app);
+ if(inGo)await client.query(`DELETE FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2 AND published=false
   AND version NOT IN (SELECT version FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2
-   ORDER BY version DESC LIMIT $3)`,[tenant,app,APP_VERSIONS_KEPT]);
+   ORDER BY version DESC LIMIT $3)
+  AND version>(SELECT min(version) FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2)
+  AND NOT version=ANY($4::integer[])`,[tenant,app,APP_VERSIONS_KEPT,inGo]);
  await purgeDeletedPages(client,tenant);
+ await prunePageVersions(client,tenant);
 }
 async function purgeDeletedPages(client:PoolClient,tenant:string):Promise<void>{
  const {rows}=await client.query<{page_api:string;page_id:string|null;enabled:boolean|null}>(`
@@ -110,7 +137,9 @@ export async function recordAppVersion(db:SqlPersistence,tenant:string,app:strin
   const heads=names.length?(await client.query<{api_name:string;variant:string;draft_version:number}>(`
    SELECT p.api_name,h.variant,h.draft_version FROM md_page_layout_heads h
    JOIN md_page_definitions p ON p.tenant_id=h.tenant_id AND p.id=h.page_id
-   WHERE h.tenant_id=$1 AND p.api_name=ANY($2::text[]) AND p.enabled=true AND h.draft_version IS NOT NULL`,
+   WHERE h.tenant_id=$1 AND p.api_name=ANY($2::text[]) AND p.enabled=true AND h.draft_version IS NOT NULL
+   -- A save of one of these pages waits: it may not delete the copy this version is about to name.
+   ORDER BY h.page_id,h.variant FOR SHARE OF h`,
    [tenant,names])).rows:[];
   const next=(await client.query<{next:number}>(`SELECT COALESCE(MAX(version),0)+1 AS next
    FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2`,[tenant,app])).rows[0].next;
@@ -210,7 +239,7 @@ export async function restoreAppVersion(db:SqlPersistence,pages:PageRuntime,tena
  return {menu,popups,home,missing};
 }
 
-/** Delete one saved version. The published (Live) version is never deleted. */
+/** Delete one saved version. The published (Live) version and the running GO app's are never deleted. */
 export async function deleteAppVersion(db:SqlPersistence,tenant:string,app:string,version:number):Promise<void>{
  await db.transaction(async client=>{
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['md_app_versions:'+tenant+':'+app]);
@@ -218,8 +247,12 @@ export async function deleteAppVersion(db:SqlPersistence,tenant:string,app:strin
    WHERE tenant_id=$1 AND app_api=$2 AND version=$3`,[tenant,app,version]);
   if(!found.rowCount)throw new Error('App version not found');
   if(found.rows[0].published)throw new Error('The live version cannot be deleted. Publish another version first.');
+  const inGo=await goVersionsInUse(client,tenant,app);
+  if(!inGo||inGo.includes(version))throw new Error(inGo?'The running GO app was made from this version. Publish GO another version first.'
+   :'The GO app is being published or cannot be read. Try again later.');
   await client.query('DELETE FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2 AND version=$3',[tenant,app,version]);
   await purgeDeletedPages(client,tenant);
+  await prunePageVersions(client,tenant);
  });
 }
 

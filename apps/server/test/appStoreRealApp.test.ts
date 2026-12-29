@@ -260,7 +260,7 @@ test('the real till app is published, installed, updated and published to GO (Po
     components:[{id:'t1',type:'Text',label:'Text',region:'main',visible:true,position:{x:0,y:0,width:10,height:10},properties:{}}]});
    await ok(maker,'POST','/metadata/pages/'+apiName+'/layouts/Desktop/publish',{}).catch(()=>undefined);
   }
-  await db.query(`UPDATE md_page_layout_version_properties v SET value_text='OPENPAGE(old_named)' WHERE ctid=(SELECT v.ctid FROM md_page_layout_version_properties v
+  await db.query(`UPDATE md_page_layout_version_properties v SET value_text='OPENPAGE(old_named)' WHERE v.tenant_id=$1 AND (v.page_id,v.variant,v.version,v.component_key,v.property_path)=(SELECT v.page_id,v.variant,v.version,v.component_key,v.property_path FROM md_page_layout_version_properties v
    JOIN md_page_definitions p ON p.tenant_id=v.tenant_id AND p.id=v.page_id JOIN md_page_layout_heads h ON h.tenant_id=v.tenant_id AND h.page_id=v.page_id AND h.variant=v.variant AND h.published_version=v.version
    WHERE v.tenant_id=$1 AND p.api_name='smart_till_billing_mp' AND v.value_kind='string' LIMIT 1)`,[makerId]);
   const whole=await counts(),list={tenant:'maker',apps:['oldkiosk','smarttill'],pages:['old_welcome','old_named','old_menu','smart_till_billing_mp','not_there']};

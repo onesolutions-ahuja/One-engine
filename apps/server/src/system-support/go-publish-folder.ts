@@ -10,6 +10,7 @@ import {dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
  *       ui/functions/data/permissions/manifest.json     what the Go server runs
  *       live/, live.json   the pages, as the live UI asks for them
  *       assets/   pictures     web/   what the browser opens (the live UI)
+ *       source.json   the app version and the page versions it was made from
  *
  * A version is made in versions/.building-<n> and renamed when it is complete, so the Go server
  * never sees half an app and a failed build leaves nothing behind.
@@ -27,6 +28,10 @@ export function goPublishRoot(env:NodeJS.ProcessEnv=process.env):string|null{
 }
 
 export type GoCurrent={version:number;appApi:string;tenantId:string;appId:string;appVersion:number|null;builtAt:string;builtBy?:string};
+
+/** What a version was made from; versions published before this was recorded have none. */
+export type GoSource={appVersion:number|null;pages:Array<{page:string;layout:string;version:number}>};
+export const GO_SOURCE_FILE='source.json';
 
 export class GoAppFolder{
  readonly dir:string;
@@ -97,6 +102,53 @@ export class GoAppFolder{
   return old;
  }
  pathOf(root:string,version:number):string{return relative(root,this.versionDir(version));}
+}
+
+/** Apps being published in this process, from before their pages are read until they are live. */
+const publishing=new Map<string,number>();
+export function markGoPublishing(tenantId:string,appApi:string):()=>void{
+ const key=tenantId+'|'+appApi.toLowerCase();let open=true;
+ publishing.set(key,(publishing.get(key)??0)+1);
+ return ()=>{
+  if(!open)return;
+  open=false;const left=(publishing.get(key)??1)-1;
+  if(left)publishing.set(key,left);else publishing.delete(key);
+ };
+}
+const missing=(error:unknown)=>{if((error as {code?:string}).code==='ENOENT')return null;throw error;};
+const json=async<T>(path:string)=>{
+ const text=await readFile(path,'utf8').catch(missing);
+ return text===null?null:JSON.parse(text) as T;
+};
+/**
+ * The app versions the running GO apps of a tenant were made from, by app name. `null` for an app:
+ * it cannot be said for certain (its files cannot be read, it is being published right now, or it was
+ * published before versions named their source and put back by hand since). Never guesses.
+ */
+export async function runningGoSources(root:string,tenantId:string):Promise<Map<string,number|null>>{
+ const found=new Map<string,number|null>();
+ for(const key of publishing.keys())if(key.startsWith(tenantId+'|'))found.set(key.slice(tenantId.length+1),null);
+ if(!SAFE_ID.test(tenantId))return found;
+ const dir=join(root,'tenants',tenantId,'apps');
+ for(const appId of (await readdir(dir).catch(missing)??[]).filter(name=>SAFE_ID.test(name))){
+  const at=join(dir,appId),current=await json<GoCurrent>(join(at,'current.json'));
+  if(!current)continue;
+  const app=String(current.appApi).toLowerCase(),version=join(at,'versions',String(current.version));
+  let building=false;
+  for(const name of await readdir(join(at,'versions')))if(BUILDING.test(name)){
+   const age=Date.now()-await stat(join(at,'versions',name)).then(info=>info.mtimeMs,()=>0);
+   building||=age<ABANDONED_MS;
+  }
+  const source=await json<GoSource>(join(version,GO_SOURCE_FILE));
+  let made:number|null=source?.appVersion??null;
+  // An older version: current.json names its source, unless it was edited to an earlier version since.
+  if(!source&&Number.isInteger(current.appVersion)){
+   const finished=await stat(join(version,'live.json')).then(info=>info.mtimeMs,missing);
+   if(finished!==null&&Math.abs(Date.parse(current.builtAt)-finished)<60_000)made=current.appVersion;
+  }
+  found.set(app,building||found.get(app)===null||!Number.isInteger(made)?null:made);
+ }
+ return found;
 }
 
 /** The live app with this API name of one tenant, or null. */

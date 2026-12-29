@@ -176,6 +176,19 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
    }
    assert.equal(build.status,'built',JSON.stringify(build));
    assert.deepEqual((await ok(shop,'GET','/go-publish/apps')).apps.map((row:Body)=>row.apiName),['shoptill']);
+   // Saved and published on many times since: the version the running GO app was made from keeps its pages.
+   const saveOften=async(times:number)=>{for(let i=0;i<times;i++){
+    await design(shop,'till_home',button('=SCREEN(till_pay, popup)','Go'+i));
+    await ok(shop,'POST','/metadata/apps/shoptill/versions',{pages:['till_home','till_reports','till_pay'],menu:['till_home'],home:'till_home'});
+   }};
+   await saveOften(1);await ok(shop,'POST','/metadata/apps/shoptill/versions/3/publish',{});await saveOften(9);
+   const kept=((await ok(shop,'GET','/metadata/apps/shoptill/versions')).versions as Body[]).map(row=>row.version);
+   assert.deepEqual(kept,[12,11,10,9,8,7,6,3,2,1],'the 7 newest, the live one, the GO one and the first');
+   const used=(await db.query<{page_api:string;layout_variant:string;page_version:number}>(`SELECT page_api,layout_variant,page_version FROM md_app_version_pages
+    WHERE tenant_id=(SELECT id FROM md_tenants WHERE slug='shopgo') AND version=2`)).rows;
+   assert.ok(used.length>=3);
+   for(const row of used)await ok(shop,'GET','/metadata/pages/'+row.page_api+'/layouts/'+row.layout_variant+'/versions/'+row.page_version);
+   assert.match(JSON.stringify((await call(shop,'DELETE','/metadata/apps/shoptill/versions/2')).body),/running GO app was made from this version/);
   }
 
   // Hide: gone from the store for others, kept where installed. Show brings it back.

@@ -29,6 +29,7 @@ import {APP_DOMAIN_DDL} from './app-domain-service.js';
 import {APP_PACKAGE_DDL} from '../page-compiler/source/appPackageDdl.js';
 import {STANDALONE_DDL} from '../page-compiler/standalone/standaloneDdl.js';
 import {APP_VERSION_DDL} from './app-version-ddl.js';
+import {applyPagePropertyStorage} from './page-property-storage.js';
 import {GO_PACKAGE_DDL} from './go-package-ddl.js';
 import {APP_FIELD_LOCK_DDL} from './app-required-fields.js';
 import {OBJECT_KIND_DDL} from '../system-files/object-schema-lifecycle.js';
@@ -198,7 +199,7 @@ export async function applySystemMigrations(db:SqlPersistence) {
   // The app's own standalone build, per tenant (see standaloneStore.ts).
   await client.query(STANDALONE_DDL);
   await client.query('ALTER TABLE md_app_standalone DROP COLUMN IF EXISTS landing');
-  // App versions: the last 10 saves of each app and which one is published (idempotent).
+  // App versions: the first and the last 7 saves of each app and which one is published (idempotent).
   await client.query(APP_VERSION_DDL);
   // PublishGO packages in SQL: converted package + assets per version, last 10 kept (idempotent).
   await client.query(GO_PACKAGE_DDL);
@@ -1138,6 +1139,9 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
   // Last ribbon writer: switch on properties the component code already supports.
   await applySupportedRibbonProperties(client);
   if(appliedNewMigration)await client.query('SELECT md_install_setup_audit()');
+  // Page settings in compact rows; md_page_layout_version_properties stays as a view (idempotent).
+  // After the audit: saved versions are never edited, so their settings write no audit row each.
+  await applyPagePropertyStorage(client);
    });
    await applyNativeObjectStorage(db);
    // Task H: retire the old table only after every live Object has a native table.

@@ -1,3 +1,4 @@
+import {renamedTemplate} from '../app-seeders/quidtill-print-templates.js';
 import {loadCompanyValues} from './tenant-formula-values.js';
 import {spawn} from 'node:child_process';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
@@ -395,7 +396,8 @@ export class BackendPrintTemplatePdfService {
  /** The Print Template drawn for one record: its HTML (absolutely placed parts) and size. */
  async document(tenantId:string,userId:string,template:string,recordId:string){
   if(!identifier.test(template)||!uuid.test(recordId))throw Error('Invalid Print Template or record ID');
-  const loaded=await new PageRuntime(this.db).load(tenantId,template,'Desktop');
+  const pages=new PageRuntime(this.db),renamed=renamedTemplate(template);
+  const loaded=await pages.load(tenantId,template,'Desktop')??(renamed?await pages.load(tenantId,renamed,'Desktop'):null);
   const page=loaded?.page as PrintPage|undefined;
   if(!page||page.pageType!=='Print Template'||page.status!=='Active'||
    !identifier.test(page.targetObject))throw Error('Published Print Template unavailable');

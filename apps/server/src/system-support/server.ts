@@ -28,6 +28,7 @@ import {loadFlowCapabilityCatalog} from '../system-files/flow-capability-catalog
 import {finishFlowOrchestrationDecision} from '../system-files/flow-orchestration-runtime.js';
 import {seedConnectorAppCatalog} from '../app-seeders/connector-apps.js';
 import {backfillAppAssets} from './app-package-assets.js';
+import {renameQuidtillPrintTemplates} from '../app-seeders/quidtill-print-templates.js';
 import {clearOldMainAccount,deleteRemovedTenantApps} from '../app-seeders/removed-tenant-apps.js';
 import {retireRemovedApps,deleteRetiredChatterMetadata} from '../app-seeders/retired-apps.js';
 import {migrateSmartRendererKeys} from '../app-seeders/smart-components.js';
@@ -3847,6 +3848,8 @@ export async function startSystemServer() {
     }).catch(error=>console.error('Tenant apps not removed',error));
     await clearOldMainAccount(db).then(done=>{if(done)console.log('Main account cleared:',JSON.stringify(done));})
       .catch(error=>console.error('Main account not cleared',error));
+    await renameQuidtillPrintTemplates(db).then(done=>{if(done)console.log('Print templates:',JSON.stringify(done));})
+      .catch(error=>console.error('Print templates not renamed',error));
     const removedApps=await deleteRetiredChatterMetadata(db);
     console.info('Removed app/page/component metadata:',removedApps);
     console.info('Smart renderer keys upgraded:',await migrateSmartRendererKeys(db));

@@ -23,6 +23,7 @@ test('the real till app is published, installed, updated and published to GO (Po
  const {addFieldsInOrder}=await import('../src/system-support/app-required-fields.js');
  const {applySystemMigrations}=await import('../src/system-support/system-migrations.js');
  const {TenantProvisioning}=await import('../src/system-files/tenant-provisioning.js');
+ const {renameQuidtillPrintTemplates}=await import('../src/app-seeders/quidtill-print-templates.js');
  const {clearOldMainAccount,deleteRemovedTenantApps}=await import('../src/app-seeders/removed-tenant-apps.js');
  const {backfillAppAssets}=await import('../src/system-support/app-package-assets.js');
  const {ASSETS_BY_ID_QUERY}=await import('../src/go-converter/sql-input/queries.mjs') as unknown as {ASSETS_BY_ID_QUERY:string};
@@ -251,6 +252,26 @@ test('the real till app is published, installed, updated and published to GO (Po
   assert.deepEqual(await counts(),{...whole,p:String(Number(whole.p)-2)});
   assert.equal(await clearOldMainAccount(db,list,'smarttill'),null);
   assert.deepEqual((await ok(maker,'GET','/metadata/apps')).apps.map((row:Body)=>row.apiName),['smarttill']);
+  // The till's print templates take Quidtill's name everywhere; one that nothing prints goes.
+  const templates=async()=>(await db.query<{api_name:string}>(`SELECT p.api_name FROM md_page_definitions p JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id
+   WHERE p.tenant_id=$1 AND d.page_type='Print Template' ORDER BY 1`,[makerId])).rows.map(row=>row.api_name);
+  const oldNames=await templates();assert.ok(oldNames.length>=5&&oldNames.every(name=>name.startsWith('smart_till_')));
+  await ok(maker,'PUT','/metadata/pages/smart_till_never_print',{apiName:'smart_till_never_print',label:'Never',targetObject:'Invoice',pageType:'Print Template',recordMode:'View',
+   layoutMode:'free-canvas',template:'main-sidebar',canvasWidth:800,canvasHeight:600,canvasFillColor:'#ffffff',status:'Active',devices:['Desktop'],components:[],activationAssignments:[]});
+  const done=await renameQuidtillPrintTemplates(db,'maker','smarttill'),newNames=oldNames.map(name=>name.replace('smart_till_','quidtill_'));
+  console.log('TEMPLATES',JSON.stringify(done));
+  assert.ok(done?.removed.includes('smart_till_never_print'));assert.deepEqual(done?.renamed,await templates());
+  assert.ok(done!.renamed.every(name=>newNames.includes(name)));assert.ok(done!.renamed.includes('quidtill_receipt_print'));
+  assert.equal((await db.query(`SELECT 1 FROM md_page_layout_version_properties WHERE tenant_id=$1 AND value_text ~ '(PRINT|CREATEPDF)\\(\\s*smart_till_'`,[makerId])).rowCount,0);
+  assert.equal(await renameQuidtillPrintTemplates(db,'maker','smarttill'),null);
+  for(const name of ['quidtill_receipt_print','smart_till_receipt_print'])
+   assert.equal((await ok(maker,'GET','/apps/smarttill/print-templates/'+name+'?formFactor=Desktop')).page.apiName,'quidtill_receipt_print',name);
+  // Published again, the store app has them by their new names, and none is missing.
+  const again=await ok(maker,'GET','/platform/apps/smarttill/publish');
+  await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(true)});
+  await install('shopb');
+  for(const name of done!.renamed)assert.equal((await ok(shopB,'GET','/apps/smarttill/print-templates/'+name+'?formFactor=Desktop')).page.apiName,name);
+  assert.ok(again);
   // The TS app is made when a tenant publishes it itself in App Studio.
   const live=(await ok(shopB,'GET','/metadata/apps/smarttill/versions')).versions.find((row:Body)=>row.published);
   const ts=await ok(shopB,'POST','/metadata/apps/smarttill/versions/'+live.version+'/publish',{});

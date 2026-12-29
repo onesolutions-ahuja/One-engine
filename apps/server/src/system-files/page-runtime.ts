@@ -1,3 +1,4 @@
+import {renamedTemplate} from '../app-seeders/quidtill-print-templates.js';
 import {insertPageNodes} from '../system-support/page-node-rows.js';
 import {pageDesignIssues,uniqueComponentNames} from '../system-support/page-design-check.js';
 import {requireAvailableMetadataName} from '../system-support/metadata-name-guard.js';
@@ -503,6 +504,12 @@ export class PageRuntime {
     if(pageType==='Print Template'&&device!=='Desktop'){
       const desktop=await this.findInScreenPage(tenantId,appId,pageApi,'Desktop',pageType);
       if(desktop)return this.load(tenantId,desktop,runtimeLayoutVariant('Desktop'));
+    }
+    // Printed by the name it had before it was renamed: a till screen that was already open.
+    const renamed=pageType==='Print Template'?renamedTemplate(pageApi):null;
+    if(renamed&&renamed!==pageApi){
+      const found=await this.resolveInScreenPage(tenantId,appId,renamed,device,pageType);
+      if(found)return found;
     }
     if(device==='Custom')return null;
     const custom=await this.findInScreenPage(tenantId,appId,pageApi,'Custom',pageType);

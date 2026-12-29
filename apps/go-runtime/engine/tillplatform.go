@@ -356,6 +356,10 @@ func (core *engineCore) tillFileIn(ctx context.Context, link tillLink, news till
 	if news.ContentType == "" {
 		news.ContentType = "application/pdf"
 	}
+	// A till that has not had its update yet sends the picture as it came.
+	if news.ContentType != "application/pdf" && checkPicture(news.ContentType, content) == nil {
+		content = shrinkPicture(news.ContentType, content)
+	}
 	_, err = core.storeMediaAs(ctx, session, news.ID, news.Name, news.ContentType, content)
 	return err
 }

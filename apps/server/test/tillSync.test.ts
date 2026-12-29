@@ -776,7 +776,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.deepEqual((await linked('/logo.png')).bytes,red);
    const asked=mainCalls.length;
    online=false;
-   let added='',dora='';
+   let added='',dora='',photo={id:'',bytes:Buffer.alloc(0)};
    try{
     const list=await here('GET','/api/metadata/apps/quidtill/reports');
     assert.deepEqual(list.body.reports.map((item:Any)=>item.name),['Both','Old','Prices']);
@@ -826,6 +826,13 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     const up=await here('POST','/api/media-assets',{name:'blue.png',contentType:'image/png',contentBase64:blue.toString('base64')});
     assert.equal(up.status,201,JSON.stringify(up.body));added=up.body.id;
     assert.deepEqual((await get('/api/media-assets/'+added+'/raw')).bytes,blue);
+    // A big photo is kept smaller, with the size it really has.
+    const camera=await sharp({create:{width:3000,height:2000,channels:3,background:'grey',noise:{type:'gaussian',mean:128,sigma:8}}}).jpeg({quality:95}).toBuffer();
+    const big=await here('POST','/api/media-assets',{name:'photo.jpg',contentType:'image/jpeg',contentBase64:camera.toString('base64')});
+    assert.equal(big.status,201,JSON.stringify(big.body));
+    photo={id:big.body.id,bytes:(await get('/api/media-assets/'+big.body.id+'/raw')).bytes};
+    assert.ok(photo.bytes.length<camera.length&&big.body.size===photo.bytes.length,camera.length+' became '+photo.bytes.length);
+    assert.equal((await sharp(photo.bytes).metadata()).width,2560);
     assert.equal((await here('POST','/api/media-assets',{name:'x.png',contentType:'image/png',contentBase64:Buffer.from('<svg/>').toString('base64')})).status,400);
     const inbox=await here('GET','/api/approvals/inbox');
     assert.deepEqual(inbox.body.requests.map((item:Any)=>item.id).sort(),[first,second].sort());
@@ -840,7 +847,9 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    }finally{online=true;}
    assert.equal(mainCalls.length,asked,'the main server was not asked');
    await until('the picture is on the platform',async()=>Number((await db.query('SELECT count(*) AS n FROM md_tenant_media_assets WHERE id=$1 AND content=$2',[added,blue])).rows[0]!.n)===1);
+   await until('the photo is the same on the platform',async()=>Number((await db.query('SELECT count(*) AS n FROM md_tenant_media_assets WHERE id=$1 AND content=$2',[photo.id,photo.bytes])).rows[0]!.n)===1);
    await shop.synced('and stays on the till');
+   assert.deepEqual((await get('/api/media-assets/'+photo.id+'/raw')).bytes,photo.bytes);
    assert.deepEqual((await get('/api/media-assets/'+added+'/raw')).bytes,blue);
    // The platform has every change, as if it had been made there.
    await until('all is told',async()=>(await shop.pool.query('SELECT kind,body FROM till_tell')).rows.length===0);

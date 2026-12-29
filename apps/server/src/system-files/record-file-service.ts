@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import type {RbacEngine} from './rbac-engine.js';
 import type {SqlPersistence} from './sql-persistence.js';
+import {shrinkPicture} from '../system-support/media-shrink.js';
 
 const apiName=/^[A-Za-z][A-Za-z0-9_]*$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -116,11 +117,12 @@ export class RecordFileService {
     if(!signature||input.contentBase64.length===0
       ||input.contentBase64.length>Math.ceil(maxFileBytes/3)*4)
       throw new Error('Invalid inline image format or size');
-    const content=Buffer.from(input.contentBase64,'base64');
-    if(content.length===0||content.length>maxFileBytes
-      ||content.toString('base64')!==input.contentBase64||!signature(content))
+    const uploaded=Buffer.from(input.contentBase64,'base64');
+    if(uploaded.length===0||uploaded.length>maxFileBytes
+      ||uploaded.toString('base64')!==input.contentBase64||!signature(uploaded))
       throw new Error('Invalid inline image content for its declared format');
-    validateImageDimensions(input.contentType,content);
+    validateImageDimensions(input.contentType,uploaded);
+    const content=await shrinkPicture(input.contentType,uploaded);
     const name=input.name.replace(/[\\/\u0000-\u001f\u007f]/g,'_').trim().slice(0,255)||'inline-image';
     const checksum=createHash('sha256').update(content).digest('hex');
     const result=await this.db.transaction(async client=>{

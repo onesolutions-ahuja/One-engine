@@ -46,10 +46,6 @@ export function goLiveApp(input:GoLiveInput):GoLiveApp{
  const scripts=new PageScriptService(),issues:string[]=[],builds:Record<string,GoLiveCode>={},files:GoLiveApp['files']=[];
  for(const {apiName,variant,page} of input.pages){
   const name=pageFile(apiName,variant);
-  if(page.pageType==='Print Template'){
-   files.push({path:'pages/'+name+'.json',content:JSON.stringify({page})});
-   continue;
-  }
   let answer:Record<string,unknown>={page};
   try{
    const {buildId,built}=scripts.buildAppPage(input.tenantId,input.appApi,page as unknown as CompilerPage,input.objects);

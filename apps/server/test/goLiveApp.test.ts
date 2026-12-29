@@ -36,12 +36,13 @@ const input:GoLiveInput={tenantId:'t1',appApi:fixture.appApi,objects:fixture.obj
  pages:Object.values(pages).map(page=>({apiName:page.apiName,variant:page.variant,page}))};
 const app=goLiveApp(input);
 
+// A Print Template too: without its code a receipt printed FORMULAERROR for the sale's own values.
 test('each page has the very code file the live app gives it',()=>{
+ assert.ok(input.pages.some(({page})=>page.pageType==='Print Template'));
  const scripts=new PageScriptService();
  for(const {apiName,variant,page} of input.pages){
   const answer=JSON.parse(app.files.find(file=>file.path==='pages/'+apiName+'.'+variant+'.json')!.content);
   assert.deepEqual(answer.page,JSON.parse(JSON.stringify(page)));
-  if(page.pageType==='Print Template'){assert.equal(answer.script,undefined);continue;}
   const {buildId,built}=scripts.buildAppPage('t1',fixture.appApi,page as never,fixture.objects as never);
   assert.equal(answer.script.buildId,buildId);
   assert.match(answer.script.ticket,/^[A-Za-z0-9_-]{43}$/,'the live UI accepts it');

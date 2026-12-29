@@ -1,6 +1,6 @@
 #!/bin/bash
 # Removes tenants for good: database, mailboxes, email senders, app files.
-# sudo bash remove-tenants.sh <slug> [<slug> ...]
+# sudo metadrive-remove-tenants <slug> [<slug> ...]
 set -euo pipefail
 SLUGS="$*"
 [[ "$SLUGS" =~ ^[a-z0-9-]+(\ [a-z0-9-]+)*$ ]] || { echo "Name the tenants to remove"; exit 1; }

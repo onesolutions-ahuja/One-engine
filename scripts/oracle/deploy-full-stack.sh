@@ -165,4 +165,6 @@ refresh_tool() {
 }
 refresh_tool "$SOURCE/scripts/oracle/metadrive-mcp-operations" /usr/local/sbin/metadrive-mcp-operations "Operations helper"
 refresh_tool "$SOURCE/scripts/oracle/metadrive-oci-deploy-latest" /usr/local/libexec/metadrive-oci-deploy-latest "Deploy runner"
+# Run by hand only: sudo metadrive-remove-tenants <slug> ... (asks first, takes a backup).
+refresh_tool "$SOURCE/scripts/oracle/remove-tenants.sh" /usr/local/sbin/metadrive-remove-tenants "Tenant removal tool"
 # Keep backup_dir and previous releases for audited recovery.

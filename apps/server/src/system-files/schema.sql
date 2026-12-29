@@ -3010,6 +3010,8 @@ CREATE TABLE IF NOT EXISTS md_app_version_pages(
  FOREIGN KEY(tenant_id,app_api,version) REFERENCES md_app_versions(tenant_id,app_api,version) ON DELETE CASCADE);
 ALTER TABLE md_app_versions ADD COLUMN IF NOT EXISTS home_page text NOT NULL DEFAULT '';
 ALTER TABLE md_app_version_pages ADD COLUMN IF NOT EXISTS menu_position integer;
+ALTER TABLE md_app_versions ADD COLUMN IF NOT EXISTS ts_published boolean;
+ALTER TABLE md_app_versions ALTER COLUMN ts_published SET DEFAULT false;
 CREATE TABLE IF NOT EXISTS md_app_deleted_pages(
  tenant_id uuid NOT NULL REFERENCES md_tenants(id), app_api text NOT NULL, page_api text NOT NULL,
  deleted_by uuid, deleted_at timestamptz NOT NULL DEFAULT now(),

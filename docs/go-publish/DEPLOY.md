@@ -10,8 +10,8 @@ totals, saves and buttons.
 
 ```
 /opt/metadrive/go-publish/tenants/<tenant>/apps/<app>/
-  current.json          the live version (rollback = write an older number)
-  versions/<n>/         the newest 10 are kept
+  current.json          the live version (rollback = App versions, GO tab, Restore)
+  versions/<n>/         the newest 7 are kept
     web/                the live UI (linked files: ten versions take the room of one)
     live/               this version's pages and their code files
     live.json           which page opens where; button -> Go action

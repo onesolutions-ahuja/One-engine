@@ -4,14 +4,19 @@ import {brokenPageLinks} from '../../pageLinkCheck';
 
 /**
  * App versions from Page Builder: Save records a version of the whole app (server keeps the
- * last 10), Publish makes one version live. A version with broken links (a component opening a
+ * last 7), Publish makes one version live. A version with broken links (a component opening a
  * page that no longer exists, on ANY page of the app) is saved but cannot be published.
  */
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;
-export type AppVersion={version:number;published:boolean;errorCount:number;errors:string[];pages:number;
+export type AppVersion={version:number;published:boolean;
+ /** Made live with Publish at some time (the TS app). */
+ tsPublished?:boolean;errorCount:number;errors:string[];pages:number;
  /** Menu pages in order, then popups (older versions may not know which were in the menu). */
  pageList?:{apiName:string;menu:boolean}[];homePage?:string;
  createdAt:string;createdBy:string;modifiedAt:string;modifiedBy:string};
+/** One published GO app version. appVersion: the saved version it was made from (null: not known). */
+export type GoAppVersion={version:number;running:boolean;builtAt:string;builtBy:string;appVersion:number|null;canEdit:boolean;
+ pageList:{apiName:string;menu:boolean}[];homePage:string};
 export type RestoredAppVersion={menu:string[];popups:string[];home:string;missing:string[]};
 export type AppLinkError={page:string;component:string;message:string};
 
@@ -74,6 +79,24 @@ export async function deleteAppPage(request:Request,appId:string,pageApi:string)
 }
 export async function listAppVersions(request:Request,appId:string){
  return (await request<{versions:AppVersion[]}>('/metadata/apps/'+encodeURIComponent(appId)+'/versions')).versions;
+}
+const goVersionsPath=(appId:string)=>'/metadata/apps/'+encodeURIComponent(appId)+'/go-versions';
+export async function listGoAppVersions(request:Request,appId:string){
+ return (await request<{versions:GoAppVersion[]}>(goVersionsPath(appId))).versions;
+}
+/** The GO app runs this converted version again; nothing is converted and no page changes. */
+export async function restoreGoAppVersion(request:Request,appId:string,version:number){
+ return (await request<{versions:GoAppVersion[]}>(goVersionsPath(appId)+'/'+version+'/restore',{method:'POST',body:'{}'})).versions;
+}
+/** What each tab of App versions shows. The server keeps more than the 7 newest saves (what the TS and GO
+ * versions were made from), and every one it keeps is in one of the tabs. */
+export function appVersionTabs(versions:readonly AppVersion[],go:readonly GoAppVersion[]){
+ const newest=[...versions].sort((a,b)=>b.version-a.version),published=newest.filter(item=>item.tsPublished);
+ const ts=published.filter((item,index)=>index<7||item.published);
+ const elsewhere=new Set([...ts.map(item=>item.version),...go.map(item=>item.appVersion)]);
+ const saved=newest.filter((item,index)=>index<7||index===newest.length-1||!elsewhere.has(item.version));
+ const first=ts.some(item=>item.published)?'ts':go.some(item=>item.running)?'go':'saved';
+ return {ts,saved,first} as {ts:AppVersion[];saved:AppVersion[];first:'ts'|'go'|'saved'};
 }
 /** Publishing also builds the app's standalone app: a build failure comes back here (the
  * version is still live) so the builder shows "Build failed: <reason>" instead of a green toast. */

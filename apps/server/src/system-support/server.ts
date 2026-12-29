@@ -110,6 +110,7 @@ import {sendActionCommunication} from './action-formula-communication-service.js
 import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScript} from '../api/PageScriptController.js';
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
 import {publishGoAndBuild,registerPublishGoRoutes} from './publish-go-routes.js';
+import {registerGoVersionRoutes} from './go-version-routes.js';
 import {appDownloads,registerAppDownloadOwnerRoutes,registerAppDownloadPublicRoutes} from './app-download-routes.js';
 import {registerAppReportRoutes} from './app-reports.js';
 import {AppSignInService} from './app-sign-in-service.js';
@@ -901,6 +902,7 @@ export function createSystemServer(db:SqlPersistence) {
   registerPageScriptRoutes(app,pageScriptDeps);
   registerAppCodeModuleRoutes(app,{db,rbac});
   registerPublishGoRoutes(app,{db,rbac,live:{pages,apps,db}});
+  registerGoVersionRoutes(app,{db,rbac});
   registerAppDownloadOwnerRoutes(app,downloads,platformTenants);
   registerAppReportRoutes(app,{db,rbac,records,definitions});
   registerAppSignInSignedInRoutes(app,appSignInDeps);

@@ -286,7 +286,7 @@ func (pkg *tenantPackage) olderWith(id string) *tenantPackage {
 	for _, file := range slices.Backward(found) {
 		dir := filepath.Dir(filepath.Dir(filepath.Dir(file)))
 		version, err := strconv.ParseInt(filepath.Base(dir), 10, 64)
-		if err != nil || version >= pkg.app.Version {
+		if err != nil || version == pkg.app.Version { // a newer one: an earlier version was put back
 			continue
 		}
 		older, err := loadPackage(dir, pkg.app.TenantID, pkg.app.AppID, version)

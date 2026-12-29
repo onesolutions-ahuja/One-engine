@@ -28,7 +28,7 @@ import {answerWhenReady,EVERY_MS,START_MS} from './long-answer.js';
  * live app's own UI (apps/web, built once per release as dist/go-ui) and this version's pages as
  * the live app would get them (go-live-pages.ts), so both apps draw with the same code. All of it
  * is written to a new version folder (go-publish-folder.ts); no app file is stored in the
- * database. The newest 10 versions are kept.
+ * database. The newest 7 versions are kept (go-version-routes.ts lists them and puts one back).
  *
  * The normal publish is not touched by anything here: it has its own code path, folders and table.
  *
@@ -134,7 +134,7 @@ export async function buildLiveApp(folder:GoAppFolder,version:number,input:GoApp
   const target=folder.building(version,'web',name);
   await mkdir(dirname(target),{recursive:true});
   if(name==='index.html')continue;
-  // The same file on the disk for every version of a release: ten versions take the room of one.
+  // The same file on the disk for every version of a release: all versions take the room of one.
   // Where the system does not let us link the release's own file, the version before it has one.
   const from=join(ui,name),before=last&&join(folder.versionDir(last.version),'web',name);
   await link(from,target).catch(async()=>{
@@ -209,7 +209,8 @@ async function convertAndBuild(deps:PublishGoDeps,actor:{tenant_id:string;user_i
   for(const name of ['manifest','ui','data','functions','permissions'] as const)
    await folder.write(version,name+'.json',JSON.stringify(result.packages[name]));
   const source:GoSource={appVersion:appVersion??null,pages:Object.values((bundle.pages??{}) as Record<string,Record<string,unknown>>)
-   .filter(page=>Number.isInteger(page.version)).map(page=>({page:String(page.apiName),layout:String(page.variant??'Desktop'),version:page.version as number}))};
+   .filter(page=>Number.isInteger(page.version)).map(page=>({page:String(page.apiName),layout:String(page.variant??'Desktop'),version:page.version as number})),
+   builtBy:actor.user_id};
   await folder.write(version,GO_SOURCE_FILE,JSON.stringify(source));
   for(const asset of result.packages.assets)
    await folder.write(version,asset.path,Buffer.from(asset.contentBase64,'base64'));

@@ -11,7 +11,7 @@
 - Publish GO's app IS the live UI (the same `apps/web` files, built once more with `apps/web/vite.go.config.ts`), answered by
   ONE Go server all tenants share. No second set of drawing code, no conversion of the UI, no Flutter.
   Never change `apps/web/src/core` or `page-compiler/standalone` for it: what differs is only in `apps/web/go-ui`.
-- Each app is a folder (`tenants/<tenant>/apps/<app>/versions/<n>`), the newest 10 versions kept. No app files in the database.
+- Each app is a folder (`tenants/<tenant>/apps/<app>/versions/<n>`), the newest 7 versions kept (App versions, GO tab, runs an earlier one again). No app files in the database.
 - The Go server must answer the live UI exactly as the Node server does. After changing records, filters, totals or
   actions on either side run `apps/server/test/publishGoParity.test.ts` (needs Go and a throwaway Postgres).
 - A part of an app GO cannot do is named in the publish warnings. It never blocks and is never dropped silently.

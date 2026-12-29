@@ -28,7 +28,7 @@ import {APP_SIGN_IN_DDL} from './app-sign-in-service.js';
 import {APP_DOMAIN_DDL} from './app-domain-service.js';
 import {APP_PACKAGE_DDL} from '../page-compiler/source/appPackageDdl.js';
 import {STANDALONE_DDL} from '../page-compiler/standalone/standaloneDdl.js';
-import {APP_VERSION_DDL} from './app-version-ddl.js';
+import {APP_VERSION_DDL,TS_PUBLISHED_FILL} from './app-version-ddl.js';
 import {applyPagePropertyStorage} from './page-property-storage.js';
 import {GO_PACKAGE_DDL} from './go-package-ddl.js';
 import {APP_FIELD_LOCK_DDL} from './app-required-fields.js';
@@ -199,7 +199,7 @@ export async function applySystemMigrations(db:SqlPersistence) {
   // The app's own standalone build, per tenant (see standaloneStore.ts).
   await client.query(STANDALONE_DDL);
   await client.query('ALTER TABLE md_app_standalone DROP COLUMN IF EXISTS landing');
-  // App versions: the first and the last 7 saves of each app and which one is published (idempotent).
+  // App versions: the first and the last 7 saves of each app, and those published (idempotent).
   await client.query(APP_VERSION_DDL);
   // PublishGO packages in SQL: converted package + assets per version, last 10 kept (idempotent).
   await client.query(GO_PACKAGE_DDL);
@@ -251,6 +251,8 @@ CREATE TABLE IF NOT EXISTS md_app_package_manifests (
     PRIMARY KEY(tenant_id,app_id))`);
   // Print templates the company made its own: no store update writes over them.
   await client.query(`ALTER TABLE md_app_store_copies ADD COLUMN IF NOT EXISTS own_templates text[] NOT NULL DEFAULT '{}'`);
+  // Which saved versions of an app were ever published as its TS app.
+  await client.query(TS_PUBLISHED_FILL);
   // App prerequisites (connectors / tenant callouts) detected at publish time.
   await client.query(`ALTER TABLE md_app_package_manifests
     ADD COLUMN IF NOT EXISTS prerequisites jsonb NOT NULL DEFAULT '[]'::jsonb`);

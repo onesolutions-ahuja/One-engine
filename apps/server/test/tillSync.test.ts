@@ -417,6 +417,15 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal(using(),1);
    await setting(true,clock(1));
    await until('version 2 is used at the update time',async()=>using()===2,200_000);
+   // Version 1 is put back on the platform: the till goes back too, and again at the update time, not at once.
+   await setting(true,clock(-1));
+   const restore=(version:number)=>writeFileSync(join(work,'tenants',tenant,'apps',appId,'current.json'),JSON.stringify({version}));
+   restore(1);
+   await until('the earlier version waits',async()=>(await shop3.status()).newVersions===1,400_000);
+   assert.equal(using(),2);
+   await setting(true,clock(1));
+   await until('the earlier version is used at the update time',async()=>using()===1,200_000);
+   restore(2);
 
    // A new program and a new app: the program first, and the app's version from its first moment.
    await setting(false,'03:00');

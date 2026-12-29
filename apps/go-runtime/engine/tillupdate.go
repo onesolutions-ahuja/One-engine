@@ -362,6 +362,7 @@ func (till *tillSync) update(ctx context.Context) error {
 		appsDir := filepath.Join(till.root, "tenants", tenant, "apps")
 		current := currentVersion(appsDir, app.AppID)
 		if current == app.Version {
+			keep(till.forgetWaiting(ctx, app.AppID))
 			continue
 		}
 		dir := filepath.Join(appsDir, app.AppID, "versions", strconv.FormatInt(app.Version, 10))
@@ -639,6 +640,14 @@ func pruneVersions(versionsDir string, inUse int64) {
 	}
 }
 
+// forgetWaiting: since when versions of this app waited. A version that is put
+// back later waits for the update time again, as a new one does; with its old
+// date the till would switch in the middle of the day.
+func (till *tillSync) forgetWaiting(ctx context.Context, appID string) error {
+	_, err := till.database.exec(ctx, `DELETE FROM till_state WHERE starts_with(key, $1)`, "update:"+appID+":")
+	return err
+}
+
 // useVersions: the apps run these versions from now on.
 func (till *tillSync) useVersions(versions map[string]int64) (switched bool) {
 	appsDir := filepath.Join(till.root, "tenants", till.tenantID(), "apps")
@@ -652,6 +661,9 @@ func (till *tillSync) useVersions(versions map[string]int64) (switched bool) {
 		}
 		log.Printf("till: app %s now uses version %d", app, version)
 		switched = true
+		if err := till.forgetWaiting(context.Background(), app); err != nil {
+			log.Printf("till: %v", err)
+		}
 		pruneVersions(filepath.Join(appsDir, app, "versions"), version)
 	}
 	return switched

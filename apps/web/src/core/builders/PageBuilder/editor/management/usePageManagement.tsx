@@ -262,7 +262,7 @@ export function usePageManagement(
     return {names,errors:await appBrokenLinks(request,names,known,edited,
       name=>primaryPageLayout(summaries.get(name)??layoutSummaries[name]))};
   };
-  /** Save = a new version of the app (the last 10 are kept, see App Manager > Versions). */
+  /** Save = a new version of the app (the last 7 are kept, see App Manager > Versions). */
   const recordVersion=async(appId:string,current:LightningPageMetadata,deleted:ReadonlySet<string>=new Set())=>{
     const checked=await checkApp(appId,current,deleted);
     const names=checked.names;

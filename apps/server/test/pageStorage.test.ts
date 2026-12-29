@@ -1,6 +1,7 @@
 /** Saved pages in compact rows (page-property-storage.ts): what a page shows is the same before and after
  * the move, the old table name still reads and writes, and only the needed page copies are kept. */
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -17,7 +18,9 @@ test('saved pages: the move, the old name, and which copies are kept (PostgreSQL
  const {applySystemMigrations}=await import('../src/system-support/system-migrations.js');
  const {applyPagePropertyStorage}=await import('../src/system-support/page-property-storage.js');
  const {PageRuntime}=await import('../src/system-files/page-runtime.js');
- const {recordAppVersion,listAppVersions,goVersionsInUse}=await import('../src/system-support/app-version-service.js');
+ const {listGoVersions}=await import('../src/system-support/go-version-routes.js');
+ const {TS_PUBLISHED_FILL}=await import('../src/system-support/app-version-ddl.js');
+ const {recordAppVersion,listAppVersions,goVersionsInUse,restoreAppVersion,deleteAppVersion,publishAppVersion}=await import('../src/system-support/app-version-service.js');
  const {deletePagePermanently}=await import('../src/system-support/page-permanent-delete.js');
  const schema='page_storage_'+Date.now(),setup=new Pool({connectionString:url});
  await setup.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');await setup.query('CREATE EXTENSION IF NOT EXISTS pg_trgm');
@@ -132,19 +135,60 @@ test('saved pages: the move, the old name, and which copies are kept (PostgreSQL
    writeFileSync(join(goApp,'current.json'),JSON.stringify({version,appApi,tenantId:tenant,appId:'app1',appVersion,builtAt}));
   assert.deepEqual(await inGo(),[],'no GO app');
   goVersion(20);running(20,6);assert.deepEqual(await inGo(),[6],'published before versions named their source');
-  goVersion(21,7);running(21,7);assert.deepEqual(await inGo(),[7]);
+  goVersion(21,7);running(21,7);assert.deepEqual(await inGo(),[7],'the older one is no longer known, and holds nothing back');
   running(20,7,new Date(Date.now()+600_000).toISOString());assert.equal(await inGo(),null,'put back by hand to a version that names no source');
-  goVersion(20,6);assert.deepEqual(await inGo(),[6],'put back to a version that names its source');
-  running(20,6,undefined,'oldname');assert.deepEqual(await inGo(),[6],'published under a name the app no longer has');
+  goVersion(20,6);assert.deepEqual(await inGo(),[6,7],'every listed GO version keeps its own');
+  running(20,6,undefined,'oldname');assert.deepEqual(await inGo(),[6,7],'published under a name the app no longer has');
   running(20,6);
   await db.query("INSERT INTO md_go_publish_reports(tenant_id,app_api,status,version,app_version,report) VALUES($1,'till','failed',22,11,'{}')",[tenant]);
-  assert.deepEqual(await inGo(),[6],'a failed publish changes nothing');
+  assert.deepEqual(await inGo(),[6,7],'a failed publish changes nothing');
   mkdirSync(join(goApp,'versions','.building-22'));assert.equal(await inGo(),null,'being built');
   const versions=async()=>(await listAppVersions(db,tenant,'till')).map(row=>row.version);
   const all=await versions();await version();assert.deepEqual(await versions(),[12,...all],'nothing is deleted while that is not known');
   rmSync(join(goApp,'versions','.building-22'),{recursive:true});
   for(let index=0;index<9;index++)await version();
-  assert.deepEqual(await versions(),[21,20,19,18,17,16,15,6,2,1]);
+  assert.deepEqual(await versions(),[21,20,19,18,17,16,15,7,6,2,1]);
+
+  // The GO tab: from which save each version was made, and whether its pages can still be put back.
+  const goRows=()=>listGoVersions(db,goRoot,tenant,'till');
+  const at7=(await db.query<{page_version:number}>("SELECT page_version FROM md_app_version_pages WHERE tenant_id=$1 AND version=7 AND page_api='plain' AND layout_variant='Desktop'",[tenant])).rows[0].page_version;
+  const source=(version:number,appVersion:number|null,pageVersion=at7)=>writeFileSync(join(goApp,'versions',String(version),'source.json'),
+   JSON.stringify({appVersion,builtBy:user,pages:[{page:'plain',layout:'Desktop',version:pageVersion},{page:'receipt',layout:'Desktop',version:3}]}));
+  source(21,7);
+  let rows7=await goRows();
+  assert.deepEqual(rows7.map(row=>[row.version,row.running,row.appVersion,row.canEdit]),[[21,false,7,true],[20,true,6,true]]);
+  assert.ok(rows7[0]!.builtBy.includes('@'));assert.ok(rows7[0]!.pageList.some(page=>page.apiName==='plain'));
+  assert.deepEqual(await listGoVersions(db,goRoot,randomUUID(),'till'),[],'another company sees nothing');
+  source(21,7,at7+1);assert.equal((await goRows())[0]!.canEdit,false,'made from another copy of that page');
+  source(21,5);assert.equal((await goRows())[0]!.canEdit,false,'that save is gone');
+  source(21,null);assert.equal((await goRows())[0]!.canEdit,false,'not known');
+  source(21,7);
+  // Edit: the draft becomes exactly those copies, and what is live stays.
+  const heads=async()=>(await db.query<{draft_version:number;published_version:number}>("SELECT h.draft_version,h.published_version FROM md_page_layout_heads h JOIN md_page_definitions p ON p.tenant_id=h.tenant_id AND p.id=h.page_id WHERE h.tenant_id=$1 AND p.api_name='plain' AND h.variant='Desktop'",[tenant])).rows[0]!;
+  const liveBefore=(await heads()).published_version;
+  await restoreAppVersion(db,pages,tenant,'till',7,user);
+  assert.equal((await heads()).published_version,liveBefore);
+  assert.deepEqual((await pages.editor(tenant,'plain','Desktop')).components,(await pages.version(tenant,'plain','Desktop',at7)).components);
+
+  // Versions published with Publish: the newest 7 stay, however many saves follow.
+  await db.query('UPDATE md_app_versions SET ts_published=NULL,modified_at=created_at WHERE tenant_id=$1',[tenant]);
+  await db.query("UPDATE md_app_versions SET modified_at=created_at+interval '1 hour' WHERE tenant_id=$1 AND version=15",[tenant]);
+  await db.query(TS_PUBLISHED_FILL);
+  const ts=async()=>(await listAppVersions(db,tenant,'till')).filter(row=>row.tsPublished).map(row=>row.version);
+  assert.deepEqual(await ts(),[],'no TS build: published for GO only');
+  await db.query("INSERT INTO md_app_standalone(tenant_id,app_api,version,hash,js) VALUES($1,'till',1,'x','')",[tenant]);
+  await db.query('UPDATE md_app_versions SET ts_published=NULL WHERE tenant_id=$1',[tenant]);
+  await db.query(TS_PUBLISHED_FILL);
+  assert.deepEqual(await ts(),[15,2],'the live one, and the one that was live');
+  for(let index=0;index<9;index++)await version();
+  assert.deepEqual(await versions(),[30,29,28,27,26,25,24,15,7,6,2,1]);
+  assert.deepEqual(await ts(),[15,2]);
+  await assert.rejects(deleteAppVersion(db,tenant,'till',7),/GO version was made/);
+  const live=async()=>(await listAppVersions(db,tenant,'till')).filter(row=>row.published).map(row=>row.version);
+  await publishAppVersion(db,pages,tenant,'till',29,user,undefined,true);
+  assert.deepEqual([await live(),await ts()],[[29],[15,2]],'an AppExchange app runs as GO');
+  await publishAppVersion(db,pages,tenant,'till',28,user,async()=>{throw new Error('no build here');});
+  assert.deepEqual([await live(),await ts()],[[28],[28,15,2]]);
   writeFileSync(join(goApp,'current.json'),'{');assert.equal(await inGo(),null,'cannot be read');
   process.env.GO_PUBLISH_ROOT=join(goRoot,'away');assert.equal(await inGo(),null,'the disk is away');process.env.GO_PUBLISH_ROOT=goRoot;
 

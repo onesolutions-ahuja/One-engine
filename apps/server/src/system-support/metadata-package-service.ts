@@ -10,6 +10,31 @@ import type {ObjectManagerMetadataService} from '../system-files/object-manager-
 import type {FlowRuntime} from '../system-files/flow-runtime.js';
 import type {RbacAdministration} from './rbac-administration.js';
 import {randomUUID} from 'node:crypto';
+import {fieldTypeSignature} from '../field-engine/FieldTypeMigration.js';
+
+/**
+ * A field both the tenant and the package have. Undefined: really different types. Otherwise the size
+ * to keep, never smaller than either side's (null = no limit), and whether the tenant's must grow.
+ * Sizes are checked on save only, so growing one changes no stored value.
+ */
+export function mergedFieldSize(tenantType:string,packageType:string){
+ const mine=fieldTypeSignature(tenantType),theirs=fieldTypeSignature(packageType);
+ const size={maxLength:mine.maxLength,precision:mine.precision,scale:mine.scale};
+ if(tenantType===packageType)return {...size,grows:false};
+ if(mine.dataType!==theirs.dataType)return undefined;
+ if(mine.dataType==='text'){
+  const maxLength=mine.maxLength===null||theirs.maxLength===null?null:Math.max(mine.maxLength,theirs.maxLength);
+  return {...size,maxLength,grows:maxLength!==mine.maxLength};
+ }
+ if(!['number','currency','percent'].includes(mine.dataType))return undefined;
+ if(mine.precision===null||theirs.precision===null)
+  return {...size,precision:null,scale:null,grows:mine.precision!==null};
+ const scale=Math.max(mine.scale??0,theirs.scale??0);
+ const whole=Math.max(mine.precision-(mine.scale??0),theirs.precision-(theirs.scale??0));
+ // Past the widest a field can be, the tenant's own size stays.
+ if(whole+scale>18)return {...size,grows:false};
+ return {...size,precision:whole+scale,scale,grows:whole+scale!==mine.precision||scale!==mine.scale};
+}
 
 type Actor={tenant_id:string;user_id:string};
 type AuthenticatedRequest=Request&{actor?:Actor};
@@ -648,7 +673,7 @@ export class MetadataPackageService{
    const existing=existingObjects.get(object.apiName);
    if(existing)for(const field of object.fields){
     const prior=existing.fields.find(item=>item.apiName===field.apiName);
-    if(prior&&prior.dataType!==field.dataType)
+    if(prior&&!mergedFieldSize(String(prior.dataType),String(field.dataType)))
      conflicts.push({type:'field',apiName:object.apiName+'.'+String(field.apiName),
       reason:'The tenant already has this field with a different type ('+String(prior.dataType)
        +'); the package needs '+String(field.dataType)});
@@ -803,7 +828,12 @@ export class MetadataPackageService{
     const pending=definitionFields(object).filter(field=>!exists.has(String(field.apiName)));
     for(const field of definitionFields(object))if(exists.has(String(field.apiName))){
      const currentField=refreshedMap.get(object.apiName)?.fields.find(item=>item.apiName===field.apiName);
-     if(currentField&&currentField.dataType!==field.dataType)
+     if(!currentField)continue;
+     const size=mergedFieldSize(String(currentField.dataType),String(field.dataType));
+     if(size?.grows)await client.query(`UPDATE md_field_definitions SET max_length=$4,precision=$5,scale=$6
+      WHERE tenant_id=$1 AND object_api=$2 AND api_name=$3 AND deleted_at IS NULL`,
+      [tenant,object.apiName,field.apiName,size.maxLength,size.precision,size.scale]);
+     if(!size)
       throw Error('Package field type changes require an explicit field migration: '+object.apiName+'.'+String(field.apiName));
     }
     let remaining=[...pending];

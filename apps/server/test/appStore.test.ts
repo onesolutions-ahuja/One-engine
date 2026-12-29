@@ -96,7 +96,7 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
   await db.query("INSERT INTO md_page_layout_heads(tenant_id,page_id,variant,draft_version,published_version) VALUES($1,$2,'Tablet',1,1)",[old.tenant_id,old.id]);
   assert.equal((await db.query("DELETE FROM md_page_layout_versions WHERE tenant_id=$1 AND page_id=$2 AND variant='Desktop' AND version=1",[old.tenant_id,old.id])).rowCount,1);
   // Its own Object, with a layout given to a profile only the maker has.
-  await ok(maker,'POST','/metadata/objects',{apiName:'TillItem',label:'Till item',pluralLabel:'Till items',fields:[{apiName:'Price',label:'Price',dataType:'Number(16,2)'}]});
+  await ok(maker,'POST','/metadata/objects',{apiName:'TillItem',label:'Till item',pluralLabel:'Till items',fields:[{apiName:'Price',label:'Price',dataType:'Number(16,2)'},{apiName:'Note',label:'Note',dataType:'Text'},{apiName:'Code',label:'Code',dataType:'Text(80)'}]});
   await db.query("INSERT INTO md_profiles(tenant_id,api_name,label) VALUES($1,'MakerOnly','Maker only')",[old.tenant_id]);
   const assigned=await db.query(`INSERT INTO md_object_page_layout_assignments(tenant_id,object_api,profile_id,record_type_id,layout_id)
    SELECT t.tenant_id,t.object_api,p.id,t.record_type_id,(SELECT l.layout_id FROM md_object_page_layouts l WHERE l.tenant_id=$1 AND l.object_api='TillItem' LIMIT 1)
@@ -151,7 +151,12 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
   try{
    await new TenantProvisioning(db).provision({slug:'shopgo',name:'shopgo',domain:'shopgo.example.org',developerEmail:'admin@shopgo.example.org',developerPassword:password});
    const shop=await login('shopgo');
+   // The shop already has this Object, with other sizes for the same types.
+   await ok(shop,'POST','/metadata/objects',{apiName:'TillItem',label:'Till item',pluralLabel:'Till items',
+    fields:[{apiName:'Price',label:'Price',dataType:'Number'},{apiName:'Note',label:'Note',dataType:'Text(255)'},{apiName:'Code',label:'Code',dataType:'Text'}]});
    await install(shop);
+   const types=(await ok(shop,'GET','/metadata/objects/TillItem')).object.fields as Body[];
+   assert.deepEqual(['Price','Note','Code'].map(name=>types.find(field=>field.apiName===name)?.dataType),['Number','Text','Text']);
    assert.equal(await release(shop,['till_home','till_reports','till_pay']),2);
    assert.equal((await live(shop))?.version,2);
    assert.equal((await ok(shop,'POST','/metadata/apps/shoptill/publish-go',{})).status,'published');

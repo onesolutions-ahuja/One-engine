@@ -863,19 +863,32 @@ func (core *engineCore) lockObject(ctx context.Context, session Session, object 
 // --- a Staff Member's PIN ---
 
 // takeStaffPIN: the PIN never stays on the record. It is kept as a hash and
-// the record only says that there is one.
-func takeStaffPIN(object string, values map[string]Value) (map[string]Value, string) {
-	given, supplied := values["Pin"]
-	if object != staffMember || !supplied {
-		return values, ""
+// the record only says that there is one. PinSet unticked without a new PIN is
+// the reset (clear): the old PIN stops working, the till asks for a new one.
+func takeStaffPIN(object string, values map[string]Value) (rest map[string]Value, pin string, clear bool) {
+	if object != staffMember {
+		return values, "", false
 	}
-	rest := cloneRecord(values)
-	delete(rest, "Pin")
-	pin := strings.TrimSpace(toText(given))
-	if pin != "" {
-		rest["PinSet"] = true
+	rest = values
+	if given, supplied := values["Pin"]; supplied {
+		rest = cloneRecord(values)
+		delete(rest, "Pin")
+		if pin = strings.TrimSpace(toText(given)); pin != "" {
+			rest["PinSet"] = true
+			return rest, pin, false
+		}
 	}
-	return rest, pin
+	set, supplied := rest["PinSet"]
+	return rest, "", supplied && (set == false || set == "false")
+}
+
+// clearStaffPIN: they make a new PIN at their next sign-in.
+func (core *engineCore) clearStaffPIN(ctx context.Context, session Session, staffID string) error {
+	rows, err := core.querierFor(ctx).query(ctx, `DELETE FROM md_staff_pins WHERE tenant_id = $1 AND staff_member_id = $2 RETURNING pin_hash`, session.tenantID, staffID)
+	if err != nil || len(rows) == 0 || core.till == nil {
+		return err
+	}
+	return core.till.tellPIN(ctx, core.querierFor(ctx), session, staffID, "", rowString(rows[0], "pin_hash"))
 }
 
 func (core *engineCore) setStaffPIN(ctx context.Context, session Session, staffID, pin string) error {

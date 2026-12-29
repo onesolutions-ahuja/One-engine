@@ -169,11 +169,11 @@ test('the real till app is published, installed, updated and published to GO (Po
   const shopA=await install('shopa');
   await computed(shopA,false);
   assert.match((await ok(shopA,'GET','/tenant/brand')).logo,/maker\.png$/);
-  assert.deepEqual(await staff(shopA),[['Owner','Owner']]);
+  assert.deepEqual(await staff(shopA),[['Owner','Admin']]);
   // As shops made before have it: corrected once, by the next install.
   const owner=(await ok(shopA,'GET','/records/StaffMember')).records[0].Id;
-  await ok(shopA,'PATCH','/records/StaffMember/'+owner,{Role:'Manager'});
-  await db.query("DELETE FROM md_system_migrations WHERE version LIKE 'owner-staff-role-v1:%'");
+  await ok(shopA,'PATCH','/records/StaffMember/'+owner,{Role:'Owner',Name:'Till Owner'});
+  await db.query("DELETE FROM md_system_migrations WHERE version LIKE 'owner-staff-role-v2:%'");
   await pictured('shopa');
   assert.equal((await db.query('SELECT 1 FROM md_app_package_assets')).rowCount,pictures.length);
   // A package listed before that: the names are still made unique on install.
@@ -188,7 +188,7 @@ test('the real till app is published, installed, updated and published to GO (Po
   await pictured('shopb');
   await install('shopa');
   await computed(shopA,true);
-  assert.deepEqual(await staff(shopA),[['Owner','Owner']]);
+  assert.deepEqual(await staff(shopA),[['Till Owner','Admin']]);
   await pictured('shopa');
   for(const token of [shopA,shopB])for(const [key] of files){
    const path='/metadata/pages/'+key.split('|')[0]+'/layouts/'+key.split('|')[1]+'/editor';

@@ -481,7 +481,9 @@ func (till *tillSync) tellPIN(ctx context.Context, tx querier, session Session, 
 // tillPinIn (platform): a PIN changed on a till. It counts when nobody
 // changed that PIN here since the till last had it.
 func (core *engineCore) tillPinIn(ctx context.Context, link tillLink, news tillNews) error {
-	if !pinHashPattern.MatchString(news.Hash) || news.Before != "" && !pinHashPattern.MatchString(news.Before) {
+	// No hash: a Staff Member's PIN was reset.
+	reset := news.Hash == "" && news.Staff != ""
+	if !reset && !pinHashPattern.MatchString(news.Hash) || news.Before != "" && !pinHashPattern.MatchString(news.Before) {
 		return uiInvalid("Invalid PIN")
 	}
 	session, err := core.tillPerson(ctx, link, news.User)
@@ -515,6 +517,8 @@ func (core *engineCore) tillPinIn(ctx context.Context, link tillLink, news tillN
 		case news.Staff == "":
 			_, err = tx.exec(ctx, `UPDATE md_users SET till_pin_hash = $3, till_pin_failures = 0, till_pin_locked_until = NULL
 WHERE tenant_id = $1 AND id = $2 AND enabled = true`, link.tenantID, id, news.Hash)
+		case reset:
+			_, err = tx.exec(ctx, `DELETE FROM md_staff_pins WHERE tenant_id = $1 AND staff_member_id = $2`, link.tenantID, id)
 		default:
 			_, err = tx.exec(ctx, `
 INSERT INTO md_staff_pins (tenant_id, staff_member_id, pin_hash, failures, locked_until) VALUES ($1, $2, $3, 0, NULL)

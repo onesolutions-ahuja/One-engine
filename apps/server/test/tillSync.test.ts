@@ -803,6 +803,10 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     const made=await shop.call('POST','/records/StaffMember',{Name:'Dora',User:owner.id,Active:true,Pin:'2580'});
     dora=String(made.body.record?.Id??made.body.id);
     assert.deepEqual([await signs(cleo,'1357'),await signs(cleo,'8642'),await signs(dora,'2580')],[401,200,200]);
+    // Reset on the till, then a new one: both are told to the platform in order.
+    assert.equal((await shop.call('PATCH','/records/StaffMember/'+cleo,{PinSet:false})).status<300,true);
+    assert.equal(await signs(cleo,'8642'),401);
+    assert.equal((await shop.call('PATCH','/records/StaffMember/'+cleo,{Pin:'8642'})).status<300,true);
     const own=(password:string,pin:string)=>here('POST','/api/me/till-pin',{password,pin});
     assert.equal((await own('1111','9753')).status,400);
     assert.match((await own('Till-Sync-E2E-1!','9753')).body.error,/current PIN instead/);

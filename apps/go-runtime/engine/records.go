@@ -92,7 +92,7 @@ func (service *recordService) Create(ctx context.Context, session Session, objec
 	// A write invalidates shared-query reuse in this request.
 	invalidateRequestCache(ctx)
 	noteWrittenObject(ctx, object)
-	values, pin := takeStaffPIN(object, values)
+	values, pin, _ := takeStaffPIN(object, values)
 	var created Record
 	err := service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
 		record, err := (&recordService{core: txCore}).createInternal(ctx, session, object, values)
@@ -365,17 +365,23 @@ func (service *recordService) Update(ctx context.Context, session Session, objec
 	// A write invalidates shared-query reuse in this request.
 	invalidateRequestCache(ctx)
 	noteWrittenObject(ctx, object)
-	values, pin := takeStaffPIN(object, values)
+	values, pin, clear := takeStaffPIN(object, values)
 	var updated Record
 	err := service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
-		if pin != "" {
+		if pin != "" || clear && txCore.postgres() {
 			if err := (&recordService{core: txCore}).checkWriteFields(ctx, session, object, values, PermissionEdit); err != nil {
 				return err
 			}
 			if err := txCore.guardStaffPIN(ctx, session, recordID); err != nil {
 				return err
 			}
-			if err := txCore.setStaffPIN(ctx, session, recordID, pin); err != nil {
+			var err error
+			if clear {
+				err = txCore.clearStaffPIN(ctx, session, recordID)
+			} else {
+				err = txCore.setStaffPIN(ctx, session, recordID, pin)
+			}
+			if err != nil {
 				return err
 			}
 		}

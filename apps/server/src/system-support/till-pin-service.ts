@@ -1,5 +1,6 @@
 import {randomBytes,scrypt as scryptCallback,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
+import type {PoolClient} from 'pg';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 const scrypt=promisify(scryptCallback);
 const validPin=(pin:unknown):pin is string=>typeof pin==='string'&&/^[0-9]{4,8}$/.test(pin);
@@ -11,11 +12,15 @@ const validPin=(pin:unknown):pin is string=>typeof pin==='string'&&/^[0-9]{4,8}$
  */
 export class StaffPinService {
  constructor(private readonly db:Pick<SqlPersistence,'query'|'transaction'>){}
- async set(tenantId:string,staffId:string,pin:unknown){
+ /** Reset: the old PIN no longer works; the person makes a new one at their next sign-in. */
+ async clear(tenantId:string,staffId:string,client:Pick<PoolClient,'query'>|Pick<SqlPersistence,'query'>=this.db){
+  await (client as Pick<PoolClient,'query'>).query('DELETE FROM md_staff_pins WHERE tenant_id=$1 AND staff_member_id=$2',[tenantId,staffId]);
+ }
+ async set(tenantId:string,staffId:string,pin:unknown,client:Pick<PoolClient,'query'>|Pick<SqlPersistence,'query'>=this.db){
   if(!validPin(pin))throw Error('PIN must contain 4 to 8 digits');
   const salt=randomBytes(16).toString('hex');
   const digest=await scrypt(pin,salt,64) as Buffer;
-  await this.db.query(`INSERT INTO md_staff_pins(tenant_id,staff_member_id,pin_hash,failures,locked_until)
+  await (client as Pick<PoolClient,'query'>).query(`INSERT INTO md_staff_pins(tenant_id,staff_member_id,pin_hash,failures,locked_until)
    VALUES($1,$2,$3,0,NULL) ON CONFLICT(tenant_id,staff_member_id) DO UPDATE SET pin_hash=EXCLUDED.pin_hash,failures=0,locked_until=NULL`,
    [tenantId,staffId,`scrypt:${salt}:${digest.toString('hex')}`]);
  }

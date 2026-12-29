@@ -57,7 +57,7 @@ import type {Expression} from '../../../../../server/src/expression-engine/Formu
 import {createPageCodeRuntime,requestAfter,saveBehindPopup,type PageCodeRuntime,type Effect} from './pageCodeRuntime';
 import {pageStateDependencies} from '../PageRuntime/pageStateDependencies';
 import {componentInstanceNames} from '../../../../../server/src/system-support/page-component-names';
-import {componentStateFromEvent,componentStateName,setComponentProperty,uiPropertyProps,uiProperty,uiPropertyValue,UI_PROPERTIES,TEXT_UI_PROPERTIES,COMPONENT_PROPERTIES,type ComponentState,type UiProperty} from '../../../../../server/src/expression-engine/FormulaComponentState';
+import {componentStateFromEvent,readComponentState,componentStateName,setComponentProperty,uiPropertyProps,uiProperty,uiPropertyValue,UI_PROPERTIES,TEXT_UI_PROPERTIES,COMPONENT_PROPERTIES,type ComponentState,type UiProperty} from '../../../../../server/src/expression-engine/FormulaComponentState';
 import {usePageCollectionFormula,namedCollectionRows} from '../PageRuntime/usePageCollectionFormula';
 import {resolveMentionProperties,referencedMentionPaths,resolveCollectionMentionRows} from '../../../component-libraries/shared/primitives/SmartFieldInput/smartFieldMentions';
 import {explicitMentionRecordId,useRelationshipMentionContext} from '../../records/RecordFormDialog/useRelationshipMentionContext';
@@ -96,6 +96,8 @@ type Runtime={compiled:CompiledPage;byId:ReadonlyMap<string,CompiledComponent>;s
  giveValue(name:string,value:unknown):string[];
  /** The component's value set by an action (shown instead of its own value until typed over). */
  givenValue(componentId:string):{value:unknown}|null;
+ /** The Id this component has picked, as the page's formulas read it ('' = nothing). */
+ pickedId(componentId:string):string;
  /** Caption / Disabled / Visible an action set on this component (by name). */
  setProperties(name:string,values:Record<string,unknown>):void;
  /** Caption / Disabled / Visible an action set on this component (by id): drawn over its own. */
@@ -271,6 +273,10 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     const name=stateNames.get(componentId);
     const held=name?store.get()[givenKey(name)]:undefined;
     return held&&typeof held==='object'?held as {value:unknown}:null;
+   },
+   pickedId(componentId:string){
+    const name=stateNames.get(componentId);
+    return name?String(readComponentState(store.get().collectionSelections,name,'Id')??''):'';
    },
    setProperties(name:string,values:Record<string,unknown>){
     const id=idsByName.get(name.toLowerCase());
@@ -616,6 +622,10 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  const given=runtime.givenValue(component.id);
  // `@ThisPage.Name.Caption / .Disabled / .Visible = …` set by an action.
  const heldProps=runtime.heldProperties(component.id);
+ // A card grid keeps its marked card and the page's own value the same (SmartRuntime.jsx).
+ const pagePick=useMemo(()=>({id:()=>runtime.givenValue(component.id)?'given':runtime.pickedId(component.id),
+  publish:(value:unknown)=>runtime.publishState(component.id,value),
+  subscribe:(listener:()=>void)=>runtime.store.subscribeAll(listener)}),[runtime,component.id]);
  const reportProperties=useCallback((values:Record<string,unknown>)=>runtime.reportProperties(component.id,values),[runtime,component.id]);
  const source=useSourceSnapshot(runtime,compiled.dataSourceId);
  const gate=useTabGate();
@@ -1299,6 +1309,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
    // (textSource): the given value is its selection, not text to show.
    ...(given?{...(objectApiName||dataCollectionRows?{}:{textSource:''}),defaultValue:'',givenValue:given,
     value:given.value===null||given.value===undefined?'':String(given.value)}:{}),
+   pagePick,
    ...(heldProps.Caption!==undefined?{label:heldProps.Caption}:{}),
    // `@ThisPage.Name.BackgroundColor / TextColor / BorderColor / IconColor / Icon = …`.
    ...uiPropertyProps(heldProps,definition.apiName)

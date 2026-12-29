@@ -100,6 +100,7 @@ test('a staff permission set narrows the sign-in everywhere (PostgreSQL)',{skip:
   // Their own PIN, and the first PIN of someone who has none, are fine.
   ok(await update('StaffMember',cashier,{Pin:'2323'}));
   ok(await update('StaffMember',newcomer,{Pin:'5555'}));
+  refused(await update('StaffMember',supervisor,{PinSet:false}),"a reset of somebody else's PIN");
 
   // The set only narrows: it cannot give what the sign-in does not have.
   await signIn(supervisor,'3333');
@@ -111,6 +112,27 @@ test('a staff permission set narrows the sign-in everywhere (PostgreSQL)',{skip:
   await signIn(owner,'1111');ok(await update('StaffMember',supervisor,{Active:false}));
   await db.query('UPDATE md_session_staff SET staff_member_id=$2 WHERE tenant_id=$1',[tenant,supervisor]);
   assert.deepEqual(await has('Till_Refund','Till_Hold'),[false,false]);
+  await signIn(owner,'1111');
+
+  // Reset: PIN set unticked = the old PIN stops working and a new one can be made.
+  const pinned=async(id:string)=>(await list('StaffMember')).find(row=>row.Id===id)!;
+  const tries=async(id:string,pin:string)=>(await http('POST','/me/staff-signin',{userId:id,secret:pin})).status;
+  ok(await update('StaffMember',cashier,{Name:'Cashier',PinSet:true}));
+  assert.equal(await tries(cashier,'2323'),200,'an ordinary save keeps the PIN');
+  ok(await update('StaffMember',cashier,{PinSet:false}));
+  assert.deepEqual([await tries(cashier,'2323'),(await pinned(cashier)).PinSet],[401,false]);
+  ok(await update('StaffMember',cashier,{Pin:'8080'}));
+  assert.deepEqual([await tries(cashier,'8080'),(await pinned(cashier)).PinSet],[200,true]);
+  await signIn(owner,'1111');
+  // An import (a transaction) keeps the hash only, like a single save.
+  const {RecordEngine}=await import('../src/system-files/record-engine.js');
+  const {RbacEngine:Rights}=await import('../src/system-files/rbac-engine.js');
+  const engine=new RecordEngine(db,new Rights(db));
+  const several=[...await engine.createMany(tenant,user,'StaffMember',['Ida','Jon'].map(Name=>({Name,User:user,Active:true,Pin:'6161'}))),
+   ...(await engine.importRecords(tenant,user,'StaffMember',[{Name:'Kim',User:user,Active:true,Pin:'6161'}])).ids];
+  for(const id of several){assert.equal(await tries(id,'6161'),200);const row=await pinned(id);assert.deepEqual([row.PinSet,row.Pin||null],[true,null]);}
+  await engine.updateMany(tenant,user,'StaffMember',several.map(id=>({id,values:{Pin:'7272'}})));
+  for(const id of several){assert.deepEqual([await tries(id,'6161'),await tries(id,'7272')],[401,200]);assert.equal((await pinned(id)).Pin||null,null);}
   await signIn(owner,'1111');
 
   // Till.Refund and Till_Refund are one permission.

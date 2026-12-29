@@ -1241,6 +1241,8 @@ export default function SmartRuntime(rawProperties){
  const lastCardKey="une-last-card:"+String(p.componentId??p.objectApiName??name);
  const pendingCard=React.useRef("");
  const remembersCard=React.useRef(false);
+ const pagePick=isGridKind(name)&&!p.builderPreview&&!p.previewOnly?p.pagePick:undefined;
+ const [repick,setRepick]=React.useState(0);
  const firstCardWill=React.useRef(false); // the first card will do when the wanted one is not here
  // Card Grid / ID Card cards have a fixed size (see gridCardFootprint), so the
  // grid's own viewport is never measured: resizing the component must not
@@ -1291,7 +1293,30 @@ export default function SmartRuntime(rawProperties){
   pendingCard.current="";firstCardWill.current=false;
   setGridSelectedIds([id]);
   fire("change",{record:row,recordId:id,selectedRecordIds:[id]});
- },[gridRows,p.givenValue,p.loading]);
+ },[gridRows,p.givenValue,p.loading,repick]);
+ // The page can lose its pick while the card stays marked (the page started anew, or a value the
+ // list reads changed): the till then said "Pick your name" beside a marked name, and a tap was
+ // lost. A grid that remembers its card gives the page the marked one again, without its action.
+ React.useEffect(()=>{
+  if(!pagePick||!remembersCard.current||!gridSelectedIds.length||!gridRows)return;
+  let timer;
+  const check=()=>{
+   clearTimeout(timer);
+   timer=setTimeout(()=>{
+    if(pagePick.id())return;
+    const id=gridSelectedIds[0];
+    const row=gridRows.find(item=>String(item?.Id??item?.id??"")===id);
+    if(row){pagePick.publish({record:row,recordId:id,selectedRecordIds:[id]});return;}
+    if(p.loading)return;
+    // That card is not in the list now: it once it is back, else the first one, as when the page opened.
+    pendingCard.current=id;firstCardWill.current=true;
+    setGridSelectedIds([]);setRepick(count=>count+1);
+   },0);
+  };
+  check();
+  const stop=pagePick.subscribe(check);
+  return ()=>{clearTimeout(timer);stop();};
+ },[pagePick,gridSelectedIds,gridRows,p.loading]);
  let content;
  // Icon side follows an explicit text alignment: left text puts the icon at the
  // far right (e.g. "Start Order  →"), right text puts it at the far left, and

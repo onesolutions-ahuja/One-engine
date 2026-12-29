@@ -112,13 +112,15 @@ type FormulaBatch={shared?:Promise<{rows:unknown[];tenants:Array<{id:string;name
   records?:ReadonlyArray<Record<string,unknown>>;
   /** Related values read for the list: "Object.Field" -> record Id -> value. */
   cross?:Map<string,Promise<Map<string,unknown>>>};
-/** StaffMember.Pin is never stored on the record: it is split off (and PinSet ticked when a PIN is given). */
-function takeStaffPin(objectApi:string,values:Record<string,unknown>):{rest:Record<string,unknown>;pin?:string}{
-  if(objectApi!=='StaffMember'||!Object.prototype.hasOwnProperty.call(values,'Pin'))return {rest:values};
+/** StaffMember.Pin is never stored on the record: it is split off (and PinSet ticked when a PIN is given).
+ * PinSet unticked without a new PIN is the reset: the old PIN stops working, the till asks for a new one. */
+function takeStaffPin(objectApi:string,values:Record<string,unknown>):{rest:Record<string,unknown>;pin?:string;clear?:boolean}{
+  if(objectApi!=='StaffMember')return {rest:values};
   const {Pin,...rest}=values;
   const pin=String(Pin??'').trim();
-  if(!pin)return {rest};
-  return {rest:{...rest,PinSet:true},pin};
+  if(pin)return {rest:{...rest,PinSet:true},pin};
+  const clear=values.PinSet===false||values.PinSet==='false';
+  return {rest:Object.hasOwn(values,'Pin')?rest:values,...(clear?{clear}:{})};
 }
 
 export class RecordEngine {
@@ -1158,13 +1160,20 @@ export class RecordEngine {
     return prepared;
   }
   async create(tenantId:string,userId:string,objectApi:string,values:Record<string,unknown>) {
-    const {rest,pin}=takeStaffPin(objectApi,values);
-    const id=await this.createRecord(tenantId,userId,objectApi,rest,false);
-    if(pin!==undefined)await new StaffPinService(this.db).set(tenantId,id,pin);
-    return id;
+    return this.createRecord(tenantId,userId,objectApi,values,false);
   }
   private async createRecord(tenantId:string,userId:string,objectApi:string,
-    values:Record<string,unknown>,isClone:boolean,existingClient?:PoolClient):Promise<string> {
+    given:Record<string,unknown>,isClone:boolean,existingClient?:PoolClient):Promise<string> {
+    // Every way to create one (a page, an import, a Flow): the PIN is kept as a hash only.
+    const {rest:values,pin}=takeStaffPin(objectApi,given);
+    if(pin!==undefined){
+      const create=async(client:PoolClient)=>{
+        const id=await this.createRecord(tenantId,userId,objectApi,values,isClone,client);
+        await new StaffPinService(this.db).set(tenantId,id,pin,client);
+        return id;
+      };
+      return existingClient?create(existingClient):this.db.transaction(create);
+    }
     if(setupObject(objectApi)){
       if(isClone)throw Error('Setup records cannot be cloned');
       return changeSetupRecord(this.db,this.rbac,tenantId,userId,objectApi,values);
@@ -1242,6 +1251,7 @@ export class RecordEngine {
         ||!await this.rbac.allowed(tenantId,userId,objectApi+'.'+field.api_name,'create'))continue;
       values[field.api_name]=source[field.api_name];
     }
+    if(objectApi==='StaffMember'&&Object.hasOwn(values,'PinSet'))values.PinSet=false; // the copy has no PIN yet
     if(typeof source.RecordTypeId==='string')values.RecordTypeId=source.RecordTypeId;
     return this.createRecord(tenantId,userId,objectApi,values,true);
   }
@@ -1394,7 +1404,8 @@ export class RecordEngine {
   /** Can this batch be saved set-based without anything seeing it part-way? */
   private async bulkAllowed(client:PoolClient,tenantId:string,userId:string,objectApi:string,
     operation:'created'|'updated',lists:ReadonlyArray<Record<string,unknown>>){
-    if(objectApi==='CashLedger'||objectApi==='User'||setupObject(objectApi)||recordSavedHooks.has(objectApi))return false;
+    // A Staff Member's PIN is taken off the record by the single save.
+    if(objectApi==='CashLedger'||objectApi==='User'||objectApi==='StaffMember'||setupObject(objectApi)||recordSavedHooks.has(objectApi))return false;
     if(lists.some(values=>Object.getPrototypeOf(values)!==Object.prototype&&Object.getPrototypeOf(values)!==null))return false;
     if(lists.some(values=>Object.hasOwn(values,'OwnerId')||Object.hasOwn(values,'RecordTypeId')))return false;
     if(await this.triggerMayRun(client,tenantId,objectApi,operation,'before-save')
@@ -2274,11 +2285,13 @@ export class RecordEngine {
     if(objectApi==='CashLedger')throw new Error('CashLedger entries are immutable; post a reversal');
     // StaffMember.Pin: hashed into md_staff_pins, never kept on the record (PinSet shows it is set).
     const staffPin=takeStaffPin(objectApi,values);
-    if(staffPin.pin!==undefined){
-      await this.requireObjectAccess(tenantId,userId,objectApi,'edit',Object.keys(staffPin.rest),client);
+    values=staffPin.rest;
+    if(staffPin.pin!==undefined||staffPin.clear){
+      await this.requireObjectAccess(tenantId,userId,objectApi,'edit',Object.keys(values),client);
       await this.guardStaffPin(tenantId,userId,id);
-      await new StaffPinService(this.db).set(tenantId,id,staffPin.pin);
-      values=staffPin.rest;
+      const pins=new StaffPinService(this.db);
+      if(staffPin.pin!==undefined)await pins.set(tenantId,id,staffPin.pin,client);
+      else await pins.clear(tenantId,id,client);
     }
     const checkDate=ifUnmodifiedSince?new Date(ifUnmodifiedSince):null;
     if(checkDate&&!Number.isFinite(checkDate.getTime()))throw new Error('Invalid record modification precondition');

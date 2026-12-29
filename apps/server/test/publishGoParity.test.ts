@@ -915,6 +915,8 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     names.set(ann,'ann');
     for(const values of [{Pin:'1357'},{Pin:'x'},{PermissionSet:viewerSet},{PermissionSet:null}])await send('staff '+clear(values),'PATCH','/records/StaffMember/'+ann,values);
     for(const secret of ['2468','1357'])await send('sign in '+secret,'POST','/me/staff-signin',{userId:ann,secret});
+    await send('staff reset','PATCH','/records/StaffMember/'+ann,{PinSet:false});await send('sign in reset','POST','/me/staff-signin',{userId:ann,secret:'1357'});
+    await send('staff new pin','PATCH','/records/StaffMember/'+ann,{Pin:'1357'});await send('sign in new','POST','/me/staff-signin',{userId:ann,secret:'1357'});
     // tills
     const till=await send('till','POST','/records/NamedDevice',{Name:'Till 9',DeviceType:'POS Terminal',DeviceId:'dev-9999-aaaa-bbbb',Active:true});
     await send('till moves','PATCH','/records/NamedDevice/'+(till.id??till.record?.Id),{DeviceId:'dev-8888-aaaa-bbbb'});await send('till free','PATCH','/records/NamedDevice/'+(till.id??till.record?.Id),{DeviceId:''});

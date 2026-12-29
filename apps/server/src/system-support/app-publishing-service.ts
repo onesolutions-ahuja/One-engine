@@ -6,11 +6,12 @@ import type {PageRuntime} from '../system-files/page-runtime.js';
 import type {FlowRuntime} from '../system-files/flow-runtime.js';
 import type {ComponentLibraryService} from './component-library-service.js';
 import type {MetadataPackage,MetadataPackageService} from './metadata-package-service.js';
+import {packageDigest} from './metadata-package-service.js';
 import {PlatformTenantService} from '../system-files/platform-tenant-service.js';
 import {connectorApps} from '../app-seeders/connector-apps.js';
 import {connectionKey} from '../expression-engine/FormulaConnections.js';
 import {loadConnectionSnapshot,systemConnectorKeys,connectorAppForKey} from './tenant-connections.js';
-import {collectAppRequiredFields,ensureAppRequiredFields,lockAppRequiredFields,parseRequiredObjects,
+import {collectAppRequiredFields,fieldTypeChanges,inTenantSpelling,ensureAppRequiredFields,lockAppRequiredFields,parseRequiredObjects,
  requiredFieldsPlan,type SourceObject} from './app-required-fields.js';
 import {appContents,storeCopyEdited,writeStoreVersion} from './store-app-pages.js';
 import {publishAppVersion} from './app-version-service.js';
@@ -275,7 +276,16 @@ export class AppPublishingService{
    WHERE COALESCE(m.api_name,a.api_name)=$2 AND a.enabled=true AND a.tenant_owner_id IS NULL`,[tenant,appApi]);
   const found=rows[0];
   if(found&&(found.own||found.listed===false))throw new Error('App is not in AppExchange any more');
-  return found?.metadata_package?found:undefined;
+  if(!found?.metadata_package)return undefined;
+  const required=parseRequiredObjects(found.required_fields);
+  const {digest:_digest,...body}=found.metadata_package;
+  const own=await inTenantSpelling(this.db,tenant,{body,required},
+   [...required,...body.contents.objects as unknown as typeof required]);
+  if(own.changed){
+   found.metadata_package={...own.value.body,digest:packageDigest(own.value.body)};
+   found.required_fields=own.value.required;
+  }
+  return found;
  }
  private async packageCurrent(tenant:string,pkg:MetadataPackage){
   const {rows}=await this.db.query<{version:number;active:boolean}>(`SELECT version,active
@@ -405,7 +415,7 @@ export class AppPublishingService{
   const locked=await this.updateLocked(actor.tenant_id,appApi,found);
   const prerequisites=await this.prerequisiteStatus(actor,parsePrerequisites(found.prerequisites));
   const preview=upToDate?null:await this.packages.preview(actor.tenant_id,actor.user_id,pkg,
-   {credentialAliases:prerequisites.aliases});
+   {credentialAliases:prerequisites.aliases,alsoRequired:parseRequiredObjects(found.required_fields)});
   // Credentials of connectors installed together with the app are not "missing".
   const covered=new Set(prerequisites.items.filter(item=>item.status==='will-install')
    .flatMap(item=>item.credentialNames));
@@ -415,8 +425,11 @@ export class AppPublishingService{
   const create=(type:string,names:string[])=>names.filter(n=>!owned.has(type+':'+n));
   const c=pkg.contents;
   const prerequisitesBlock=prerequisites.items.some(item=>item.blocking);
-  const fields=requiredFieldsPlan(parseRequiredObjects(found.required_fields),
-   await this.definitions.list(actor.tenant_id) as unknown as SourceObject[]);
+  const required=parseRequiredObjects(found.required_fields);
+  const own=await this.definitions.list(actor.tenant_id) as unknown as SourceObject[];
+  const fields=requiredFieldsPlan(required,own);
+  const changes=await fieldTypeChanges(this.db,actor.tenant_id,required,own);
+  fields.conflicts=fields.conflicts.filter(item=>!changes.has(item.apiName));
   const packageFields=new Set(preview?.addedFields??[]);
   return {packaged:true as const,version:found.version,upToDate,locked,
    canInstall:!locked&&!prerequisitesBlock&&fields.conflicts.length===0
@@ -482,11 +495,11 @@ export class AppPublishingService{
    }
    if(pending.length)prerequisites=await this.prerequisiteStatus(actor,items);
    let result:Record<string,unknown>|null=null;
+   const required=parseRequiredObjects(found.required_fields);
    if(!(await this.packageCurrent(actor.tenant_id,pkg)))
     result=await this.packages.install(actor.tenant_id,actor.user_id,pkg,
-     {credentialAliases:prerequisites.aliases,permissionSetsLater:true}) as unknown as Record<string,unknown>;
+     {credentialAliases:prerequisites.aliases,permissionSetsLater:true,alsoRequired:required}) as unknown as Record<string,unknown>;
    // App field seeder: missing Objects / fields are created, existing ones left as they are.
-   const required=parseRequiredObjects(found.required_fields);
    const seeded=await ensureAppRequiredFields(this.definitions,actor.tenant_id,required);
    await this.apps.install(actor.tenant_id,appApi,seed,actor.user_id);
    if(result)await this.packages.installPermissionSets(actor.tenant_id,actor.user_id,pkg,
@@ -517,6 +530,7 @@ export class AppPublishingService{
      [actor.tenant_id,found.app_id])).rows.map(row=>row.api_name),found.home_pages[0]?.pageApi??'');
    return {packaged:true,version:found.version,reused:result?.reused??[],
     addedFields:[...new Set([...(result?.addedFields as string[]??[]),...seeded.addedFields])],flowWarnings,
+    skippedFields:[...new Set([...(result?.skippedFields as string[]??[]),...seeded.skippedFields])],
     installedConnectors:connectors.map(item=>item.label),
     needsKeys:prerequisites.items.filter(item=>item.status==='needs-keys').map(item=>item.label)};
   });

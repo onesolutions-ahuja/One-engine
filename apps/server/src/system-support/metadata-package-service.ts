@@ -10,31 +10,8 @@ import type {ObjectManagerMetadataService} from '../system-files/object-manager-
 import type {FlowRuntime} from '../system-files/flow-runtime.js';
 import type {RbacAdministration} from './rbac-administration.js';
 import {randomUUID} from 'node:crypto';
-import {fieldTypeSignature} from '../field-engine/FieldTypeMigration.js';
+import {addFieldsInOrder,changeFieldType,fieldTypeChanges,mergedFieldSize,type PendingField,type RequiredField,type RequiredObject,type SourceObject} from './app-required-fields.js';
 
-/**
- * A field both the tenant and the package have. Undefined: really different types. Otherwise the size
- * to keep, never smaller than either side's (null = no limit), and whether the tenant's must grow.
- * Sizes are checked on save only, so growing one changes no stored value.
- */
-export function mergedFieldSize(tenantType:string,packageType:string){
- const mine=fieldTypeSignature(tenantType),theirs=fieldTypeSignature(packageType);
- const size={maxLength:mine.maxLength,precision:mine.precision,scale:mine.scale};
- if(tenantType===packageType)return {...size,grows:false};
- if(mine.dataType!==theirs.dataType)return undefined;
- if(mine.dataType==='text'){
-  const maxLength=mine.maxLength===null||theirs.maxLength===null?null:Math.max(mine.maxLength,theirs.maxLength);
-  return {...size,maxLength,grows:maxLength!==mine.maxLength};
- }
- if(!['number','currency','percent'].includes(mine.dataType))return undefined;
- if(mine.precision===null||theirs.precision===null)
-  return {...size,precision:null,scale:null,grows:mine.precision!==null};
- const scale=Math.max(mine.scale??0,theirs.scale??0);
- const whole=Math.max(mine.precision-(mine.scale??0),theirs.precision-(theirs.scale??0));
- // Past the widest a field can be, the tenant's own size stays.
- if(whole+scale>18)return {...size,grows:false};
- return {...size,precision:whole+scale,scale,grows:whole+scale!==mine.precision||scale!==mine.scale};
-}
 
 type Actor={tenant_id:string;user_id:string};
 type AuthenticatedRequest=Request&{actor?:Actor};
@@ -61,7 +38,9 @@ type PortableProfile={id:string;apiName:string};
  * connector (set by app install from connector bindings). */
 export type InstallOptions={credentialAliases?:Readonly<Record<string,string>>;
  /** The caller writes the permission sets itself, with installPermissionSets(), once the app is in. */
- permissionSetsLater?:boolean};
+ permissionSetsLater?:boolean;
+ /** Objects and fields the app uses beyond those it packages: created with them, never owned by the package. */
+ alsoRequired?:readonly RequiredObject[]};
 const credentialAlias=(options:InstallOptions,name:string)=>
  options.credentialAliases&&Object.hasOwn(options.credentialAliases,name)?options.credentialAliases[name]:name;
 export type MetadataPackage={
@@ -227,7 +206,7 @@ function validatePackage(raw:unknown):MetadataPackage{
   const item=flow as Record<string,unknown>;
   if(typeof item.apiName!=='string'||!apiNamePattern.test(item.apiName)
    ||typeof item.label!=='string'||!item.label.trim()||item.label.length>200
-   ||!['Screen Flow','Record-Triggered Flow','Autolaunched Flow','Schedule-Triggered Flow',
+   ||!['Screen Flow','In-Screen Flow','Record-Triggered Flow','Autolaunched Flow','Flow Orchestration','Schedule-Triggered Flow',
     'Platform Event-Triggered Flow'].includes(String(item.flowType))
    ||!Array.isArray(item.elements)||item.elements.length>250
    ||!Array.isArray(item.connectors)||item.connectors.length>500
@@ -239,7 +218,7 @@ function validatePackage(raw:unknown):MetadataPackage{
   const item=configuration as Record<string,unknown>;
   if(typeof item.apiName!=='string'||!apiNamePattern.test(item.apiName)
    ||!item.configuration||typeof item.configuration!=='object'||Array.isArray(item.configuration)
-   ||!Array.isArray(item.pageLayouts)||item.pageLayouts.length<1||item.pageLayouts.length>100
+   ||!Array.isArray(item.pageLayouts)||item.pageLayouts.length>100
    ||!Array.isArray(item.pageLayoutAssignments)||item.pageLayoutAssignments.length>1000
    ||!Array.isArray(item.recordTypes)||item.recordTypes.length>100)
    throw Error('Invalid Object configuration');
@@ -585,13 +564,16 @@ export class MetadataPackageService{
   const declared=new Set(pkg.dependencies.map(item=>JSON.stringify([item.type,item.apiName])));
   if(this.dependencies(pkg.contents).some(item=>!declared.has(JSON.stringify([item.type,item.apiName]))))
    throw Error('Package manifest omits one or more required dependencies');
-  const [current,missing,receipt,tracked]=await Promise.all([
+  const [current,absent,receipt,tracked]=await Promise.all([
    this.loaded(tenant,user),
    this.dependenciesMissing(tenant,pkg.dependencies,pkg.contents) as Promise<MissingDependency[]>,
    this.db.query<{version:number;digest:string;package_type:string;active:boolean}>(
     'SELECT version,digest,package_type,active FROM md_metadata_package_installations WHERE tenant_id=$1 AND package_api=$2',
     [tenant,pkg.package.apiName]),this.tracked(tenant,pkg.package.apiName)
   ]);
+  // Created with the package: Objects the app uses. A shared value list's values travel with its field.
+  const alongside=new Set((options.alsoRequired??[]).map(item=>item.apiName));
+  const missing=absent.filter(item=>item.type!=='global-value-set'&&!(item.type==='object'&&alongside.has(item.apiName)));
   const trackedByKey=new Map(tracked.map(item=>[JSON.stringify([item.component_type,item.component_api]),item]));
   const existingObjects=new Map(current.objects.map(item=>[item.apiName,item]));
   const existingPages=new Map(current.pages.map(item=>[item.apiName,item]));
@@ -669,11 +651,14 @@ export class MetadataPackageService{
   };
   for(const object of pkg.contents.objects)inspect('object',object.apiName,
    existingObjects.get(object.apiName),objectDigest as (value:never)=>string);
+  const changes=await fieldTypeChanges(this.db,tenant,pkg.contents.objects as unknown as RequiredObject[],
+   current.objects as unknown as SourceObject[]);
   for(const object of pkg.contents.objects){
    const existing=existingObjects.get(object.apiName);
    if(existing)for(const field of object.fields){
     const prior=existing.fields.find(item=>item.apiName===field.apiName);
-    if(prior&&!mergedFieldSize(String(prior.dataType),String(field.dataType)))
+    if(prior&&!mergedFieldSize(String(prior.dataType),String(field.dataType))
+      &&!changes.has(object.apiName+'.'+String(field.apiName)))
      conflicts.push({type:'field',apiName:object.apiName+'.'+String(field.apiName),
       reason:'The tenant already has this field with a different type ('+String(prior.dataType)
        +'); the package needs '+String(field.dataType)});
@@ -691,7 +676,7 @@ export class MetadataPackageService{
   for(const set of pkg.contents.permissionSets??[])inspect('permission-set',set.apiName,
    currentPermissionSets.get(set.apiName) as PackagePermissionSet|undefined,
    (value:never)=>digestOf(permissionSetProjection(value as unknown as PackagePermissionSet)));
-  const available=new Set([...current.objects.map(item=>item.apiName),...pkg.contents.objects.map(item=>item.apiName)]);
+  const available=new Set([...(options.alsoRequired??[]).map(item=>item.apiName),...current.objects.map(item=>item.apiName),...pkg.contents.objects.map(item=>item.apiName)]);
   for(const object of pkg.contents.objects)for(const field of object.fields)
    if(typeof field.relatedObject==='string'&&!available.has(field.relatedObject)
      &&!missing.some(item=>item.type==='object'&&item.apiName===field.relatedObject))
@@ -811,7 +796,16 @@ export class MetadataPackageService{
     else if(!oldObjectNames.has(object.apiName)&&!isReused('object',object.apiName))
      throw Error('Package object is not owned by this package: '+object.apiName);
    }
+   const packaged=new Set(pkg.contents.objects.map(item=>item.apiName));
+   for(const object of options.alsoRequired??[])if(!packaged.has(object.apiName)&&!objectMap.has(object.apiName))
+    await definitions.create(tenant,object.apiName,object.label,[]);
+   const newFields:PendingField[]=[];
    const refreshedObjects=await definitions.list(tenant) as MetadataObject[];
+   const changes=await fieldTypeChanges(scoped,tenant,[...pkg.contents.objects as unknown as RequiredObject[],
+    ...options.alsoRequired??[]],refreshedObjects as unknown as SourceObject[]);
+   for(const object of options.alsoRequired??[])if(!packaged.has(object.apiName))for(const field of object.fields)
+    if(changes.has(object.apiName+'.'+field.apiName))
+     await changeFieldType(definitions,scoped,tenant,object.apiName,String(field.label??field.apiName),field,user);
    const refreshedMap=new Map(refreshedObjects.map(item=>[item.apiName,item]));
    for(const object of pkg.contents.objects){
     if(preservedObjects.has(object.apiName))continue;
@@ -833,24 +827,26 @@ export class MetadataPackageService{
      if(size?.grows)await client.query(`UPDATE md_field_definitions SET max_length=$4,precision=$5,scale=$6
       WHERE tenant_id=$1 AND object_api=$2 AND api_name=$3 AND deleted_at IS NULL`,
       [tenant,object.apiName,field.apiName,size.maxLength,size.precision,size.scale]);
-     if(!size)
+     if(!size&&changes.has(object.apiName+'.'+String(field.apiName)))
+      await changeFieldType(definitions,scoped,tenant,object.apiName,String(currentField.label),field as RequiredField,user);
+     else if(!size)
       throw Error('Package field type changes require an explicit field migration: '+object.apiName+'.'+String(field.apiName));
     }
-    let remaining=[...pending];
-    while(remaining.length){
-     const ready=remaining.filter(field=>typeof field.controllerFieldApiName!=='string'
-      ||exists.has(field.controllerFieldApiName));
-     if(!ready.length)throw Error('Package field dependency cycle: '+object.apiName);
-     for(const field of ready){
-      await definitions.addField(tenant,object.apiName,String(field.apiName),String(field.dataType),
-       typeof field.relatedObject==='string'?field.relatedObject:undefined,
-       typeof field.label==='string'?field.label:undefined,field);
-      exists.add(String(field.apiName));
-     }
-     const added=new Set(ready);
-     remaining=remaining.filter(field=>!added.has(field));
-    }
+    newFields.push(...pending.map(field=>({object:object.apiName,field:field as PendingField['field']})));
    }
+   // Every Object's fields together: a roll-up or formula reads fields of other Objects.
+   const queued=new Set(newFields.map(item=>item.object+'.'+item.field.apiName));
+   for(const object of options.alsoRequired??[]){
+    const has=new Set((refreshedMap.get(object.apiName)?.fields??[]).map(field=>String(field.apiName)));
+    for(const field of object.fields)if(!has.has(field.apiName)&&!queued.has(object.apiName+'.'+field.apiName))
+     newFields.push({object:object.apiName,field});
+   }
+   // A shared value list is the publisher's own; the field then keeps the values itself.
+   const valueSets=new Set((await client.query<{api_name:string}>(
+    'SELECT api_name FROM md_global_value_sets WHERE tenant_id=$1',[tenant])).rows.map(row=>row.api_name));
+   const {skipped:skippedFields}=await addFieldsInOrder(definitions,tenant,newFields.map(({object,field})=>
+    typeof field.globalValueSetApiName==='string'&&!valueSets.has(field.globalValueSetApiName)
+     ?{object,field:{...field,globalValueSetApiName:undefined}}:{object,field}));
    for(const config of pkg.contents.objectConfigurations??[]){
      if(preview.preservedCustomizations.some(item=>item.type==='object-config'&&item.apiName===config.apiName)
       ||isReused('object-config',config.apiName))
@@ -1044,7 +1040,7 @@ export class MetadataPackageService{
      packageApi:pkg.package.apiName,version:pkg.package.version,type:pkg.package.type,digest:pkg.digest
     })]);
    return {package:pkg.package,operation:preview.operation,preservedCustomizations:preview.preservedCustomizations,
-    reused:preview.reused,addedFields:preview.addedFields};
+    reused:preview.reused,addedFields:preview.addedFields,skippedFields};
   });
  }
  async uninstall(tenant:string,user:string,packageApi:string){

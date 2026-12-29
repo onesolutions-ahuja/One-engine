@@ -1,5 +1,6 @@
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {ObjectDefinitionService} from '../system-files/object-definition.js';
+import {fieldTypeConversionSupported,fieldTypeSignature} from '../field-engine/FieldTypeMigration.js';
 
 /**
  * App field seeder (AppExchange apps).
@@ -18,7 +19,7 @@ export type RequiredObject={apiName:string;label:string;kind:string;fields:Requi
 type SourceField=Record<string,unknown>&{apiName:string;dataType?:string;
  relationship?:{targetObject?:string}|null;formula?:{expression?:string}|null;
  rollup?:{childObject?:string|null;relationshipField?:string|null;sourceField?:string|null;filters?:unknown}|null;
- controllerFieldApiName?:string};
+ controllerFieldApiName?:string;picklistValues?:unknown;picklistRestricted?:unknown};
 export type SourceObject={apiName:string;label?:string;kind?:string;fields?:readonly SourceField[]};
 
 const IDENT=/[A-Za-z_][A-Za-z0-9_]*/g;
@@ -127,6 +128,99 @@ export function parseRequiredObjects(value:unknown):RequiredObject[]{
   &&Array.isArray(item.fields)&&item.fields.every(f=>isRecord(f)&&typeof f.apiName==='string'));
 }
 
+/**
+ * A field both the tenant and the package have. Undefined: really different types. Otherwise the size
+ * to keep, never smaller than either side's (null = no limit), and whether the tenant's must grow.
+ * Sizes are checked on save only, so growing one changes no stored value.
+ */
+export function mergedFieldSize(tenantType:string,packageType:string){
+ const mine=fieldTypeSignature(tenantType),theirs=fieldTypeSignature(packageType);
+ const size={maxLength:mine.maxLength,precision:mine.precision,scale:mine.scale};
+ if(tenantType===packageType)return {...size,grows:false};
+ if(mine.dataType!==theirs.dataType)return undefined;
+ if(mine.dataType==='text'){
+  const maxLength=mine.maxLength===null||theirs.maxLength===null?null:Math.max(mine.maxLength,theirs.maxLength);
+  return {...size,maxLength,grows:maxLength!==mine.maxLength};
+ }
+ if(!['number','currency','percent'].includes(mine.dataType))return undefined;
+ if(mine.precision===null||theirs.precision===null)
+  return {...size,precision:null,scale:null,grows:mine.precision!==null};
+ const scale=Math.max(mine.scale??0,theirs.scale??0);
+ const whole=Math.max(mine.precision-(mine.scale??0),theirs.precision-(theirs.scale??0));
+ // Past the widest a field can be, the tenant's own size stays.
+ if(whole+scale>18)return {...size,grows:false};
+ return {...size,precision:whole+scale,scale,grows:whole+scale!==mine.precision||scale!==mine.scale};
+}
+
+const NUMERIC=new Set(['number','currency','percent']);
+const PLAIN=new Set(['text','textarea','longtext','richtext','email','phone','url','picklist','multipicklist',
+ 'number','currency','percent','boolean','date','datetime','time']);
+/**
+ * Fields the tenant has with another type that install may safely change to the app's: a list of
+ * numbers becoming a number (VAT rates 20 / 5 / 0), or any plain field while its Object holds no
+ * records. Everything else stays a conflict for the tenant to decide.
+ */
+export async function fieldTypeChanges(db:Pick<SqlPersistence,'query'>,tenant:string,
+ wanted:readonly {apiName:string;fields:readonly {apiName:string;dataType?:unknown}[]}[],
+ current:readonly SourceObject[]):Promise<Set<string>>{
+ const byName=new Map(current.map(o=>[o.apiName,o]));
+ const candidates:Array<{object:string;name:string;always:boolean}>=[];
+ for(const object of wanted)for(const field of object.fields){
+  const prior=byName.get(object.apiName)?.fields?.find(f=>f.apiName===field.apiName);
+  if(!prior||mergedFieldSize(String(prior.dataType),String(field.dataType)))continue;
+  const from=fieldTypeSignature(String(prior.dataType)).dataType,to=fieldTypeSignature(String(field.dataType)).dataType;
+  if(from===to||!PLAIN.has(from)||!PLAIN.has(to)||prior.controllerFieldApiName
+   ||!fieldTypeConversionSupported(String(prior.dataType),String(field.dataType)))continue;
+  const values=prior.picklistValues;
+  candidates.push({object:object.apiName,name:object.apiName+'.'+field.apiName,always:from==='picklist'&&NUMERIC.has(to)
+   &&prior.picklistRestricted!==false&&Array.isArray(values)&&values.length>0
+   &&values.every(value=>typeof value==='string'&&/^\d{1,9}(\.\d{1,2})?$/.test(value))});
+ }
+ const asked=[...new Set(candidates.filter(item=>!item.always).map(item=>item.object))];
+ const used=new Set(asked.length?(await db.query<{object_api:string}>(`SELECT o AS object_api FROM unnest($2::text[]) o
+  WHERE EXISTS(SELECT 1 FROM md_records r WHERE r.tenant_id=$1 AND r.object_api=o)`,[tenant,asked]))
+  .rows.map(row=>row.object_api):[]);
+ return new Set(candidates.filter(item=>item.always||!used.has(item.object)).map(item=>item.name));
+}
+/** Change a field to the app's type; its stored values are converted, and checked, with it. */
+export async function changeFieldType(definitions:Pick<ObjectDefinitionService,'updateField'>,
+ db:Pick<SqlPersistence,'query'>,tenant:string,object:string,label:string,field:RequiredField,user:string){
+ const to=fieldTypeSignature(String(field.dataType));
+ const open=NUMERIC.has(to.dataType)&&to.precision===null;
+ await definitions.updateField(tenant,object,field.apiName,{label,
+  // Values are converted to a stated size; a type without one has its limit lifted afterwards.
+  dataType:open?String(field.dataType)+'(18, 2)':field.dataType,defaultValue:null,
+  ...(Array.isArray(field.picklistValues)?{picklistValues:field.picklistValues,picklistRestricted:field.picklistRestricted}:{})},user);
+ if(open)await db.query(`UPDATE md_field_definitions SET precision=NULL,scale=NULL
+  WHERE tenant_id=$1 AND object_api=$2 AND api_name=$3 AND deleted_at IS NULL`,[tenant,object,field.apiName]);
+}
+
+/**
+ * The app in the tenant's own spelling. Names are unique whatever their letter case, but are read
+ * exactly: an app that says VATRate would find nothing in a tenant whose field is VatRate. Such names
+ * are written the tenant's way everywhere in the app (Objects, pages, flows, rights).
+ */
+export async function inTenantSpelling<T>(db:Pick<SqlPersistence,'query'>,tenant:string,value:T,
+ objects:readonly {apiName:string;fields:readonly {apiName:string}[]}[]):Promise<{value:T;changed:boolean}>{
+ const wanted=new Map(objects.flatMap(o=>o.fields.map(f=>[(o.apiName+'.'+f.apiName).toLowerCase(),f.apiName] as const)));
+ const {rows}=await db.query<{key:string;api_name:string}>(`SELECT lower(object_api||'.'||api_name) AS key,api_name
+  FROM md_field_definitions WHERE tenant_id=$1 AND deleted_at IS NULL AND object_api=ANY($2::text[])`,
+  [tenant,[...new Set(objects.map(o=>o.apiName))]]);
+ const names=new Map<string,string>();
+ for(const row of rows){
+  const mine=wanted.get(row.key);
+  if(mine&&mine!==row.api_name)names.set(mine,row.api_name);
+ }
+ if(!names.size)return {value,changed:false};
+ // API names are letters, digits and _ only, so nothing in them is special to a pattern.
+ const pattern=new RegExp('(?<![A-Za-z0-9_])(?:'+[...names.keys()].join('|')+')(?![A-Za-z0-9_])','g');
+ const write=(input:unknown):unknown=>typeof input==='string'?input.replace(pattern,name=>names.get(name)!)
+  :Array.isArray(input)?input.map(write)
+  :isRecord(input)?Object.fromEntries(Object.entries(input).map(([key,item])=>[key.replace(pattern,name=>names.get(name)!),write(item)]))
+  :input;
+ return {value:write(value) as T,changed:true};
+}
+
 /** What install will do: Objects / fields it adds, and fields the tenant has with another type. */
 export function requiredFieldsPlan(required:readonly RequiredObject[],current:readonly SourceObject[]){
  const byName=new Map(current.map(o=>[o.apiName,o]));
@@ -152,7 +246,7 @@ export function requiredFieldsPlan(required:readonly RequiredObject[],current:re
 
 /** Upsert: create missing Objects / fields, leave existing ones as they are. */
 export async function ensureAppRequiredFields(definitions:ObjectDefinitionService,tenant:string,
- required:readonly RequiredObject[]):Promise<{createdObjects:string[];addedFields:string[]}>{
+ required:readonly RequiredObject[]):Promise<{createdObjects:string[];addedFields:string[];skippedFields:string[]}>{
  const list=async()=>await definitions.list(tenant) as unknown as SourceObject[];
  const plan=requiredFieldsPlan(required,await list());
  if(plan.conflicts.length)throw new Error('App cannot be installed: '+plan.conflicts.map(c=>c.reason+' ('+c.apiName+')').join('; '));
@@ -161,15 +255,30 @@ export async function ensureAppRequiredFields(definitions:ObjectDefinitionServic
   await definitions.create(tenant,object.apiName,object.label,[]);
  }
  const current=new Map((await list()).map(o=>[o.apiName,new Set((o.fields??[]).map(f=>f.apiName))]));
- // Plain fields first; formulas, roll-ups and dependent picklists after the fields they use.
- const rank=(f:RequiredField)=>baseFieldType(f.dataType)==='roll-up summary'||isRecord(f.rollup)?3
-  :isRecord(f.formula)?2:typeof f.controllerFieldApiName==='string'?1:0;
- let pending=required.flatMap(o=>o.fields.filter(f=>!current.get(o.apiName)?.has(f.apiName))
-  .map(field=>({object:o.apiName,field}))).sort((a,b)=>rank(a.field)-rank(b.field));
+ const {added,skipped}=await addFieldsInOrder(definitions,tenant,required.flatMap(o=>
+  o.fields.filter(f=>!current.get(o.apiName)?.has(f.apiName)).map(field=>({object:o.apiName,field}))));
+ return {createdObjects:plan.createObjects,addedFields:added,skippedFields:skipped};
+}
+
+export type PendingField={object:string;field:RequiredField};
+/**
+ * Add fields of any number of Objects, whatever they need of each other. A roll-up needs its child's
+ * lookup and amount, a formula its fields, a dependent picklist its controller, and they can be on
+ * different Objects. So: plain fields first, then lookups, then the rest, trying again while any is
+ * added. Every field left over is named with its own reason.
+ * A formula or roll-up that cannot work here (it reads something this tenant does not have) is
+ * skipped and reported: it holds no data, and one must not stop a whole app.
+ */
+export async function addFieldsInOrder(definitions:Pick<ObjectDefinitionService,'addField'>,tenant:string,
+ items:readonly PendingField[]):Promise<{added:string[];skipped:string[]}>{
+ const computed=(f:RequiredField)=>/^(roll-up summary|rollup|formula)/.test(baseFieldType(f.dataType))
+  ||isRecord(f.rollup)||isRecord(f.formula);
+ const rank=(f:RequiredField)=>computed(f)?3:typeof f.controllerFieldApiName==='string'?2
+  :isRecord(f.relationship)||typeof f.relatedObject==='string'?1:0;
+ let pending=items.map(item=>({...item,reason:''})).sort((a,b)=>rank(a.field)-rank(b.field));
  const added:string[]=[];
  while(pending.length){
   const failed:typeof pending=[];
-  let lastError='';
   for(const item of pending){
    const {field}=item;
    const target=isRecord(field.relationship)&&typeof field.relationship.targetObject==='string'
@@ -178,13 +287,15 @@ export async function ensureAppRequiredFields(definitions:ObjectDefinitionServic
     await definitions.addField(tenant,item.object,field.apiName,String(field.dataType),target,
      typeof field.label==='string'?field.label:undefined,field);
     added.push(item.object+'.'+field.apiName);
-   }catch(error){failed.push(item);lastError=error instanceof Error?error.message:String(error);}
+   }catch(error){failed.push({...item,reason:error instanceof Error?error.message:String(error)});}
   }
-  if(failed.length===pending.length)throw new Error('App field could not be added ('
-   +failed.map(i=>i.object+'.'+i.field.apiName).join(', ')+'): '+lastError);
+  if(failed.length===pending.length)break;
   pending=failed;
  }
- return {createdObjects:plan.createObjects,addedFields:added};
+ const name=(item:typeof pending[number])=>item.object+'.'+item.field.apiName+': '+item.reason;
+ const stopping=pending.filter(item=>!computed(item.field));
+ if(stopping.length)throw new Error('App fields could not be added. '+stopping.map(name).join('; '));
+ return {added,skipped:pending.map(name)};
 }
 
 /** Lock the app's fields in this tenant (replaces the app's previous locks). */

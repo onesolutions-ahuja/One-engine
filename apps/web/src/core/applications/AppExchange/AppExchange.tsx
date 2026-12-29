@@ -110,7 +110,7 @@ export default function AppExchange(props: Props) {
     if (busy) return;
     setBusy(true); setError(''); setNotice('');
     const report = (result: unknown) => {
-      const value = result as {publishWarning?: string; flowWarnings?: string[]; installedConnectors?: string[]; needsKeys?: string[]} | undefined;
+      const value = result as {publishWarning?: string; flowWarnings?: string[]; skippedFields?: string[]; installedConnectors?: string[]; needsKeys?: string[]} | undefined;
       const parts: string[] = [];
       const warnings = value?.flowWarnings ?? [];
       const connectors = value?.installedConnectors ?? [];
@@ -118,6 +118,7 @@ export default function AppExchange(props: Props) {
       if (connectors.length) parts.push('Also installed ' + connectors.join(', ') + '.');
       if (keys.length) parts.push('Enter the keys for ' + keys.join(', ') + ' to turn those features on: connectors in App Exchange, HTTP callouts in Setup → Named Credentials.');
       if (warnings.length) parts.push('Some flows stayed inactive: ' + warnings.join('; '));
+      if (value?.skippedFields?.length) parts.push('Some calculated fields were left out: ' + value.skippedFields.join('; '));
       if (value?.publishWarning) parts.push('It is not live yet. Open it in App Studio and publish it: ' + value.publishWarning);
       if (parts.length) setNotice(app.Name + ' installed. ' + parts.join(' '));
     };

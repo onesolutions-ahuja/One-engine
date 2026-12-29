@@ -396,8 +396,13 @@ export function registerPublishGoRoutes(app:Express,deps:PublishGoDeps){
   const actor=authenticated(req);
   const root=deps.publishRoot??goPublishRoot(deps.env??process.env);
   const apps:Array<{apiName:string;version:number;tenantId:string}>=[];
+  // An uninstalled app keeps its published version on the disk for a reinstall, but is not offered.
+  const {rows:installed}=await deps.db.pool.query<{name:string}>(`SELECT COALESCE(m.api_name,a.api_name) AS name
+   FROM md_app_installations i JOIN md_apps a ON a.id=i.app_id AND a.enabled=true
+   LEFT JOIN md_tenant_app_metadata m ON m.tenant_id=i.tenant_id AND m.app_id=i.app_id WHERE i.tenant_id=$1`,[actor.tenant_id]);
+  const mine=new Set(installed.map(row=>row.name));
   for(const {current} of root?await goApps(root,actor.tenant_id):[]){
-   if(!api.test(current.appApi))continue;
+   if(!api.test(current.appApi)||!mine.has(current.appApi))continue;
    try{
     await deps.rbac.require(actor.tenant_id,actor.user_id,'App:'+current.appApi,'read');
     apps.push({apiName:current.appApi,version:Number(current.version??0),tenantId:actor.tenant_id});

@@ -15,7 +15,7 @@ const WorkspaceShortcutHelp = React.lazy(() => import('../Navigation/WorkspaceSh
 const GlobalQuickActionLauncher=React.lazy(()=>import('./GlobalQuickActionLauncher'));
 import { MobileAppLauncher, MobilePageActions } from './MobileAppLauncher';
 import { GoAppOptions } from './GoAppOptions';
-import {openGoApp,  openGoAppValue } from './goApps';
+import {openGoApp,  openGoAppValue, refreshGoApps } from './goApps';
 import { resolvePageToolbarActions } from '../../pages/PageRuntime/pageToolbarActions';
 import { appPageOpensOn } from './appPageDevices';
 import { type ObjectMetadata, type LightningPageMetadata, type LightningAppMetadata } from '../../metadata/Definitions/metadata';
@@ -577,7 +577,7 @@ export function renderSetupShell(ctx: any) {
               const [installed,published]=await Promise.all([
                 apiRequest<{apps:LightningAppMetadata[]}>('/metadata/apps'),
                 apiRequest<{pages:LightningPageMetadata[]}>('/metadata/pages')]);
-              setApps(installed.apps);setPages(published.pages);
+              setApps(installed.apps);setPages(published.pages);refreshGoApps();
               // Install provisions a tenant Named Credential. Refresh it immediately
               // so Configure Connection edits the provisioned record, not a duplicate.
               const snapshot=await apiRequest<{credentials:typeof namedCredentials}>('/named-credentials',{cache:'no-store'});
@@ -591,7 +591,7 @@ export function renderSetupShell(ctx: any) {
               const [installed,published]=await Promise.all([
                 apiRequest<{apps:LightningAppMetadata[]}>('/metadata/apps'),
                 apiRequest<{pages:LightningPageMetadata[]}>('/metadata/pages')]);
-              setApps(installed.apps);setPages(published.pages);
+              setApps(installed.apps);setPages(published.pages);refreshGoApps();
             }}
             executeLifecycleFlow={async(flowName:string,appKey:string)=>{
               await executeConnectorAppLifecycleFlow(flowName,appKey);

@@ -111,6 +111,7 @@
 .exchange-detail-footer > span { display: flex; align-items: center; gap: 6px; color: #657369; font-size:var(--md-fs-xs,11px); }
 .exchange-detail-footer .btn { color: var(--brand); }
 .exchange-detail-footer .btn-brand { color: #fff; }
+.exchange-detail-footer .btn-danger { color: #ba0517; }
 .exchange-confirm { width: min(480px,100%); padding: 25px; }
 .exchange-confirm-icon { width: 43px; height: 43px; display: grid; place-items: center; margin-bottom: 12px; border-radius: 11px; }
 .exchange-confirm-icon.install { background: #eaf2eb; color: #42714c; }

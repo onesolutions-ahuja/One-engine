@@ -68,6 +68,9 @@ export default function AppExchange(props: Props) {
   const [selected, setSelected] = useState<string | null>(null);
   const [openedKey, setOpenedKey] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  /** The app whose Uninstall was pressed once: the box asks before it does it. */
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [running, setRunning] = useState('');
   /** The app just installed: the box stays open and says so. */
   const [done, setDone] = useState<{key: string; live: boolean} | null>(null);
   const busyRef = useRef(false);
@@ -95,7 +98,7 @@ export default function AppExchange(props: Props) {
   const details = selected ? apps.find((app) => app.AppKey__c === selected) : undefined;
   const detailFocus=useRef<HTMLElement>(null);
   // Closing the box never stops an install, so it stays open and shows the result.
-  const closeDetails=useCallback(()=>{if(busyRef.current)return;setSelected(null);setDone(null);setError('');},[]);
+  const closeDetails=useCallback(()=>{if(busyRef.current)return;setSelected(null);setDone(null);setError('');setConfirming(null);},[]);
   useModalAccessibility(Boolean(details),detailFocus,closeDetails);
   const opened = openedKey ? apps.find((app) => app.AppKey__c === openedKey) : undefined;
   const previewKey = details && details.AppType__c !== 'ConnectorApp' && props.previewInstall
@@ -114,7 +117,7 @@ export default function AppExchange(props: Props) {
 
   const action = async (app: ConnectorApp, operation: 'install'|'trial'|'uninstall'|'grant-install') => {
     if (busy) return;
-    setBusy(true); busyRef.current = true; setError(''); setNotice(''); setDone(null);
+    setBusy(true); busyRef.current = true; setConfirming(null); setRunning(operation === 'uninstall' ? 'Uninstalling…' : 'Installing…'); setError(''); setNotice(''); setDone(null);
     const installing = operation === 'install' || operation === 'grant-install';
     const report = (result: unknown) => {
       const value = result as {publishWarning?: string; flowWarnings?: string[]; skippedFields?: string[]; installedConnectors?: string[]; needsKeys?: string[]} | undefined;
@@ -146,7 +149,7 @@ export default function AppExchange(props: Props) {
       }
       await refresh();
       if (!installing) setSelected(null);
-      if (operation === 'uninstall') setOpenedKey(null);
+      if (operation === 'uninstall') { setOpenedKey(null); setNotice(app.Name + ' is uninstalled. Its objects, fields and records are kept.'); }
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'Unable to complete application lifecycle');
     } finally { setBusy(false); busyRef.current = false; }
@@ -154,8 +157,8 @@ export default function AppExchange(props: Props) {
 
   const uninstallFromCard = (app: ConnectorApp) => {
     if (busy || !props.canInstall || !app.Installed__c) return;
-    if (!window.confirm('Uninstall ' + app.Name + '? Credentials and tenant records will be retained.')) return;
-    void action(app, 'uninstall');
+    // Asked in the page's own box: a browser that blocks pop-up questions would do nothing at all.
+    setError(''); setDone(null); setSelected(app.AppKey__c); setConfirming(app.AppKey__c);
   };
 
   if (opened) return <Suspense fallback={<div role="status">Loading connector settings…</div>}><ConnectorAppWorkspace app={opened}
@@ -254,10 +257,13 @@ export default function AppExchange(props: Props) {
         <p className="exchange-detail-description">{details.Description__c}</p>
         {done?.key === details.AppKey__c && !busy && <div className="exchange-result is-done" role="status">
           <strong>{details.Name} is installed{done.live ? ' and live' : ''}.</strong>{notice && <p>{notice}</p>}</div>}
-        {busy && <div className="exchange-result" role="status"><strong>Installing…</strong>
-          <p>This can take a few minutes. Keep this page open; the result shows here.</p></div>}
+        {busy && <div className="exchange-result" role="status"><strong>{running}</strong>
+          <p>Keep this page open; the result shows here.</p></div>}
+        {confirming === details.AppKey__c && !busy && <div className="exchange-result is-failed" role="alert">
+          <strong>Uninstall {details.Name}?</strong>
+          <p>It leaves the Apps menu and nobody can open it. Objects, fields and records are kept, and you can install it again.</p></div>}
         {error && <div className="exchange-result is-failed" role="alert"><strong>Not completed.</strong><p>{error}</p></div>}
-        {previewKey && !busy && !done && <div className="exchange-install-plan" aria-live="polite">
+        {previewKey && !busy && !done && !confirming && <div className="exchange-install-plan" aria-live="polite">
           <h3>What installing adds</h3>
           {!preview?.value && !preview?.error && <p role="status">Checking your workspace…</p>}
           {preview?.error && <p role="alert">{preview.error}</p>}
@@ -296,8 +302,15 @@ export default function AppExchange(props: Props) {
             {plan.conflicts.map((item) => <li key={item.type + item.apiName}>{item.apiName}: {item.reason}</li>)}</ul></div>}
         </div>}
         <div className="exchange-detail-footer"><span><PackageCheck size={14}/> {details.AppType__c === 'ConnectorApp' ? 'Connector App' : 'Application'}</span>
-          {details.Installed__c
+          {confirming === details.AppKey__c && !busy
+            ? <><button type="button" className="btn" onClick={() => setConfirming(null)}>Cancel</button>
+                <button type="button" className="btn btn-danger" disabled={!props.canInstall}
+                  onClick={() => void action(details,'uninstall')}>Yes, uninstall</button></>
+            : details.Installed__c
             ? <>
+                <button type="button" className="btn btn-danger" disabled={busy || !props.canInstall}
+                  title={!props.canInstall ? 'App installation permission required' : undefined}
+                  onClick={() => uninstallFromCard(details)}>Uninstall</button>
                 {details.PackageVersion__c && details.PackageVersion__c > (details.InstalledPackageVersion__c ?? 0) &&
                   <button className="btn btn-brand" disabled={busy || blocked || !props.canInstall || details.LicenceStatus__c !== 'ACTIVE'}
                     onClick={() => void action(details,'install')}>{busy ? 'Updating…' : 'Update package'}</button>}

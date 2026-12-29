@@ -23,6 +23,7 @@ test('the real till app is published, installed, updated and published to GO (Po
  const {addFieldsInOrder}=await import('../src/system-support/app-required-fields.js');
  const {applySystemMigrations}=await import('../src/system-support/system-migrations.js');
  const {TenantProvisioning}=await import('../src/system-files/tenant-provisioning.js');
+ const {deleteRemovedTenantApps}=await import('../src/app-seeders/removed-tenant-apps.js');
  const {createSystemServer}=await import('../src/system-support/server.js');
  const schema='app_store_real_'+Date.now(),password='Local-test-Pw-12345';
  const setup=new Pool({connectionString:url});
@@ -183,6 +184,30 @@ test('the real till app is published, installed, updated and published to GO (Po
   // Installed is live: as the GO app, and not as the TS one.
   for(const token of [shopA,shopB])
    assert.deepEqual((await ok(token,'GET','/go-publish/apps')).apps.map((row:Body)=>row.apiName),['smarttill']);
+  // Uninstalled: gone from the menus with everything it brought kept, and an install brings it back.
+  const goNames=async(token:string)=>(await ok(token,'GET','/go-publish/apps')).apps.map((row:Body)=>row.apiName);
+  await ok(shopA,'POST','/records/Product',{Name:'Kept'});
+  await ok(shopA,'DELETE','/metadata/apps/smarttill');
+  assert.deepEqual((await ok(shopA,'GET','/metadata/apps')).apps,[]);assert.deepEqual(await goNames(shopA),[]);
+  await computed(shopA,true);await pictured('shopa');
+  await install('shopa');
+  assert.deepEqual(await goNames(shopA),['smarttill']);
+  assert.ok((await ok(shopA,'GET','/records/Product')).records.some((row:Body)=>row.Name==='Kept'));
+
+  // Apps the owner had deleted for good: the one the store app is made from is never one of them.
+  const key=(name:string)=>'Tenant_'+makerId.replace(/-/g,'')+'_'+name;
+  const spare=(await db.query<{id:string}>("INSERT INTO md_apps(api_name,label,enabled,tenant_owner_id) VALUES($1,'Spare',true,$2) RETURNING id",[key('Spare'),makerId])).rows[0].id;
+  await db.query("INSERT INTO md_tenant_app_metadata(tenant_id,app_id,api_name,label) VALUES($1,$2,'Spare','Spare')",[makerId,spare]);
+  await db.query('INSERT INTO md_app_entitlements(tenant_id,app_id,active) VALUES($1,$2,true)',[makerId,spare]);
+  await db.query('INSERT INTO md_app_installations(tenant_id,app_id) VALUES($1,$2)',[makerId,spare]);
+  const source=(await db.query<{api_name:string}>('SELECT a.api_name FROM md_apps a JOIN md_app_publications p ON p.source_app_id=a.id')).rows[0].api_name;
+  const counts=async()=>(await db.query(`SELECT (SELECT count(*) FROM md_records) r,(SELECT count(*) FROM md_object_definitions) o,
+   (SELECT count(*) FROM md_page_definitions) p,(SELECT count(*) FROM md_flow_definitions) f,(SELECT count(*) FROM md_app_versions) v`)).rows[0];
+  const had=await counts();
+  assert.deepEqual(await deleteRemovedTenantApps(db,[key('Spare'),source]),{removed:['Spare'],kept:['smarttill']});
+  assert.deepEqual(await counts(),had);
+  assert.equal((await db.query('SELECT 1 FROM md_apps WHERE id=$1',[spare])).rowCount,0);
+  assert.deepEqual((await ok(maker,'GET','/metadata/apps')).apps.map((row:Body)=>row.apiName),['smarttill']);
   // The TS app is made when a tenant publishes it itself in App Studio.
   const live=(await ok(shopB,'GET','/metadata/apps/smarttill/versions')).versions.find((row:Body)=>row.published);
   const ts=await ok(shopB,'POST','/metadata/apps/smarttill/versions/'+live.version+'/publish',{});

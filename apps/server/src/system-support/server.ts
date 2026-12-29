@@ -27,6 +27,7 @@ import {applySystemMigrations} from './system-migrations.js';
 import {loadFlowCapabilityCatalog} from '../system-files/flow-capability-catalog.js';
 import {finishFlowOrchestrationDecision} from '../system-files/flow-orchestration-runtime.js';
 import {seedConnectorAppCatalog} from '../app-seeders/connector-apps.js';
+import {deleteRemovedTenantApps} from '../app-seeders/removed-tenant-apps.js';
 import {retireRemovedApps,deleteRetiredChatterMetadata} from '../app-seeders/retired-apps.js';
 import {migrateSmartRendererKeys} from '../app-seeders/smart-components.js';
 import {seedMailAdminPermissions} from '../app-seeders/mail-admin-permissions.js';
@@ -3837,6 +3838,10 @@ export async function startSystemServer() {
   const db=new SqlPersistence(process.env.DATABASE_URL??'');
   try { await applySystemMigrations(db); await db.verifySchema();
     await retireRemovedApps(db); // Discontinue catalog listings without removing tenant records.
+    // Never stops the start: a failure is logged and the apps stay as they are.
+    await deleteRemovedTenantApps(db).then(({removed,kept})=>{
+      if(removed.length||kept.length)console.log('Removed tenant apps:',removed.join(', ')||'none','- kept:',kept.join(', ')||'none');
+    }).catch(error=>console.error('Tenant apps not removed',error));
     const removedApps=await deleteRetiredChatterMetadata(db);
     console.info('Removed app/page/component metadata:',removedApps);
     console.info('Smart renderer keys upgraded:',await migrateSmartRendererKeys(db));

@@ -7,6 +7,7 @@ export type GoApp = { apiName: string; version: number; tenantId: string };
 const GO_PREFIX = 'go:';
 
 let cache: Promise<GoApp[]> | undefined;
+const menus = new Set<() => void>();
 
 function loadGoApps(request: <T>(path: string) => Promise<T>): Promise<GoApp[]> {
   if (!cache) {
@@ -24,8 +25,10 @@ export function useGoApps(request: <T>(path: string) => Promise<T>): GoApp[] {
   const [apps, setApps] = React.useState<GoApp[]>([]);
   React.useEffect(() => {
     let alive = true;
-    void loadGoApps(request).then((list) => { if (alive) setApps(list); });
-    return () => { alive = false; };
+    const load = () => { void loadGoApps(request).then((list) => { if (alive) setApps(list); }); };
+    load();
+    menus.add(load);
+    return () => { alive = false; menus.delete(load); };
   }, [request]);
   return apps;
 }
@@ -48,6 +51,8 @@ export function openGoAppValue(value: string): boolean {
 
 /** An app just published as GO is not in the list read earlier: read it again. */
 export function forgetGoApps(): void { cache = undefined; }
+/** After an install or uninstall: the open Apps menu shows the change at once. */
+export function refreshGoApps(): void { forgetGoApps(); menus.forEach((load) => load()); }
 /** Open the GO app by its name. False when this tenant has none live. */
 export async function openGoApp(request: <T>(path: string) => Promise<T>, apiName: string): Promise<boolean> {
   forgetGoApps();

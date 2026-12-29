@@ -324,7 +324,7 @@ test('each publish is a new version folder, the last 10 are kept, nothing goes t
  assert.equal(counts.pages,1);
  assert.equal(counts.components,2);
  const files=readdirSync(h.folder().versionDir(3)).sort();
- assert.deepEqual(files,['data.json','functions.json','manifest.json','permissions.json','ui.json','web']);
+ assert.deepEqual(files,['data.json','functions.json','manifest.json','permissions.json','source.json','ui.json','web']);
  assert.equal(JSON.parse(readFileSync(join(h.folder().versionDir(3),'ui.json'),'utf8')).kind,'go-publish-ui-package');
 
  for(let i=0;i<11;i++)reply=await published(h);

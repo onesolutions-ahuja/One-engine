@@ -108,6 +108,10 @@ jobs:
         env:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test
         run: node --import tsx --test apps/server/test/publishGoSql.test.ts
+      - name: Saved pages, kept copies and app versions (PostgreSQL)
+        env:
+          METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test
+        run: node --import tsx --test apps/server/test/pageStorage.test.ts
   db-probes:
     runs-on: ubuntu-latest
     # Speed probes (each uses its own database schema). Its own Postgres, so it runs in parallel with the other database jobs; steps stay serial inside the job.

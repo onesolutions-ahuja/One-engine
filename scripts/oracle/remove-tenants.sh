@@ -30,6 +30,11 @@ BEGIN
   RAISE EXCEPTION 'STOP: one of these tenants publishes an AppExchange app'; END IF;
  IF EXISTS(SELECT 1 FROM md_tenants WHERE id IN (SELECT id FROM gone) AND legal_hold) THEN
   RAISE EXCEPTION 'STOP: one of these tenants is on legal hold'; END IF;
+ -- Page settings hold no tenant of their own: they go with their component.
+ IF to_regclass('md_page_layout_property_values') IS NOT NULL THEN
+  DELETE FROM md_page_layout_property_values v USING md_page_layout_version_nodes n
+   WHERE n.node_id=v.node_id AND n.tenant_id IN (SELECT id FROM gone);
+ END IF;
  PERFORM set_config('session_replication_role','replica',true);
  FOR r IN SELECT c.table_name t,c.column_name k FROM information_schema.columns c
    JOIN information_schema.tables b USING(table_schema,table_name)

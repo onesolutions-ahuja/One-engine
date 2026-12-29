@@ -1,6 +1,8 @@
 import {createDeviceComponentOverrides,applyDeviceComponentOverrides,type InheritedComponent} from './page-layout-device-inheritance.js';
-import {insertPageNodes} from '../system-support/page-node-rows.js';
+import {insertPageVersionNodes} from '../system-support/page-node-rows.js';
+import {kindCode,PROPERTY_KINDS,prunePageVersions} from '../system-support/page-property-storage.js';
 import {uniqueComponentNames} from '../system-support/page-design-check.js';
+import {isDeepStrictEqual} from 'node:util';
 import type {PoolClient} from 'pg';
 import {encodeMetadataValue,decodeMetadataValues,type MetadataValueRow} from './component-runtime.js';
 import type {SqlPersistence} from './sql-persistence.js';
@@ -21,7 +23,7 @@ type PageSnapshot={
 type VersionRow={
  version:number;page_label:string;layout_mode:string;template:string|null;canvas_width:number;canvas_height:number;canvas_fill_color:string;
  custom_target_enabled:boolean;custom_target_min_width:number;custom_target_max_width:number;
- inherits_desktop:boolean;canvas_fill_override:boolean;desktop_base_version:number|null;
+ inherits_desktop:boolean;canvas_fill_override:boolean;desktop_base_version:number|null;desktop_seed:boolean;
 };
 type HeadRow={draft_version:number|null;published_version:number|null};
 type PageActivationRow={
@@ -100,26 +102,35 @@ export class PageLayoutVersionRuntime{
  private async bootstrap(client:PoolClient,tenant:string,id:string){
   const existing=await client.query('SELECT 1 FROM md_page_layout_heads WHERE tenant_id=$1 AND page_id=$2 LIMIT 1',[tenant,id]);
   if(existing.rowCount)return;
+  // Desktop gets the design. The other layouts are only a first copy of it (desktop_seed): they
+  // hold no components of their own and show Desktop until someone saves them.
   await client.query(`INSERT INTO md_page_layout_versions
-    (tenant_id,page_id,variant,version,page_label,layout_mode,template,canvas_width,canvas_height)
+    (tenant_id,page_id,variant,version,page_label,layout_mode,template,canvas_width,canvas_height,
+     desktop_seed,inherits_desktop,desktop_base_version)
    SELECT d.tenant_id,d.page_id,v.variant,1,p.title,d.layout_mode,d.template,
     CASE v.variant WHEN 'Mobile' THEN 390 WHEN 'Tablet' THEN 1024 ELSE d.canvas_width END,
-    CASE v.variant WHEN 'Mobile' THEN 844 WHEN 'Tablet' THEN 768 ELSE d.canvas_height END
+    CASE v.variant WHEN 'Mobile' THEN 844 WHEN 'Tablet' THEN 768 ELSE d.canvas_height END,
+    v.variant<>'Desktop',v.variant<>'Desktop',CASE WHEN v.variant<>'Desktop' THEN 1 END
    FROM md_lightning_page_details d JOIN md_page_definitions p
     ON p.tenant_id=d.tenant_id AND p.id=d.page_id
    CROSS JOIN (VALUES ('Mobile'),('Desktop'),('Tablet'),('Custom')) v(variant)
    WHERE d.tenant_id=$1 AND d.page_id=$2 ON CONFLICT DO NOTHING`,[tenant,id]);
   await client.query(`INSERT INTO md_page_layout_version_nodes
    (tenant_id,page_id,variant,version,component_key,component_type,label,region,visible,sort_order)
-   SELECT n.tenant_id,n.page_id,v.variant,1,n.component_key,n.component_type,n.label,n.region,n.visible,n.sort_order
+   SELECT n.tenant_id,n.page_id,'Desktop',1,n.component_key,n.component_type,n.label,n.region,n.visible,n.sort_order
    FROM md_lightning_page_nodes n
-   CROSS JOIN (VALUES ('Mobile'),('Desktop'),('Tablet'),('Custom')) v(variant)
    WHERE n.tenant_id=$1 AND n.page_id=$2 ON CONFLICT DO NOTHING`,[tenant,id]);
-  await client.query(`INSERT INTO md_page_layout_version_properties
-   (tenant_id,page_id,variant,version,component_key,property_path,value_kind,value_text)
-   SELECT p.tenant_id,p.page_id,v.variant,1,p.component_key,p.property_path,p.value_kind,p.value_text
+  await client.query(`INSERT INTO md_page_property_names(property_path)
+   SELECT DISTINCT p.property_path FROM md_lightning_page_node_properties p
+   WHERE p.tenant_id=$1 AND p.page_id=$2
+    AND NOT EXISTS(SELECT 1 FROM md_page_property_names n WHERE n.property_path=p.property_path)
+   ORDER BY 1 ON CONFLICT(property_path) DO NOTHING`,[tenant,id]);
+  await client.query(`INSERT INTO md_page_layout_property_values(node_id,name_id,place,value_kind,value_text)
+   SELECT n.node_id,s.name_id,(row_number() OVER (PARTITION BY n.node_id ORDER BY p.ctid)-1)::smallint,${kindCode('p.value_kind')},p.value_text
    FROM md_lightning_page_node_properties p
-   CROSS JOIN (VALUES ('Mobile'),('Desktop'),('Tablet'),('Custom')) v(variant)
+   JOIN md_page_layout_version_nodes n ON n.tenant_id=p.tenant_id AND n.page_id=p.page_id AND n.variant='Desktop'
+    AND n.version=1 AND n.component_key=p.component_key
+   JOIN md_page_property_names s ON s.property_path=p.property_path
    WHERE p.tenant_id=$1 AND p.page_id=$2 ON CONFLICT DO NOTHING`,[tenant,id]);
   await client.query(`INSERT INTO md_page_layout_version_activation
    (tenant_id,page_id,variant,version,assignment_id,scope,app_api,profile_id,record_type_id,desktop,phone,tablet,custom,sort_order)
@@ -172,24 +183,33 @@ export class PageLayoutVersionRuntime{
   const [versionRows,nodeRows,properties,assignments]=await Promise.all([
    this.db.query<VersionRow>(`SELECT version,page_label,layout_mode,template,canvas_width,canvas_height,canvas_fill_color,
       custom_target_enabled,custom_target_min_width,custom_target_max_width,
-      inherits_desktop,canvas_fill_override,desktop_base_version
+      inherits_desktop,canvas_fill_override,desktop_base_version,desktop_seed
     FROM md_page_layout_versions WHERE tenant_id=$1 AND page_id=$2 AND variant=$3 AND version=$4`,[tenant,id,variant,version]),
    this.db.query<NodeRow>(`SELECT component_key,component_type,label,region,visible FROM md_page_layout_version_nodes
     WHERE tenant_id=$1 AND page_id=$2 AND variant=$3 AND version=$4 ORDER BY sort_order`,[tenant,id,variant,version]),
-   this.db.query<MetadataValueRow & {component_key:string}>(`SELECT component_key,property_path,value_kind,value_text FROM md_page_layout_version_properties
-    WHERE tenant_id=$1 AND page_id=$2 AND variant=$3 AND version=$4`,[tenant,id,variant,version]),
+   this.db.query<MetadataValueRow & {component_key:string}>(`SELECT n.component_key,s.property_path,p.value_kind::text AS value_kind,p.value_text
+    FROM md_page_layout_version_nodes n
+    JOIN md_page_layout_property_values p ON p.node_id=n.node_id
+    JOIN md_page_property_names s ON s.name_id=p.name_id
+    WHERE n.tenant_id=$1 AND n.page_id=$2 AND n.variant=$3 AND n.version=$4 ORDER BY p.node_id,p.place`,[tenant,id,variant,version]),
    this.db.query<{assignment_id:string;scope:string;app_api:string|null;profile_id:string|null;record_type_id:string|null;desktop:boolean;phone:boolean;tablet:boolean;custom:boolean}>(`SELECT assignment_id,scope,app_api,profile_id,record_type_id,desktop,phone,tablet,custom
     FROM md_page_layout_version_activation WHERE tenant_id=$1 AND page_id=$2 AND variant=$3 AND version=$4 ORDER BY sort_order`,[tenant,id,variant,version])
   ]);
   const row=versionRows.rows[0];if(!row)throw new Error('Page layout revision not found');
+  const settings=new Map<string,MetadataValueRow[]>();
+  for(const item of properties.rows){
+   const list=settings.get(item.component_key),value={...item,value_kind:PROPERTY_KINDS[item.value_kind]};
+   if(list)list.push(value);else settings.set(item.component_key,[value]);
+  }
   return {label:row.page_label,layoutMode:row.layout_mode,template:row.template??undefined,
    canvasWidth:row.canvas_width,canvasHeight:row.canvas_height,canvasFillColor:row.canvas_fill_color,
    customTargetEnabled:row.custom_target_enabled,
-   inheritsDesktop:row.inherits_desktop,canvasFillOverride:row.canvas_fill_override,
-   desktopBaseVersion:row.desktop_base_version,
+   // A first copy of Desktop is reported as it always was: a layout without a parent of its own.
+   inheritsDesktop:row.inherits_desktop&&!row.desktop_seed,canvasFillOverride:row.canvas_fill_override,
+   desktopBaseVersion:row.desktop_seed?null:row.desktop_base_version,
    customTargetMinWidth:row.custom_target_min_width,customTargetMaxWidth:row.custom_target_max_width,
    components:nodeRows.rows.map(n=>{
-    const data=decodeMetadataValues(properties.rows.filter(p=>p.component_key===n.component_key));
+    const data=decodeMetadataValues(settings.get(n.component_key)??[]);
     return {...(data.extra as Record<string,unknown>??{}),id:n.component_key,type:n.component_type,
      label:n.label,region:n.region,visible:n.visible,properties:data.props??{}};
    }),
@@ -198,6 +218,16 @@ export class PageLayoutVersionRuntime{
     formFactors:[...(a.desktop?['Desktop']:[]),...(a.phone?['Phone']:[]),...(a.tablet?['Tablet']:[]),...(a.custom?['Custom']:[])]
    }))
   };
+ }
+ /** The Desktop version a first copy (desktop_seed) stands for; null for any other version.
+  * Should that Desktop version be gone, the one that is live now (else its draft). */
+ private async seedOf(tenant:string,id:string,variant:PageLayoutVariant,version:number):Promise<number|null>{
+  if(variant==='Desktop'||version!==1)return null;
+  return (await this.db.query<{base:number}>(`SELECT COALESCE(d.version,h.published_version,h.draft_version) AS base
+   FROM md_page_layout_versions v
+   LEFT JOIN md_page_layout_versions d ON d.tenant_id=v.tenant_id AND d.page_id=v.page_id AND d.variant='Desktop' AND d.version=v.desktop_base_version
+   LEFT JOIN md_page_layout_heads h ON h.tenant_id=v.tenant_id AND h.page_id=v.page_id AND h.variant='Desktop'
+   WHERE v.tenant_id=$1 AND v.page_id=$2 AND v.variant=$3 AND v.version=1 AND v.desktop_seed`,[tenant,id,variant])).rows[0]?.base??null;
  }
  async load(tenant:string,name:string,variant:PageLayoutVariant,view:'draft'|'published',base:PageSnapshot){
   const found=await this.db.query<{id:string}>(`SELECT id FROM md_page_definitions WHERE tenant_id=$1 AND api_name=$2 AND enabled=true`,[tenant,name]);
@@ -234,12 +264,12 @@ export class PageLayoutVersionRuntime{
    };
    // Legacy initial copies inherit when still untouched; authored legacy
    // versions remain intact until a user explicitly saves device overrides.
-   let untouchedSeed=!layout;
+   let untouchedSeed=!layout||(revision===1&&await this.seedOf(tenant,id,variant,1)!==null);
    // A page may have no Desktop version 1: its device layout is then its own design.
-   if(layout&&!layout.inheritsDesktop&&revision===1&&(await this.db.query(`SELECT 1 FROM md_page_layout_versions
+   if(layout&&!untouchedSeed&&!layout.inheritsDesktop&&revision===1&&(await this.db.query(`SELECT 1 FROM md_page_layout_versions
      WHERE tenant_id=$1 AND page_id=$2 AND variant='Desktop' AND version=1`,[tenant,id])).rowCount){
     const initialParent=await this.snapshot(tenant,id,'Desktop',1);
-    untouchedSeed=JSON.stringify(layout.components)===JSON.stringify(initialParent.components)
+    untouchedSeed=isDeepStrictEqual(layout.components,initialParent.components)
      &&layout.canvasFillColor===initialParent.canvasFillColor
      &&layout.layoutMode===initialParent.layoutMode&&layout.template===initialParent.template;
    }
@@ -261,7 +291,9 @@ export class PageLayoutVersionRuntime{
   const id=found.rows[0]?.id;if(!id)throw new Error('Page not found');
   const snapshot=await this.snapshot(tenant,id,variant,version);
   let historical:Omit<typeof snapshot,'components'> & {components:Array<Record<string,unknown>>}=snapshot;
-  if(variant!=='Desktop'&&snapshot.inheritsDesktop&&snapshot.desktopBaseVersion){
+  const seed=await this.seedOf(tenant,id,variant,version);
+  if(seed)historical={...snapshot,components:(await this.snapshot(tenant,id,'Desktop',seed)).components};
+  else if(variant!=='Desktop'&&snapshot.inheritsDesktop&&snapshot.desktopBaseVersion){
    const desktop=await this.snapshot(tenant,id,'Desktop',snapshot.desktopBaseVersion);
    historical={...snapshot,components:applyDeviceComponentOverrides(
     desktop.components as InheritedComponent[],snapshot.components as InheritedComponent[]),
@@ -323,9 +355,8 @@ export class PageLayoutVersionRuntime{
       variant!=='Desktop',variant!=='Desktop'&&Boolean(desktop)&&
        (page.canvasFillColor??'#ffffff')!==(desktop?.canvasFillColor??'#ffffff'),
        variant==='Desktop'?null:parentRevision]);
-   await insertPageNodes(client,{nodes:'md_page_layout_version_nodes',properties:'md_page_layout_version_properties',
-    key:[['tenant_id','uuid',tenant],['page_id','uuid',found.id],['variant','text',variant],['version','integer',version]]},
-    nodes as unknown as Parameters<typeof insertPageNodes>[2]);
+   await insertPageVersionNodes(client,{tenant,page:found.id,variant,version},
+    nodes as unknown as Parameters<typeof insertPageVersionNodes>[2]);
    for(const [index,a] of (page.activationAssignments??[]).entries())await client.query(`INSERT INTO md_page_layout_version_activation
     (tenant_id,page_id,variant,version,assignment_id,scope,app_api,profile_id,record_type_id,desktop,phone,tablet,custom,sort_order)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
@@ -337,6 +368,7 @@ export class PageLayoutVersionRuntime{
    if(actor)await client.query(`INSERT INTO md_page_layout_audit
       (tenant_id,page_id,actor_user_id,variant,version,operation)
       VALUES($1,$2,$3,$4,$5,'SaveDraft')`,[tenant,found.id,actor,variant,version]);
+   await prunePageVersions(client,tenant,found.id);
   });
  }
  async publish(tenant:string,name:string,variant:PageLayoutVariant,expected?:number,actor?:string){

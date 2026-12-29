@@ -3,11 +3,11 @@ import {deleteAppVersion,listAppVersions,publishAppVersion,type AppVersion} from
 import PageInventoryImportDialog from '../../builders/PageBuilder/PageInventoryImportDialog';
 import './AppVersions.css';
 
-/** Versions of one app: every Save is a version of the whole app (the last 10 are kept, and always
- * the live one). Green = Live. Red = has broken links (cannot be published).
+/** Versions of one app: every Save is a version of the whole app (the last 7 are kept, and always
+ * the first one, the live one and the running GO app's). Green = Live. Red = has broken links (cannot be published).
  * - Restore: puts that version back in the builder as the draft (deleted pages come back). Not live.
  * - Publish: makes that version live (only when it has no broken links).
- * - Delete: removes a version; the live one cannot be deleted. */
+ * - Delete: removes a version; the live one and the running GO app's cannot be deleted. */
 export default function AppVersions({appApiName,request,onRestore,pageLabel}:{
  appApiName:string;request:<T>(path:string,init?:RequestInit)=>Promise<T>;
  /** Given (App Studio builder): show Restore; it returns false when it did not restore. */
@@ -40,7 +40,7 @@ export default function AppVersions({appApiName,request,onRestore,pageLabel}:{
  if(versions===null)return <p className="permission-help" role="status">Loading versions…</p>;
  const live=versions.find(item=>item.published);
  return <div className="app-versions">
-  <p className="permission-help">Every Save is a version of the whole app. The last 10 are kept, and always the live one.
+  <p className="permission-help">Every Save is a version of the whole app. The last 7 are kept, and always the first one, the live one and the one the running GO app was made from.
    {live?' Users see version '+live.version+'.':' No version is live yet: users see what each page last published.'}</p>
   <div className="app-versions-upload">
    <button type="button" className="btn btn-small" disabled={busy>0} onClick={()=>{setNotice('');setUploading(true);}}

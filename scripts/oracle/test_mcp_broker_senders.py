@@ -24,6 +24,9 @@ class FakeOci:
         ok = lambda data: subprocess.CompletedProcess(argv, 0, json.dumps({"data": data}) if data else "", "")
         bad = lambda text: subprocess.CompletedProcess(argv, 1, "", text)
         kind = tuple(argv[2:4])
+        if kind == ("sender", "list") and "--domain" in argv:
+            return ok([{"id": s, "email-address": s, "lifecycle-state": "ACTIVE"}
+                       for s in self.senders if s.endswith("@" + opt("--domain"))])
         if kind == ("sender", "list"):
             return ok([{"id": s, "email-address": s, "lifecycle-state": "ACTIVE"}
                        for s in self.senders if s == opt("--email-address")])
@@ -59,27 +62,30 @@ class Senders(unittest.TestCase):
             self.addCleanup(patch.stop)
         return fake
 
-    def test_domain_approval_uses_no_further_slots(self):
-        fake = self.use(senders=["@a.co.uk"], limit=1)
-        broker.approve_sender("one@a.co.uk")
-        broker.approve_sender("two@a.co.uk")
-        self.assertEqual(fake.created, [])
+    def test_unlimited_domain_uses_one_slot(self):
+        fake = self.use(dkim=["unesolutions.co.uk"], limit=1)
+        for name in ("one", "two", "three"):
+            broker.approve_sender(name + "@unesolutions.co.uk")
+        self.assertEqual(fake.created, ["@unesolutions.co.uk"])
 
-    def test_any_domain_with_dkim_is_approved_once(self):
-        fake = self.use(dkim=["a.co.uk", "b.com"])
-        for address in ("one@a.co.uk", "two@a.co.uk", "one@b.com"):
-            broker.approve_sender(address)
-        self.assertEqual(fake.created, ["@a.co.uk", "@b.com"])
-
-    def test_without_dkim_or_permission_falls_back_to_address(self):
+    def test_unlimited_domain_without_dkim_or_permission_uses_the_address(self):
         for kwargs in ({}, {"domain_denied": True}):
             fake = self.use(**kwargs)
-            broker.approve_sender("one@a.co.uk")
-            self.assertEqual(fake.created, ["one@a.co.uk"])
+            broker.approve_sender("one@unesolutions.co.uk")
+            self.assertEqual(fake.created, ["one@unesolutions.co.uk"])
 
-    def test_existing_address_is_idempotent_and_limit_fails_closed(self):
-        self.use(senders=["one@a.co.uk"], limit=1)
-        broker.approve_sender("one@a.co.uk")
+    def test_every_other_domain_has_two_senders_even_with_dkim(self):
+        fake = self.use(dkim=["a.co.uk"], senders=["x@b.co.uk"])
+        for address in ("one@a.co.uk", "two@a.co.uk", "one@a.co.uk"):
+            broker.approve_sender(address)
+        with self.assertRaises(broker.SenderLimit):
+            broker.approve_sender("three@a.co.uk")
+        broker.release_sender("one@a.co.uk")
+        broker.approve_sender("three@a.co.uk")
+        self.assertEqual(fake.created, ["one@a.co.uk", "two@a.co.uk", "three@a.co.uk"])
+
+    def test_account_limit_fails_closed(self):
+        self.use(senders=["one@b.com"], limit=1)
         with self.assertRaises(RuntimeError):
             broker.approve_sender("two@a.co.uk")
 

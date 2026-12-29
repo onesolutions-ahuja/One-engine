@@ -35,6 +35,7 @@ export function broker(action:Operation,address?:string,password?:string,more:{t
    if(!data.includes('\n'))return;
    try{
     const result=JSON.parse(data.split('\n')[0]) as {error?:string;output?:string};
+    if(result.error==='SENDER_LIMIT'){fail(new Conflict('This domain already has 2 sending addresses, which is the most allowed. Remove one first.'));return;}
     if(result.error){fail(new Error('Mail server administration unavailable'));return;}
     settled=true;conn.end();resolve(result.output??'');
    }catch{fail(new Error('Invalid mail administration response'));}

@@ -17,3 +17,11 @@ test -s "$backup"
 pg_restore --list "$backup" >/dev/null
 chmod 600 "$backup"
 echo "Verified SQL backup saved in restricted /var/backups/metadrive/postgresql (contents not logged)."
+# Only after the new backup is verified: keep the newest ones so the disk cannot fill up.
+# Names hold a UTC time at the end; other files in the folder are never touched.
+keep="${METADRIVE_SQL_BACKUPS_KEPT:-7}"
+[[ "$keep" =~ ^[1-9][0-9]*$ ]] || keep=7
+find "$backup_root" -maxdepth 1 -type f -name 'pre-release-*.dump' -printf '%T@ %p\n' |
+  sort -rn | tail -n "+$((keep + 1))" | cut -d' ' -f2- |
+  while IFS= read -r old; do rm -f -- "$old"; done
+echo "Newest $keep SQL backups kept."

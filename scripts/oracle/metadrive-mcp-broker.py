@@ -4,6 +4,7 @@
 No shell or caller-selected paths. This process executes as root only for the
 lifetime of a single Unix socket connection. The API remains NoNewPrivileges=yes.
 """
+import fcntl
 import json
 import subprocess
 import sys
@@ -16,6 +17,12 @@ ALLOWED = {"status", "logs", "restart", "activate_release", "deploy_latest", "de
            "domain_dkim", "domain_dkim_create"}
 SERVICES = {"api", "worker"}
 MAX_INPUT = 4096
+# The owner's rule: only these domains have unlimited senders; every other domain has at most two.
+UNLIMITED_SENDER_DOMAINS = {"unesolutions.co.uk"}
+MAX_SENDERS_PER_DOMAIN = 2
+
+class SenderLimit(Exception):
+    pass
 
 def run(argv, timeout=12):
     p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False,
@@ -65,6 +72,11 @@ class OciEmail:
                            "--email-address", address, "--all")
         return [x for x in found if x.get("email-address") == address]
 
+    def domain_senders(self, domain):
+        found = self.items("sender", "list", "--compartment-id", self.compartment, "--domain", domain, "--all")
+        return {x["email-address"] for x in found if x.get("email-address", "").endswith("@" + domain)
+                and x.get("lifecycle-state") not in {"DELETING", "DELETED"}}
+
     def create(self, address):
         result = self.call("sender", "create", "--compartment-id", self.compartment,
                            "--email-address", address, "--wait-for-state", "ACTIVE")
@@ -77,22 +89,34 @@ class OciEmail:
                    for d in domains if d.get("name") == domain and d.get("lifecycle-state") == "ACTIVE")
 
 def approve_sender(address):
-    """Prefer one '@domain' approval, which covers every address on that domain.
+    """Unlimited domains: one '@domain' approval covers every address, once DKIM is active.
 
-    OCI only honours it once DKIM is active for the domain; until then approve
-    the single address, so domains without DKIM keep working as before.
+    Every other domain: single addresses only, at most MAX_SENDERS_PER_DOMAIN.
     """
     oci = OciEmail(50)
     domain = address.split("@", 1)[1]
-    try:
-        if any(x.get("lifecycle-state") == "ACTIVE" for x in oci.senders("@" + domain)):
+    if domain in UNLIMITED_SENDER_DOMAINS:
+        try:
+            if any(x.get("lifecycle-state") == "ACTIVE" for x in oci.senders("@" + domain)):
+                return "APPROVED"
+            if oci.dkim_active(domain) and oci.create("@" + domain):
+                return "APPROVED"
+        except (RuntimeError, ValueError, KeyError):
+            pass  # e.g. no permission to read email domains
+        if not oci.create(address):
+            raise RuntimeError("OCI approved sender creation failed")
+        return "APPROVED"
+    # One at a time, so two requests together cannot both take the last place.
+    # The service may not write files (ProtectSystem=strict): this program itself is the lock.
+    with open(__file__, "rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        used = oci.domain_senders(domain)
+        if address in used:
             return "APPROVED"
-        if oci.dkim_active(domain) and oci.create("@" + domain):
-            return "APPROVED"
-    except (RuntimeError, ValueError, KeyError):
-        pass  # e.g. no permission to read email domains
-    if not oci.create(address):
-        raise RuntimeError("OCI approved sender creation failed")
+        if len(used) >= MAX_SENDERS_PER_DOMAIN:
+            raise SenderLimit()
+        if not oci.create(address):
+            raise RuntimeError("OCI approved sender creation failed")
     return "APPROVED"
 
 def release_sender(address):
@@ -289,6 +313,10 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except SenderLimit:
+        sys.stdout.write('{"error":"SENDER_LIMIT"}\n')
+        sys.stdout.flush()
+        sys.exit(1)
     except Exception:
         # Fail closed; no sensitive subprocess stderr leaks to caller.
         sys.stdout.write('{"error":"Broker operation failed"}\n')

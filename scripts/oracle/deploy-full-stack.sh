@@ -167,4 +167,13 @@ refresh_tool "$SOURCE/scripts/oracle/metadrive-mcp-operations" /usr/local/sbin/m
 refresh_tool "$SOURCE/scripts/oracle/metadrive-oci-deploy-latest" /usr/local/libexec/metadrive-oci-deploy-latest "Deploy runner"
 # Run by hand only: sudo metadrive-remove-tenants <slug> ... (asks first, takes a backup).
 refresh_tool "$SOURCE/scripts/oracle/remove-tenants.sh" /usr/local/sbin/metadrive-remove-tenants "Tenant removal tool"
+# The mail and deploy broker (Python): a new one starts with the next connection.
+broker=/usr/local/libexec/metadrive-mcp-broker.py
+if [[ -f "$broker" ]] && python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$SOURCE/scripts/oracle/metadrive-mcp-broker.py" &&
+  install -o root -g root -m 0755 "$SOURCE/scripts/oracle/metadrive-mcp-broker.py" "$broker.new" && mv -f "$broker.new" "$broker"; then
+  echo "Operations broker updated from $SHA"
+else
+  rm -f "$broker.new"
+  echo "Operations broker not updated (deploy itself succeeded)" >&2
+fi
 # Keep backup_dir and previous releases for audited recovery.

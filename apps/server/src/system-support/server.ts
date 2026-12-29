@@ -28,7 +28,7 @@ import {loadFlowCapabilityCatalog} from '../system-files/flow-capability-catalog
 import {finishFlowOrchestrationDecision} from '../system-files/flow-orchestration-runtime.js';
 import {seedConnectorAppCatalog} from '../app-seeders/connector-apps.js';
 import {backfillAppAssets} from './app-package-assets.js';
-import {deleteRemovedTenantApps} from '../app-seeders/removed-tenant-apps.js';
+import {clearOldMainAccount,deleteRemovedTenantApps} from '../app-seeders/removed-tenant-apps.js';
 import {retireRemovedApps,deleteRetiredChatterMetadata} from '../app-seeders/retired-apps.js';
 import {migrateSmartRendererKeys} from '../app-seeders/smart-components.js';
 import {seedMailAdminPermissions} from '../app-seeders/mail-admin-permissions.js';
@@ -3845,6 +3845,8 @@ export async function startSystemServer() {
     await deleteRemovedTenantApps(db).then(({removed,kept})=>{
       if(removed.length||kept.length)console.log('Removed tenant apps:',removed.join(', ')||'none','- kept:',kept.join(', ')||'none');
     }).catch(error=>console.error('Tenant apps not removed',error));
+    await clearOldMainAccount(db).then(done=>{if(done)console.log('Main account cleared:',JSON.stringify(done));})
+      .catch(error=>console.error('Main account not cleared',error));
     const removedApps=await deleteRetiredChatterMetadata(db);
     console.info('Removed app/page/component metadata:',removedApps);
     console.info('Smart renderer keys upgraded:',await migrateSmartRendererKeys(db));

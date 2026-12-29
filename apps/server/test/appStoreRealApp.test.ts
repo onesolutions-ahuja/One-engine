@@ -23,7 +23,7 @@ test('the real till app is published, installed, updated and published to GO (Po
  const {addFieldsInOrder}=await import('../src/system-support/app-required-fields.js');
  const {applySystemMigrations}=await import('../src/system-support/system-migrations.js');
  const {TenantProvisioning}=await import('../src/system-files/tenant-provisioning.js');
- const {deleteRemovedTenantApps}=await import('../src/app-seeders/removed-tenant-apps.js');
+ const {clearOldMainAccount,deleteRemovedTenantApps}=await import('../src/app-seeders/removed-tenant-apps.js');
  const {backfillAppAssets}=await import('../src/system-support/app-package-assets.js');
  const {ASSETS_BY_ID_QUERY}=await import('../src/go-converter/sql-input/queries.mjs') as unknown as {ASSETS_BY_ID_QUERY:string};
  const {createSystemServer}=await import('../src/system-support/server.js');
@@ -232,6 +232,24 @@ test('the real till app is published, installed, updated and published to GO (Po
   assert.deepEqual(await deleteRemovedTenantApps(db,[key('Spare'),source]),{removed:['Spare'],kept:['smarttill']});
   assert.deepEqual(await counts(),had);
   assert.equal((await db.query('SELECT 1 FROM md_apps WHERE id=$1',[spare])).rowCount,0);
+  assert.deepEqual((await ok(maker,'GET','/metadata/apps')).apps.map((row:Body)=>row.apiName),['smarttill']);
+  // The main account's old apps and pages: gone for good, except a page the kept app has or names.
+  const oldApp=(await db.query<{id:string}>("INSERT INTO md_apps(api_name,label,enabled,tenant_owner_id) VALUES($1,'Old',true,$2) RETURNING id",[key('OldKiosk'),makerId])).rows[0].id;
+  await db.query("INSERT INTO md_tenant_app_metadata(tenant_id,app_id,api_name,label) VALUES($1,$2,'oldkiosk','Old')",[makerId,oldApp]);
+  for(const apiName of ['old_welcome','old_named','old_menu']){
+   await ok(maker,'PUT','/metadata/pages/'+apiName,{apiName,label:apiName,targetObject:'',pageType:'App Page',recordMode:'View',layoutMode:'free-canvas',template:'main-sidebar',
+    canvasWidth:800,canvasHeight:600,canvasFillColor:'#ffffff',status:'Active',devices:['Desktop'],activationAssignments:[],
+    components:[{id:'t1',type:'Text',label:'Text',region:'main',visible:true,position:{x:0,y:0,width:10,height:10},properties:{}}]});
+   await ok(maker,'POST','/metadata/pages/'+apiName+'/layouts/Desktop/publish',{}).catch(()=>undefined);
+  }
+  await db.query(`UPDATE md_page_layout_version_properties v SET value_text='OPENPAGE(old_named)' WHERE ctid=(SELECT v.ctid FROM md_page_layout_version_properties v
+   JOIN md_page_definitions p ON p.tenant_id=v.tenant_id AND p.id=v.page_id JOIN md_page_layout_heads h ON h.tenant_id=v.tenant_id AND h.page_id=v.page_id AND h.variant=v.variant AND h.published_version=v.version
+   WHERE v.tenant_id=$1 AND p.api_name='smart_till_billing_mp' AND v.value_kind='string' LIMIT 1)`,[makerId]);
+  const whole=await counts(),list={tenant:'maker',apps:['oldkiosk','smarttill'],pages:['old_welcome','old_named','old_menu','smart_till_billing_mp','not_there']};
+  const cleared=await clearOldMainAccount(db,list,'smarttill');
+  assert.deepEqual([cleared?.apps,cleared?.pages.sort(),cleared?.kept.sort()],[['oldkiosk'],['old_menu','old_welcome'],['old_named','smart_till_billing_mp']]);
+  assert.deepEqual(await counts(),{...whole,p:String(Number(whole.p)-2)});
+  assert.equal(await clearOldMainAccount(db,list,'smarttill'),null);
   assert.deepEqual((await ok(maker,'GET','/metadata/apps')).apps.map((row:Body)=>row.apiName),['smarttill']);
   // The TS app is made when a tenant publishes it itself in App Studio.
   const live=(await ok(shopB,'GET','/metadata/apps/smarttill/versions')).versions.find((row:Body)=>row.published);

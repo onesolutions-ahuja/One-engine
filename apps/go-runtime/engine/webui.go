@@ -991,6 +991,10 @@ func (server *Server) saveFile(request *http.Request, session Session) (any, err
 		if err != nil {
 			return nil, uiInvalid("Invalid image content for its declared format")
 		}
+		if err := checkPicture(body.ContentType, content); err != nil {
+			return nil, err
+		}
+		content = shrinkPicture(body.ContentType, content)
 		id, err := server.core.storeMediaAs(ctx, session, "", name, body.ContentType, content)
 		if err != nil {
 			return nil, err

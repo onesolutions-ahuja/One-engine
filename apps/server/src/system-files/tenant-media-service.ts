@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import type {RbacEngine} from './rbac-engine.js';
 import type {SqlPersistence} from './sql-persistence.js';
+import {shrinkPicture} from '../system-support/media-shrink.js';
 import {validateTenantImage} from './record-file-service.js';
 import {loadNativeFields,readNativeValueRows} from './native-object-query.js';
 
@@ -44,7 +45,7 @@ export class TenantMediaService {
       throw new Error('Invalid media asset upload');
     const name=input.name.replace(/[\\/\u0000-\u001f\u007f]/g,'_').trim().slice(0,255);
     if(!name)throw new Error('Invalid media asset name');
-    const content=fileContent(input.contentType,input.contentBase64);
+    const content=await shrinkPicture(input.contentType,fileContent(input.contentType,input.contentBase64));
     const checksum=createHash('sha256').update(content).digest('hex');
     const result=await this.db.transaction(async client=>{
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',

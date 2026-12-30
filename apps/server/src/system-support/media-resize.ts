@@ -12,7 +12,7 @@ export function mediaWidthStep(requested:unknown):number|undefined{
 }
 export type MediaImage={contentType:string;content:Buffer};
 type SharpFactory=(input:Buffer,options?:Record<string,unknown>)=>{
-  rotate():any;metadata():Promise<{width?:number;height?:number;orientation?:number}>;
+  rotate():any;timeout(options:{seconds:number}):any;metadata():Promise<{width?:number;height?:number;orientation?:number}>;
 };
 let sharpLoad:Promise<SharpFactory|null>|null=null;
 let warned=false;
@@ -20,7 +20,7 @@ const warnOnce=(message:string,error?:unknown)=>{
   if(warned)return;warned=true;
   console.warn('[media-resize] '+message+'; serving original images',error instanceof Error?error.message:error??'');
 };
-function loadSharp():Promise<SharpFactory|null>{
+export function loadSharp():Promise<SharpFactory|null>{
   sharpLoad??=import('sharp' as string).then(mod=>(mod.default??mod) as SharpFactory)
     .catch(error=>{warnOnce('sharp is not available',error);return null;});
   return sharpLoad;

@@ -10,6 +10,8 @@ export type ConnectorApp = {
   Id: string;
   Name: string;
   AppKey__c: string;
+  /** The listing of a published app: its TS or its GO version. */
+  Edition__c?: 'TS' | 'GO';
   Description__c?: string;
   Category__c?: string;
   AppType__c?: 'Application' | 'ConnectorApp';

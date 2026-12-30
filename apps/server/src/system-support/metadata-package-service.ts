@@ -44,7 +44,10 @@ export type InstallOptions={credentialAliases?:Readonly<Record<string,string>>;
  /** Pages the company made its own: an update leaves them exactly as they are. */
  keepPages?:ReadonlySet<string>;
  /** Objects and fields the app uses beyond those it packages: created with them, never owned by the package. */
- alsoRequired?:readonly RequiredObject[]};
+ alsoRequired?:readonly RequiredObject[];
+ /** The app's other store listing is installed too: nothing only the other one uses is switched off, and a
+  * lower version number is fine. What a higher number already brought is then left as it is. */
+ alongside?:boolean};
 const credentialAlias=(options:InstallOptions,name:string)=>
  options.credentialAliases&&Object.hasOwn(options.credentialAliases,name)?options.credentialAliases[name]:name;
 export type MetadataPackage={
@@ -306,11 +309,14 @@ export class MetadataPackageService{
  /** Pages built only in a device layout (for example Phone-first apps) keep an
   * empty Desktop base. Export each published non-Desktop layout that differs from
   * Desktop so installing the package recreates what users actually see. */
- private async deviceLayouts(tenant:string,name:string,desktop:Record<string,unknown>){
+ private async deviceLayouts(tenant:string,name:string,desktop:Record<string,unknown>,versions?:ReadonlyMap<string,number>){
+  const saved=[...versions?.keys()??[]].some(key=>key.startsWith(name+'/'));
   const layouts:Array<Record<string,unknown>>=[];
   for(const variant of DEVICE_LAYOUT_VARIANTS){
-   const loaded=await this.pages.load(tenant,name,variant).catch(()=>null);
-   const page=loaded?.page as Record<string,unknown>|undefined;
+   const version=versions?.get(name+'/'+variant);
+   if(saved&&!version)continue;
+   const page=(version?await this.pages.version(tenant,name,variant,version)
+    :(await this.pages.load(tenant,name,variant).catch(()=>null))?.page) as Record<string,unknown>|undefined;
    if(!page||!Array.isArray(page.components)||!page.components.length
     ||JSON.stringify(page.components)===JSON.stringify(desktop.components))continue;
    const {id:_id,revision:_revision,updatedAt:_updatedAt,draftRevision:_draft,publishedRevision:_published,
@@ -431,7 +437,10 @@ export class MetadataPackageService{
   * publishing, where the app's navigation and home pages place the pages instead.
   */
  async export(tenant:string,user:string,input:unknown,
-  options:{portablePages?:boolean}={}):Promise<MetadataPackage>{
+  options:{portablePages?:boolean;
+   /** Take these saved layout versions ('page/Variant') instead of the published ones. A page named here has
+    * only the layouts named here. */
+   pageVersions?:ReadonlyMap<string,number>}={}):Promise<MetadataPackage>{
   await this.readGrants(tenant,user);
   if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid package export request');
   const p=input as Record<string,unknown>;
@@ -476,14 +485,17 @@ export class MetadataPackageService{
      fields:definitionFields(object)};
    }),
    pages:await Promise.all(pageNames.map(async name=>{
-    let page=pageProjection(pageMap.get(name)!);
+    const desktopVersion=options.pageVersions?.get(name+'/Desktop');
+    const {readonlyVersion:_readonly,...source}={...pageMap.get(name)!,
+     ...(desktopVersion?await this.pages.version(tenant,name,'Desktop',desktopVersion):{})} as MetadataPage&{readonlyVersion?:number};
+    let page=pageProjection(source as MetadataPage);
     if(options.portablePages){
      const {activationAssignments:_assignments,...rest}=page as Record<string,unknown>;
      page={...rest,activationAssignments:[],
       ...(rest.status==='Active'&&!['App Page','In-Screen Page','Print Template'].includes(String(rest.pageType))
        ?{status:'Draft'}:{})} as unknown as typeof page;
     }
-    const layouts=await this.deviceLayouts(tenant,name,page);
+    const layouts=await this.deviceLayouts(tenant,name,page,options.pageVersions);
     return layouts.length?{...page,layouts}:page;
    })),
    components:componentNames.map(name=>{
@@ -630,9 +642,10 @@ export class MetadataPackageService{
   if(receiptRow){
    if(receiptRow.package_type!==pkg.package.type)
     conflicts.push({type:'package',apiName:pkg.package.apiName,reason:'Package type cannot change after installation'});
-   else if(pkg.package.version<receiptRow.version)
+   else if(options.alongside&&receiptRow.active)operation='upgrade';
+   else if(!options.alongside&&pkg.package.version<receiptRow.version)
     conflicts.push({type:'package',apiName:pkg.package.apiName,reason:'Package version is older than the installed version'});
-   else if(pkg.package.version===receiptRow.version&&pkg.digest!==receiptRow.digest&&receiptRow.active)
+   else if(!options.alongside&&pkg.package.version===receiptRow.version&&pkg.digest!==receiptRow.digest&&receiptRow.active)
     conflicts.push({type:'package',apiName:pkg.package.apiName,reason:'A package version cannot be replaced with different content'});
    else if(!receiptRow.active)operation='reinstall';
    else if(pkg.package.version>receiptRow.version)operation='upgrade';
@@ -649,7 +662,7 @@ export class MetadataPackageService{
     reused.push({type,apiName:api});
     return;
    }
-   if(owned.component_state==='Retained'&&operation!=='reinstall'){
+   if(owned.component_state==='Retained'&&operation!=='reinstall'&&!options.alongside){
     conflicts.push({type,apiName:api,reason:'A retained component cannot be reactivated automatically'});
     return;
    }
@@ -783,8 +796,10 @@ export class MetadataPackageService{
     SELECT version,digest,package_type,active FROM md_metadata_package_installations
     WHERE tenant_id=$1 AND package_api=$2 FOR UPDATE`,[tenant,pkg.package.apiName]);
    const installed=existingReceipt.rows[0];
-   if(installed&&(installed.package_type!==pkg.package.type||pkg.package.version<installed.version
-     ||installed.active&&pkg.package.version===installed.version&&installed.digest!==pkg.digest))
+   // Older than what is here (the other listing was newer): it only adds what is missing.
+   const older=Boolean(options.alongside&&installed?.active&&pkg.package.version<installed.version);
+   if(installed&&(installed.package_type!==pkg.package.type||!options.alongside&&(pkg.package.version<installed.version
+     ||installed.active&&pkg.package.version===installed.version&&installed.digest!==pkg.digest)))
     throw Error('Package installation changed while applying the update');
    const previous=await this.tracked(tenant,pkg.package.apiName,client);
    const previousKeys=new Set(previous.map(item=>JSON.stringify([item.component_type,item.component_api])));
@@ -855,6 +870,7 @@ export class MetadataPackageService{
     typeof field.globalValueSetApiName==='string'&&!valueSets.has(field.globalValueSetApiName)
      ?{object,field:{...field,globalValueSetApiName:undefined}}:{object,field}));
    for(const config of pkg.contents.objectConfigurations??[]){
+     if(older&&previousKeys.has(JSON.stringify(['object-config',config.apiName])))continue;
      if(preview.preservedCustomizations.some(item=>item.type==='object-config'&&item.apiName===config.apiName)
       ||isReused('object-config',config.apiName))
       continue;
@@ -896,6 +912,7 @@ export class MetadataPackageService{
      },currentRevision,user);
     }
     for(const flow of pkg.contents.flows??[]){
+     if(older&&currentFlows.has(flow.apiName))continue;
      if(preview.preservedCustomizations.some(item=>item.type==='flow'&&item.apiName===flow.apiName)
       ||isReused('flow',flow.apiName))continue;
      if(!flowRuntime)throw Error('Flow metadata packaging is unavailable');
@@ -933,7 +950,7 @@ export class MetadataPackageService{
    const pageMap=new Map(currentPages.map(item=>[item.apiName,item]));
    for(const page of pkg.contents.pages){
     const existing=pageMap.get(page.apiName);
-    if(existing&&(isReused('page',page.apiName)||options.keepPages?.has(page.apiName)))continue;
+    if(existing&&(older||isReused('page',page.apiName)||options.keepPages?.has(page.apiName)))continue;
     if(existing&&!oldPageNames.has(page.apiName))throw Error('Package page is not owned by this package: '+page.apiName);
     if(existing&&preview.preservedCustomizations.some(item=>item.type==='page'&&item.apiName===page.apiName))continue;
     const {layouts,...base}=page as MetadataPage&{layouts?:Array<Record<string,unknown>>};
@@ -952,7 +969,7 @@ export class MetadataPackageService{
    }
    const oldComponentNames=new Set(previous.filter(item=>item.component_type==='component').map(item=>item.component_api));
    for(const component of pkg.contents.components){
-    if(isReused('component',component.apiName))continue;
+    if(isReused('component',component.apiName)||older&&componentNames.has(component.apiName))continue;
     const exists=componentNames.has(component.apiName)||oldComponentNames.has(component.apiName);
     if(exists&&!oldComponentNames.has(component.apiName))throw Error('Package component is not owned by this package: '+component.apiName);
     if(preview.preservedCustomizations.some(item=>item.type==='component'&&item.apiName===component.apiName))continue;
@@ -975,7 +992,7 @@ export class MetadataPackageService{
     ...(pkg.contents.objectConfigurations??[]).map(item=>JSON.stringify(['object-config',item.apiName])),
     ...(pkg.contents.permissionSets??[]).map(item=>JSON.stringify(['permission-set',item.apiName]))
    ]);
-   for(const item of previous)if(item.component_state==='Active'
+   for(const item of previous)if(!options.alongside&&item.component_state==='Active'
      &&!newKeys.has(JSON.stringify([item.component_type,item.component_api]))){
     if(item.component_type==='object'){
      await client.query(`UPDATE md_metadata_package_components SET component_state='Retained'
@@ -1021,7 +1038,10 @@ export class MetadataPackageService{
     (tenant_id,package_api,label,package_type,version,digest,active,installed_by)
     VALUES($1,$2,$3,$4,$5,$6,true,$7)
     ON CONFLICT(tenant_id,package_api) DO UPDATE SET label=EXCLUDED.label,
-     version=EXCLUDED.version,digest=EXCLUDED.digest,active=true,installed_by=EXCLUDED.installed_by,updated_at=now()`,
+     digest=CASE WHEN EXCLUDED.version>=md_metadata_package_installations.version OR NOT md_metadata_package_installations.active
+      THEN EXCLUDED.digest ELSE md_metadata_package_installations.digest END,
+     version=CASE WHEN md_metadata_package_installations.active THEN GREATEST(md_metadata_package_installations.version,EXCLUDED.version)
+      ELSE EXCLUDED.version END,active=true,installed_by=EXCLUDED.installed_by,updated_at=now()`,
     [tenant,pkg.package.apiName,pkg.package.label,pkg.package.type,pkg.package.version,pkg.digest,user]);
    await client.query(`INSERT INTO md_metadata_package_versions(tenant_id,package_api,version,digest,installed_by)
     VALUES($1,$2,$3,$4,$5) ON CONFLICT(tenant_id,package_api,version) DO NOTHING`,
@@ -1037,6 +1057,7 @@ export class MetadataPackageService{
       digestOf(permissionSetProjection(item))])
     ] as Array<['object'|'page'|'component'|'flow'|'object-config'|'permission-set',string,string]>){
     if(isReused(type,api))continue;
+    if(older&&previous.some(item=>item.component_type===type&&item.component_api===api&&item.component_state==='Active'))continue;
     if(previousKeys.has(JSON.stringify([type,api]))){
      await client.query(`UPDATE md_metadata_package_components SET component_state='Active',component_digest=$5
       WHERE tenant_id=$1 AND package_api=$2 AND component_type=$3 AND component_api=$4`,

@@ -30,6 +30,10 @@ const prerequisiteTone: Record<AppPrerequisiteStatus['status'], string> = {
 };
 const plural = (count: number, word: string) => count + ' ' + word + (count === 1 ? '' : 's');
 
+export type StoreEdition = 'TS' | 'GO';
+/** One card: an app with a TS and a GO listing has two, with the same app key. */
+export const cardKey = (app: Pick<ConnectorApp, 'AppKey__c' | 'Edition__c'>) => app.AppKey__c + (app.Edition__c ? '/' + app.Edition__c : '');
+
 type Props = {
   credentials: NamedCredentialMetadata[];
   flows: ConnectorFlowSummary[];
@@ -41,11 +45,12 @@ type Props = {
   encryptionReady: boolean | null;
   loadApps: () => Promise<ConnectorApp[]>;
   executeLifecycleFlow: (flowName: string, appKey: string) => Promise<void>;
-  installApp: (appKey: string) => Promise<unknown>;
-  previewInstall?: (appKey: string) => Promise<AppInstallPreview>;
+  /** edition: which listing of the app, its TS or its GO version (an app can have both). */
+  installApp: (appKey: string, edition?: StoreEdition) => Promise<unknown>;
+  previewInstall?: (appKey: string, edition?: StoreEdition) => Promise<AppInstallPreview>;
   /** Opens the installed app; false when it is not live. */
-  openApp?: (appKey: string) => Promise<boolean>;
-  uninstallApp: (appKey: string) => Promise<void>;
+  openApp?: (appKey: string, edition?: StoreEdition) => Promise<boolean>;
+  uninstallApp: (appKey: string, edition?: StoreEdition) => Promise<void>;
   grantLicence: (appKey: string) => Promise<void>;
   canManageLicences: boolean;
   onSave: (value: CredentialInput) => Promise<{credential: NamedCredentialMetadata; webhookVerifyToken?: string}>;
@@ -95,23 +100,25 @@ export default function AppExchange(props: Props) {
     (app.Name + ' ' + (app.Description__c || '') + ' ' + (app.Category__c || '')).toLowerCase().includes(query.trim().toLowerCase())
   ), [apps, view, category, query]);
   const installed = apps.filter((app) => app.Installed__c).length;
-  const details = selected ? apps.find((app) => app.AppKey__c === selected) : undefined;
+  const details = selected ? apps.find((app) => cardKey(app) === selected) : undefined;
   const detailFocus=useRef<HTMLElement>(null);
   // Closing the box never stops an install, so it stays open and shows the result.
   const closeDetails=useCallback(()=>{if(busyRef.current)return;setSelected(null);setDone(null);setError('');setConfirming(null);},[]);
   useModalAccessibility(Boolean(details),detailFocus,closeDetails);
-  const opened = openedKey ? apps.find((app) => app.AppKey__c === openedKey) : undefined;
+  const opened = openedKey ? apps.find((app) => cardKey(app) === openedKey) : undefined;
   const previewKey = details && details.AppType__c !== 'ConnectorApp' && props.previewInstall
     && (!details.Installed__c || (details.PackageVersion__c ?? 0) > (details.InstalledPackageVersion__c ?? 0))
-    ? details.AppKey__c : null;
+    ? cardKey(details) : null;
+  const previewApp = previewKey ? details : undefined;
+  const previewAppKey = previewApp?.AppKey__c, previewEdition = previewApp?.Edition__c;
   useEffect(() => {
-    if (!previewKey || !props.previewInstall) { setPreview(null); return; }
+    if (!previewKey || !previewAppKey || !props.previewInstall) { setPreview(null); return; }
     let active = true;
     setPreview({key: previewKey});
-    props.previewInstall(previewKey).then((value) => { if (active) setPreview({key: previewKey, value}); })
+    props.previewInstall(previewAppKey, previewEdition).then((value) => { if (active) setPreview({key: previewKey, value}); })
       .catch((reason: unknown) => { if (active) setPreview({key: previewKey, error: reason instanceof Error ? reason.message : 'Unable to preview install'}); });
     return () => { active = false; };
-  }, [previewKey, props.previewInstall]);
+  }, [previewKey, previewAppKey, previewEdition, props.previewInstall]);
   const plan = preview?.key === previewKey ? preview?.value : undefined;
   const blocked = !!plan && plan.packaged && !plan.canInstall;
 
@@ -130,20 +137,20 @@ export default function AppExchange(props: Props) {
       if (warnings.length) parts.push('Some flows stayed inactive: ' + warnings.join('; '));
       if (value?.skippedFields?.length) parts.push('Some calculated fields were left out: ' + value.skippedFields.join('; '));
       if (value?.keptTemplates?.length) parts.push('Your own print templates were kept: ' + value.keptTemplates.join(', ') + '.');
-      if (value?.publishWarning) parts.push('It is not live yet. Use Publish GO in App Studio: ' + value.publishWarning);
+      if (value?.publishWarning) parts.push('It is not live yet. Use ' + (app.Edition__c === 'TS' ? 'Publish' : 'Publish GO') + ' in App Studio: ' + value.publishWarning);
       if (parts.length) setNotice(parts.join(' '));
-      setDone({key: app.AppKey__c, live: app.AppType__c !== 'ConnectorApp' && !value?.publishWarning});
+      setDone({key: cardKey(app), live: app.AppType__c !== 'ConnectorApp' && !value?.publishWarning});
     };
     try {
       if (operation === 'install') {
         if (app.LicenceStatus__c !== 'ACTIVE') throw new Error('An active app licence is required before installation');
-        report(await props.installApp(app.AppKey__c));
+        report(await props.installApp(app.AppKey__c, app.Edition__c));
       } else if (operation === 'grant-install') {
         if (!props.canManageLicences || !props.canInstall) throw new Error('Licence management permission required');
         await props.grantLicence(app.AppKey__c);
-        report(await props.installApp(app.AppKey__c));
+        report(await props.installApp(app.AppKey__c, app.Edition__c));
       } else if (operation === 'uninstall') {
-        await props.uninstallApp(app.AppKey__c);
+        await props.uninstallApp(app.AppKey__c, app.Edition__c);
       } else {
         if (!app.TrialFlow__c) throw new Error('No trial activation Flow is configured for this app');
         await props.executeLifecycleFlow(app.TrialFlow__c, app.AppKey__c);
@@ -159,7 +166,7 @@ export default function AppExchange(props: Props) {
   const uninstallFromCard = (app: ConnectorApp) => {
     if (busy || !props.canInstall || !app.Installed__c) return;
     // Asked in the page's own box: a browser that blocks pop-up questions would do nothing at all.
-    setError(''); setDone(null); setSelected(app.AppKey__c); setConfirming(app.AppKey__c);
+    setError(''); setDone(null); setSelected(cardKey(app)); setConfirming(cardKey(app));
   };
 
   if (opened) return <Suspense fallback={<div role="status">Loading connector settings…</div>}><ConnectorAppWorkspace app={opened}
@@ -216,13 +223,13 @@ export default function AppExchange(props: Props) {
       </div>
       {loading && <div role="status" className="records-loading">Loading app metadata…</div>}
       <PlatformPageSlot slotKey="marketplace-catalog"><div className="exchange-app-grid">
-        {visible.map((app) => <article className="exchange-app-card" key={app.AppKey__c}>
+        {visible.map((app) => <article className="exchange-app-card" key={cardKey(app)}>
           <div className="exchange-card-top">
             <span className="exchange-app-mark teal"><Puzzle size={23}/></span>
             <span className={app.Installed__c ? 'exchange-installed-tag' : 'exchange-price'}>{app.Installed__c ? 'Installed' : app.AppType__c === 'ConnectorApp' ? 'Connector App' : 'Application'}</span>
           </div>
-          <button type="button" className="exchange-card-info" aria-label={'View '+app.Name} onClick={() => setSelected(app.AppKey__c)}>
-            <strong>{app.Name}</strong><span>{app.AppType__c === 'ConnectorApp' ? 'Tenant connector' : 'Tenant application'} <BadgeCheck size={12} aria-hidden="true"/></span>
+          <button type="button" className="exchange-card-info" aria-label={'View '+app.Name} onClick={() => setSelected(cardKey(app))}>
+            <strong>{app.Name}</strong><span>{app.AppType__c === 'ConnectorApp' ? 'Tenant connector' : app.Edition__c === 'GO' ? 'GO version' : app.Edition__c === 'TS' ? 'TS version' : 'Tenant application'} <BadgeCheck size={12} aria-hidden="true"/></span>
             <p>{app.Description__c || 'Metadata-driven application package'}</p>
           </button>
           <div className="exchange-card-meta"><span>{app.Category__c || 'Applications'}</span>
@@ -230,7 +237,7 @@ export default function AppExchange(props: Props) {
           <div className="exchange-card-footer">
             {app.Installed__c
               ? <div className="toolbar-actions">
-                  <button type="button" className="btn btn-small btn-brand" aria-label={'Details for '+app.Name} disabled={busy} onClick={() => setSelected(app.AppKey__c)}>
+                  <button type="button" className="btn btn-small btn-brand" aria-label={'Details for '+app.Name} disabled={busy} onClick={() => setSelected(cardKey(app))}>
                     {app.PackageVersion__c && app.PackageVersion__c > (app.InstalledPackageVersion__c ?? 0)
                       ? 'Update available' : 'Details'} <ArrowRight size={13}/></button>
                   <button className="btn btn-small btn-danger" disabled={busy || !props.canInstall}
@@ -239,7 +246,7 @@ export default function AppExchange(props: Props) {
                     Uninstall
                   </button>
                 </div>
-              : <button type="button" className="btn btn-brand btn-small" aria-label={'Details for '+app.Name} onClick={() => setSelected(app.AppKey__c)}>Details <Download size={13}/></button>}
+              : <button type="button" className="btn btn-brand btn-small" aria-label={'Details for '+app.Name} onClick={() => setSelected(cardKey(app))}>Details <Download size={13}/></button>}
           </div>
         </article>)}
       </div>
@@ -256,11 +263,11 @@ export default function AppExchange(props: Props) {
           <div><div className="exchange-detail-category">{details.Category__c || 'Applications'}</div>
             <h2 id="app-detail-title">{details.Name}</h2><div className="exchange-detail-publisher">Configured through metadata and Flows</div></div></div>
         <p className="exchange-detail-description">{details.Description__c}</p>
-        {done?.key === details.AppKey__c && !busy && <div className="exchange-result is-done" role="status">
+        {done?.key === cardKey(details) && !busy && <div className="exchange-result is-done" role="status">
           <strong>{details.Name} is installed{done.live ? ' and live' : ''}.</strong>{notice && <p>{notice}</p>}</div>}
         {busy && <div className="exchange-result" role="status"><strong>{running}</strong>
           <p>Keep this page open; the result shows here.</p></div>}
-        {confirming === details.AppKey__c && !busy && <div className="exchange-result is-failed" role="alert">
+        {confirming === cardKey(details) && !busy && <div className="exchange-result is-failed" role="alert">
           <strong>Uninstall {details.Name}?</strong>
           <p>It leaves the Apps menu and nobody can open it. Objects, fields and records are kept, and you can install it again.</p></div>}
         {error && <div className="exchange-result is-failed" role="alert"><strong>Not completed.</strong><p>{error}</p></div>}
@@ -303,7 +310,7 @@ export default function AppExchange(props: Props) {
             {plan.conflicts.map((item) => <li key={item.type + item.apiName}>{item.apiName}: {item.reason}</li>)}</ul></div>}
         </div>}
         <div className="exchange-detail-footer"><span><PackageCheck size={14}/> {details.AppType__c === 'ConnectorApp' ? 'Connector App' : 'Application'}</span>
-          {confirming === details.AppKey__c && !busy
+          {confirming === cardKey(details) && !busy
             ? <><button type="button" className="btn" onClick={() => setConfirming(null)}>Cancel</button>
                 <button type="button" className="btn btn-danger" disabled={!props.canInstall}
                   onClick={() => void action(details,'uninstall')}>Yes, uninstall</button></>
@@ -316,10 +323,10 @@ export default function AppExchange(props: Props) {
                   <button className="btn btn-brand" disabled={busy || blocked || !props.canInstall || details.LicenceStatus__c !== 'ACTIVE'}
                     onClick={() => void action(details,'install')}>{busy ? 'Updating…' : 'Update package'}</button>}
                 {details.AppType__c === 'ConnectorApp'
-                  ? <button className="btn btn-brand" onClick={() => {setOpenedKey(details.AppKey__c);setSelected(null);}}>Configure connector</button>
+                  ? <button className="btn btn-brand" onClick={() => {setOpenedKey(cardKey(details));setSelected(null);}}>Configure connector</button>
                   : <button className="btn btn-brand" disabled={busy || !props.openApp}
-                      onClick={() => void props.openApp?.(details.AppKey__c).then((opened) => {
-                        if (!opened) setError('This app is not live yet. Open it in App Studio and use Publish GO.'); })}>Open app <ArrowRight size={14}/></button>}
+                      onClick={() => void props.openApp?.(details.AppKey__c, details.Edition__c).then((opened) => {
+                        if (!opened) setError('This app is not live yet. Open it in App Studio and use ' + (details.Edition__c === 'TS' ? 'Publish.' : 'Publish GO.')); })}>Open app <ArrowRight size={14}/></button>}
               </>
             : <button className="btn btn-brand" disabled={busy || blocked || (!!previewKey && !preview?.value && !preview?.error) || !props.canInstall ||
                 (details.LicenceStatus__c !== 'ACTIVE' && !props.canManageLicences)}

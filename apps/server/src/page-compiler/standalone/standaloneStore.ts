@@ -285,6 +285,16 @@ export async function trimStandalone(db:SqlPersistence,tenantId:string,appApi:st
  }
 }
 
+/** The app's TS version was uninstalled: its builds and their folders go, so its link no longer opens it. */
+export async function dropStandalone(db:Pick<SqlPersistence,'query'>,tenantId:string,appApi:string):Promise<void>{
+ const {rows}=await db.query<{version:number}>(
+  'DELETE FROM md_app_standalone WHERE tenant_id=$1 AND app_api=$2 RETURNING version',[tenantId,appApi]);
+ for(const row of rows){
+  const folder=standaloneFolder(tenantId,appApi,Number(row.version));
+  if(folder)await rm(folder,{recursive:true,force:true}).catch(()=>{});
+ }
+}
+
 /** The files one build serves: the app page, its styles and its code. */
 export const STANDALONE_FILES=['index.html','app.js','app.css'] as const;
 /** A build's own files, and its page files (chunk-<hash>.js). */

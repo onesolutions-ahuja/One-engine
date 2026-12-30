@@ -17,8 +17,11 @@ import {connectionKey} from '../expression-engine/FormulaConnections.js';
 import {loadConnectionSnapshot,systemConnectorKeys,connectorAppForKey} from './tenant-connections.js';
 import {collectAppRequiredFields,fieldTypeChanges,inTenantSpelling,ensureAppRequiredFields,lockAppRequiredFields,parseRequiredObjects,
  requiredFieldsPlan,type SourceObject} from './app-required-fields.js';
-import {editedTemplates,appContents,storeCopyEdited,writeStoreVersion} from './store-app-pages.js';
+import {editedTemplates,appContents,goAppVersion,storeCopyEdited,writeStoreVersion} from './store-app-pages.js';
 import {publishAppVersion} from './app-version-service.js';
+import {editionInstalled,otherEdition,type StoreEdition} from './store-editions.js';
+import {findGoApp,goPublishRoot} from './go-publish-folder.js';
+import {dropStandalone} from '../page-compiler/standalone/standaloneStore.js';
 import {detectAppPrerequisites,parsePrerequisites,connectorInstallNeeded,
  type AppPrerequisite,type ConnectorPrerequisite} from './app-prerequisites.js';
 
@@ -33,7 +36,9 @@ import {detectAppPrerequisites,parsePrerequisites,connectorInstallNeeded,
  * Credentials are never published: flow callouts resolve to the installing
  * tenant's own Named Credential by name (for example from the WhatsApp Connector).
  *
- * The package always holds the app's live App Studio version: all its pages, popups, the print
+ * An app can have two listings (see store-editions.ts): its TS version and its GO version. The TS one
+ * holds the version live with Publish, the GO one the version its running GO app was made from.
+ * The package always holds that whole version: all its pages, popups, the print
  * templates they print and the flows they call. After install it is a normal published version.
  * A tenant that edited its copy keeps it: store updates are locked for that app.
  *
@@ -77,18 +82,23 @@ export class AppPublishingService{
   if(!rows[0])throw new Error('App not found: only apps built in this tenant can be published');
   return rows[0];
  }
- private async publication(tenant:string,sourceAppId:string){
-  const {rows}=await this.db.query<{app_id:string;api_name:string;package_api:string;latest:number|null;listed:boolean;removed:boolean;installs:number}>(`
-   SELECT p.app_id,a.api_name,p.package_api,p.listed,(p.removed_at IS NOT NULL) AS removed,
-    (SELECT count(*)::int FROM md_app_installations i WHERE i.app_id=p.app_id) AS installs,
-    (SELECT max(version) FROM md_app_package_versions v WHERE v.app_id=p.app_id) AS latest
+ /** One listing of the app. latest: this listing's version; newest: the highest of both. */
+ private async publication(tenant:string,sourceAppId:string,edition:StoreEdition){
+  const {rows}=await this.db.query<{app_id:string;api_name:string;package_api:string;latest:number|null;newest:number|null;listed:boolean;removed:boolean;installs:number}>(`
+   SELECT p.app_id,a.api_name,p.package_api,CASE WHEN $3='GO' THEN p.go_listed ELSE p.listed END AS listed,
+    (CASE WHEN $3='GO' THEN p.go_removed_at ELSE p.removed_at END IS NOT NULL) AS removed,
+    (SELECT count(*)::int FROM md_app_installations i WHERE i.app_id=p.app_id AND (EXISTS(SELECT 1 FROM md_app_store_copies c
+       WHERE c.tenant_id=i.tenant_id AND c.app_id=i.app_id AND c.edition=$3 AND c.installed)
+      OR $3='TS' AND NOT EXISTS(SELECT 1 FROM md_app_store_copies c WHERE c.tenant_id=i.tenant_id AND c.app_id=i.app_id AND c.installed))) AS installs,
+    (SELECT max(version) FROM md_app_package_versions v WHERE v.app_id=p.app_id AND v.edition=$3) AS latest,
+    (SELECT max(version) FROM md_app_package_versions v WHERE v.app_id=p.app_id) AS newest
    FROM md_app_publications p JOIN md_apps a ON a.id=p.app_id
-   WHERE p.source_tenant_id=$1 AND p.source_app_id=$2`,[tenant,sourceAppId]);
+   WHERE p.source_tenant_id=$1 AND p.source_app_id=$2`,[tenant,sourceAppId,edition]);
   return rows[0];
  }
 
  /** Everything publishable in this tenant, with a suggested selection for the app. */
- async discover(actor:Actor,appApi:string){
+ async discover(actor:Actor,appApi:string,edition:StoreEdition='TS'){
   await this.platform.requirePlatform(actor.tenant_id,actor.user_id);
   const app=await this.sourceApp(actor.tenant_id,appApi);
   const [navigation,homes,objects,pages,components,flows,sets,published]=await Promise.all([
@@ -103,12 +113,13 @@ export class AppPublishingService{
    this.flows.list(actor.tenant_id) as Promise<Array<Record<string,unknown>>>,
    this.db.query<{api_name:string;label:string|null}>(`SELECT api_name,label FROM md_permission_sets
     WHERE tenant_id=$1 AND NOT (api_name=ANY($2::text[])) ORDER BY api_name`,[actor.tenant_id,RESERVED_SETS]),
-   this.publication(actor.tenant_id,app.id)
+   this.publication(actor.tenant_id,app.id,edition)
   ]);
   const customObjects=objects.filter(o=>o.kind!=='System Object');
   const required=navigation.rows.filter(n=>n.entry_type==='App Page').map(n=>n.api_name)
    .concat(homes.rows.map(h=>h.api_name));
-  const contents=await appContents(this.db,this.pages,actor.tenant_id,app.api_name,required);
+  const go=edition==='GO'?await goAppVersion(this.db,actor.tenant_id,app.api_name):undefined;
+  const contents=await appContents(this.db,this.pages,actor.tenant_id,app.api_name,required,go);
   const appPages=new Set([...contents.pages,...contents.templates]);
   const appFlows=flows.filter(f=>['Active','Draft'].includes(String(f.status))
    &&(f.appApiName===app.api_name||contents.words.has(String(f.apiName))));
@@ -123,11 +134,14 @@ export class AppPublishingService{
   const item=(apiName:string,label:unknown,suggested:boolean)=>({apiName,label:String(label||apiName),suggested});
   return {
    app:{apiName:app.api_name,label:app.label,description:app.description},
-   published:published&&!published.removed?{appExchangeApiName:published.api_name,latestVersion:published.latest??0,
+   edition,
+   published:published?.latest&&!published.removed?{appExchangeApiName:published.api_name,latestVersion:published.latest??0,
     listed:published.listed,installs:published.installs}:null,
    liveVersion:contents.liveVersion,
+   /** GO listing: the number of the running GO app (App versions, GO tab). */
+   goVersion:go?.goVersion??null,
    included:{pages:contents.pages,templates:contents.templates,missingTemplates:contents.missingTemplates},
-   nextVersion:(published?.latest??0)+1,
+   nextVersion:(published?.newest??0)+1,
    navigation:navigation.rows.map(n=>({type:n.entry_type,apiName:n.api_name})),
    available:{
     objects:customObjects.map(o=>item(String(o.apiName),o.label,suggestedObjects.has(String(o.apiName)))),
@@ -142,7 +156,7 @@ export class AppPublishingService{
  }
 
  /** Publish the next version of a tenant app to AppExchange. */
- async publish(actor:Actor,appApi:string,body:unknown){
+ async publish(actor:Actor,appApi:string,body:unknown,edition:StoreEdition='TS'){
   await this.platform.requirePlatform(actor.tenant_id,actor.user_id);
   if(!body||typeof body!=='object'||Array.isArray(body))throw new Error('Invalid publish request');
   const x=body as Record<string,unknown>;
@@ -150,10 +164,10 @@ export class AppPublishingService{
   if(x.description!==undefined&&(typeof x.description!=='string'||x.description.length>4000))
    throw new Error('Invalid app description');
   const app=await this.sourceApp(actor.tenant_id,appApi);
-  const existing=await this.publication(actor.tenant_id,app.id);
-  const version=x.version===undefined?(existing?.latest??0)+1:Number(x.version);
-  if(!Number.isSafeInteger(version)||version<1||version<=(existing?.latest??0))
-   throw new Error('Invalid version: must be greater than the published version '+(existing?.latest??0));
+  const existing=await this.publication(actor.tenant_id,app.id,edition);
+  const version=x.version===undefined?(existing?.newest??0)+1:Number(x.version);
+  if(!Number.isSafeInteger(version)||version<1||version<=(existing?.newest??0))
+   throw new Error('Invalid version: must be greater than the published version '+(existing?.newest??0));
   const [navigation,homes,flows,library]=await Promise.all([
    this.db.query<{entry_type:'Object'|'App Page';api_name:string;sort_order:number}>(`
     SELECT entry_type,api_name,sort_order FROM md_tenant_app_navigation
@@ -165,9 +179,11 @@ export class AppPublishingService{
    this.library.list(actor.tenant_id,actor.user_id) as Promise<Array<Record<string,unknown>>>
   ]);
   // Always the app's live version, complete: what the publisher ticked can only add to it.
+  const go=edition==='GO'?await goAppVersion(this.db,actor.tenant_id,app.api_name):undefined;
   const contents=await appContents(this.db,this.pages,actor.tenant_id,app.api_name,[
-   ...navigation.rows.filter(n=>n.entry_type==='App Page').map(n=>n.api_name),...homes.rows.map(h=>h.api_name)]);
-  if(contents.liveVersion===null)throw new Error('Invalid publish: publish the app in App Studio first');
+   ...navigation.rows.filter(n=>n.entry_type==='App Page').map(n=>n.api_name),...homes.rows.map(h=>h.api_name)],go);
+  if(contents.liveVersion===null)throw new Error(edition==='GO'?'Invalid publish: press Publish GO in App Studio first'
+   :'Invalid publish: publish the app in App Studio first');
   const withOwn=(ticked:string[],own:Iterable<string>)=>[...new Set([...ticked,...own])];
   selection.pages=withOwn(selection.pages,[...contents.pages,...contents.templates]);
   selection.flows=withOwn(selection.flows,flows.filter(f=>['Active','Draft'].includes(String(f.status))
@@ -178,7 +194,7 @@ export class AppPublishingService{
   const packageApi=existing?.package_api??packageApiFor(app.api_name);
   const manifest=await this.packages.export(actor.tenant_id,actor.user_id,{
    apiName:packageApi,label:app.label,version,type:'Unlocked',...selection
-  },{portablePages:true});
+  },{portablePages:true,...(go?{pageVersions:go.layouts}:{})});
   await this.assertNoDesignErrors(actor.tenant_id,manifest.contents.pages);
   const prerequisites=await this.detectPrerequisites(actor.tenant_id,manifest.contents);
   // App field seeder: every Object and field the packaged pages and flows use (design only).
@@ -206,11 +222,11 @@ export class AppPublishingService{
      VALUES($1,$2,$3,$4,$5)`,[appId,actor.tenant_id,app.id,packageApi,actor.user_id]);
    }else{
     await client.query('UPDATE md_apps SET label=$2 WHERE id=$1',[appId,app.label]);
-    await client.query('UPDATE md_app_publications SET listed=true,removed_at=NULL WHERE app_id=$1',[appId]);
    }
-   await client.query(`INSERT INTO md_app_package_versions(app_id,version,published,description,brand_color)
-    VALUES($1,$2,true,$3,$4)`,[appId,version,
-    typeof x.description==='string'?x.description:app.description,app.brand_color]);
+   await client.query('UPDATE md_app_publications SET '+(edition==='GO'?'go_listed=true,go_removed_at':'listed=true,removed_at')+'=NULL WHERE app_id=$1',[appId]);
+   await client.query(`INSERT INTO md_app_package_versions(app_id,version,published,description,brand_color,edition)
+    VALUES($1,$2,true,$3,$4,$5)`,[appId,version,
+    typeof x.description==='string'?x.description:app.description,app.brand_color,edition]);
    for(const n of navigation.rows)await client.query(`INSERT INTO md_app_package_navigation
     (app_id,version,entry_type,api_name,sort_order) VALUES($1,$2,$3,$4,$5)`,
     [appId,version,n.entry_type,n.api_name,n.sort_order]);
@@ -227,7 +243,7 @@ export class AppPublishingService{
     VALUES($1,$2,'app-exchange.published',$3::jsonb)`,[actor.tenant_id,actor.user_id,JSON.stringify({
      app:app.api_name,version,packageApi,digest:manifest.digest,
      counts:Object.fromEntries(KEYS.map(k=>[k,selection[k].length]))})]);
-   return {appExchangeApiName:app.api_name,version,packageApi,digest:manifest.digest,
+   return {appExchangeApiName:app.api_name,edition,version,packageApi,digest:manifest.digest,
     activateFlows:activeFlows.rows.map(r=>r.api_name),prerequisites,
     requiredFields:requiredFields.reduce((n,o)=>n+o.fields.length,0)};
   });
@@ -245,57 +261,64 @@ export class AppPublishingService{
   if(problems.length)throw new PublishFormulaError([...new Set(problems)],'this app');
  }
 
- private async storeEntry(actor:Actor,appApi:string){
+ private async storeEntry(actor:Actor,appApi:string,edition:StoreEdition){
   await this.platform.requirePlatform(actor.tenant_id,actor.user_id);
   const app=await this.sourceApp(actor.tenant_id,appApi);
-  const entry=await this.publication(actor.tenant_id,app.id);
-  if(!entry||entry.removed)throw new Error('App is not in AppExchange: '+app.label);
+  const entry=await this.publication(actor.tenant_id,app.id,edition);
+  if(!entry?.latest||entry.removed)throw new Error('App is not in AppExchange: '+app.label);
   return entry;
  }
  /** Hide the app from the store, or show it again. Tenants that installed it keep it. */
- async setListed(actor:Actor,appApi:string,listed:unknown){
+ async setListed(actor:Actor,appApi:string,listed:unknown,edition:StoreEdition='TS'){
   if(typeof listed!=='boolean')throw new Error('Invalid store setting');
-  const entry=await this.storeEntry(actor,appApi);
+  const entry=await this.storeEntry(actor,appApi,edition);
   await this.db.transaction(async client=>{
-   await client.query('UPDATE md_app_publications SET listed=$2 WHERE app_id=$1',[entry.app_id,listed]);
+   await client.query('UPDATE md_app_publications SET '+(edition==='GO'?'go_listed':'listed')+'=$2 WHERE app_id=$1',[entry.app_id,listed]);
    await client.query(`INSERT INTO md_security_events(tenant_id,actor_user_id,action,details)
     VALUES($1,$2,$3,$4::jsonb)`,[actor.tenant_id,actor.user_id,
-    listed?'app-exchange.listed':'app-exchange.hidden',JSON.stringify({app:entry.api_name})]);
+    listed?'app-exchange.listed':'app-exchange.hidden',JSON.stringify({app:entry.api_name,edition})]);
   });
   return {listed};
  }
  /** Delete the app from the store: its stored packages go, installed copies stay. Publishing it
   * again continues the version numbers, so those tenants can still get a later update. */
- async removeFromStore(actor:Actor,appApi:string){
-  const entry=await this.storeEntry(actor,appApi);
+ async removeFromStore(actor:Actor,appApi:string,edition:StoreEdition='TS'){
+  const entry=await this.storeEntry(actor,appApi,edition);
   await this.db.transaction(async client=>{
-   await client.query('UPDATE md_app_publications SET listed=false,removed_at=now() WHERE app_id=$1',[entry.app_id]);
-   await client.query('DELETE FROM md_app_package_manifests WHERE app_id=$1',[entry.app_id]);
+   await client.query('UPDATE md_app_publications SET '+(edition==='GO'?'go_listed=false,go_removed_at':'listed=false,removed_at')+'=now() WHERE app_id=$1',[entry.app_id]);
+   await client.query(`DELETE FROM md_app_package_manifests m USING md_app_package_versions v
+    WHERE m.app_id=$1 AND v.app_id=m.app_id AND v.version=m.version AND v.edition=$2`,[entry.app_id,edition]);
    await client.query(`INSERT INTO md_security_events(tenant_id,actor_user_id,action,details)
     VALUES($1,$2,'app-exchange.removed',$3::jsonb)`,[actor.tenant_id,actor.user_id,
-    JSON.stringify({app:entry.api_name,installs:entry.installs})]);
+    JSON.stringify({app:entry.api_name,edition,installs:entry.installs})]);
   });
   return {removed:true};
  }
 
  /** Latest published manifest of a catalogue app visible to this tenant, if any. */
- private async manifest(tenant:string,appApi:string){
+ private async manifest(tenant:string,appApi:string,edition:StoreEdition){
   if(!API.test(appApi))throw new Error('Invalid app');
   const {rows}=await this.db.query<{app_id:string;version:number;metadata_package:MetadataPackage;
    activate_flows:string[];home_pages:Array<{pageApi:string;formFactor:string}>;prerequisites:unknown;
    required_fields:unknown;listed:boolean|null;own:boolean|null;installed:boolean;installed_version:number|null}>(`
    SELECT a.id AS app_id,v.version,mf.metadata_package,mf.activate_flows,mf.home_pages,mf.prerequisites,
-    mf.required_fields,pub.listed,(pub.source_tenant_id=$1) AS own,(i.app_id IS NOT NULL) AS installed,
-    iv.version AS installed_version FROM md_apps a
+    mf.required_fields,CASE WHEN $3='GO' THEN pub.go_listed ELSE pub.listed END AS listed,(pub.source_tenant_id=$1) AS own,
+    -- Installed before copies were kept: it counts as the TS listing.
+    (i.app_id IS NOT NULL AND (pub.app_id IS NULL OR c.app_id IS NOT NULL OR $3='TS' AND NOT EXISTS(SELECT 1 FROM md_app_store_copies o
+      WHERE o.tenant_id=$1 AND o.app_id=a.id AND o.installed))) AS installed,
+    COALESCE(c.store_version,CASE WHEN pub.app_id IS NULL OR NOT EXISTS(SELECT 1 FROM md_app_store_copies o
+      WHERE o.tenant_id=$1 AND o.app_id=a.id) THEN iv.version END) AS installed_version FROM md_apps a
    LEFT JOIN md_app_publications pub ON pub.app_id=a.id
    LEFT JOIN md_app_installations i ON i.tenant_id=$1 AND i.app_id=a.id
    LEFT JOIN md_tenant_app_installed_versions iv ON iv.tenant_id=$1 AND iv.app_id=a.id
+   LEFT JOIN md_app_store_copies c ON c.tenant_id=$1 AND c.app_id=a.id AND c.edition=$3 AND c.installed
    LEFT JOIN md_tenant_app_metadata m ON m.tenant_id=$1 AND m.app_id=a.id
    JOIN LATERAL (SELECT version FROM md_app_package_versions
-    WHERE app_id=a.id AND published=true ORDER BY version DESC LIMIT 1) v ON true
+    WHERE app_id=a.id AND published=true AND edition=$3 ORDER BY version DESC LIMIT 1) v ON true
    LEFT JOIN md_app_package_manifests mf ON mf.app_id=a.id AND mf.version=v.version
-   WHERE COALESCE(m.api_name,a.api_name)=$2 AND a.enabled=true AND a.tenant_owner_id IS NULL`,[tenant,appApi]);
+   WHERE COALESCE(m.api_name,a.api_name)=$2 AND a.enabled=true AND a.tenant_owner_id IS NULL`,[tenant,appApi,edition]);
   const found=rows[0];
+  if(!found&&edition==='GO')throw new Error('App is not in AppExchange as a GO app');
   if(found&&(found.own||found.listed===false))throw new Error('App is not in AppExchange any more');
   if(!found?.metadata_package)return undefined;
   const required=parseRequiredObjects(found.required_fields);
@@ -318,10 +341,13 @@ export class AppPublishingService{
   }
   return {...found,assets};
  }
- private async packageCurrent(tenant:string,pkg:MetadataPackage){
+ /** Nothing left to add from this package. A higher number may be the other listing's: then this one counts
+  * only when it was itself installed at this version. */
+ private async packageCurrent(tenant:string,pkg:MetadataPackage,installedVersion:number|null){
   const {rows}=await this.db.query<{version:number;active:boolean}>(`SELECT version,active
    FROM md_metadata_package_installations WHERE tenant_id=$1 AND package_api=$2`,[tenant,pkg.package.apiName]);
-  return !!rows[0]?.active&&rows[0].version>=pkg.package.version;
+  return !!rows[0]?.active&&(rows[0].version===pkg.package.version
+   ||rows[0].version>pkg.package.version&&(installedVersion??0)>=pkg.package.version);
  }
 
  /** Prerequisites found in the publisher's pages and flows (nothing ticked by hand). */
@@ -433,20 +459,22 @@ export class AppPublishingService{
 
  /** An installed app the tenant edited gets no store updates (they would replace its work). */
  private async updateLocked(tenant:string,appApi:string,
-  found:{app_id:string;version:number;installed:boolean;installed_version:number|null}){
-  return found.installed&&found.version>(found.installed_version??0)
+  found:{app_id:string;version:number;installed:boolean;installed_version:number|null},alongside:boolean){
+  // The first install of one listing beside an edited copy of the other would replace that work too.
+  return (found.installed?found.version>(found.installed_version??0):alongside)
    &&await storeCopyEdited(this.db,tenant,found.app_id,appApi);
  }
  /** What installing this app will do in the actor's tenant. */
- async preview(actor:Actor,appApi:string){
-  const found=await this.manifest(actor.tenant_id,appApi);
+ async preview(actor:Actor,appApi:string,edition:StoreEdition='TS'){
+  const found=await this.manifest(actor.tenant_id,appApi,edition);
   if(!found)return {packaged:false as const};
   const pkg=found.metadata_package;
-  const upToDate=await this.packageCurrent(actor.tenant_id,pkg);
-  const locked=await this.updateLocked(actor.tenant_id,appApi,found);
+  const upToDate=await this.packageCurrent(actor.tenant_id,pkg,found.installed_version);
+  const alongside=await editionInstalled(this.db,actor.tenant_id,found.app_id,otherEdition(edition));
+  const locked=await this.updateLocked(actor.tenant_id,appApi,found,alongside);
   const prerequisites=await this.prerequisiteStatus(actor,parsePrerequisites(found.prerequisites));
   const preview=upToDate?null:await this.packages.preview(actor.tenant_id,actor.user_id,pkg,
-   {credentialAliases:prerequisites.aliases,alsoRequired:parseRequiredObjects(found.required_fields)});
+   {credentialAliases:prerequisites.aliases,alongside,alsoRequired:parseRequiredObjects(found.required_fields)});
   // Credentials of connectors installed together with the app are not "missing".
   const covered=new Set(prerequisites.items.filter(item=>item.status==='will-install')
    .flatMap(item=>item.credentialNames));
@@ -485,10 +513,14 @@ export class AppPublishingService{
   * same transaction. Their keys are entered afterwards by the user.
   */
  async install(actor:Actor,appApi:string,seed?:Parameters<AppRuntime['install']>[2],
-  options:{installPrerequisites?:boolean}={}){
-  const found=await this.manifest(actor.tenant_id,appApi);
+  options:{installPrerequisites?:boolean;edition?:StoreEdition}={}){
+  const edition=options.edition??'TS';
+  const found=await this.manifest(actor.tenant_id,appApi,edition);
   if(!found){await this.apps.install(actor.tenant_id,appApi,seed,actor.user_id);return {packaged:false,flowWarnings:[]};}
-  if(await this.updateLocked(actor.tenant_id,appApi,found))
+  // The other listing, installed too: this install only adds, and what that one runs stays.
+  const alongside=await editionInstalled(this.db,actor.tenant_id,found.app_id,otherEdition(edition));
+  const keepPublished=alongside&&edition==='GO';
+  if(await this.updateLocked(actor.tenant_id,appApi,found,alongside))
    throw new Error('App update locked: this app was edited in your workspace, so store updates would replace your changes');
   // Written on a first install and on an update; never over a copy the tenant edited.
   const write=(!found.installed||found.version>(found.installed_version??0))
@@ -530,12 +562,14 @@ export class AppPublishingService{
    let result:Record<string,unknown>|null=null;
    const keep=await editedTemplates(this.db,actor.tenant_id,found.app_id,pkg.contents.pages.map(page=>page.apiName));
    const required=parseRequiredObjects(found.required_fields);
-   if(!(await this.packageCurrent(actor.tenant_id,pkg)))
+   const mine=keepPublished?new Set((await this.db.query<{api_name:string}>(`SELECT api_name FROM md_page_definitions
+    WHERE tenant_id=$1 AND enabled=true AND api_name=ANY($2::text[])`,[actor.tenant_id,pkg.contents.pages.map(page=>page.apiName)])).rows.map(row=>row.api_name)):[];
+   if(!(await this.packageCurrent(actor.tenant_id,pkg,found.installed_version)))
     result=await this.packages.install(actor.tenant_id,actor.user_id,pkg,
-     {credentialAliases:prerequisites.aliases,permissionSetsLater:true,layoutsLater:write,keepPages:keep,alsoRequired:required}) as unknown as Record<string,unknown>;
+     {credentialAliases:prerequisites.aliases,permissionSetsLater:true,layoutsLater:write,alongside,keepPages:new Set([...keep,...mine]),alsoRequired:required}) as unknown as Record<string,unknown>;
    // App field seeder: missing Objects / fields are created, existing ones left as they are.
    const seeded=await ensureAppRequiredFields(this.definitions,actor.tenant_id,required);
-   await this.apps.install(actor.tenant_id,appApi,seed,actor.user_id);
+   await this.apps.install(actor.tenant_id,appApi,seed,actor.user_id,found.version);
    if(result)await this.packages.installPermissionSets(actor.tenant_id,actor.user_id,pkg,
     (result.reused??[]) as Array<{type:string;apiName:string}>);
    // Locked while the app is installed; uninstall removes the locks.
@@ -562,21 +596,47 @@ export class AppPublishingService{
     (await this.db.query<{api_name:string}>(`SELECT api_name FROM md_tenant_app_navigation
      WHERE tenant_id=$1 AND app_id=$2 AND entry_type='App Page' ORDER BY sort_order`,
      [actor.tenant_id,found.app_id])).rows.map(row=>row.api_name),found.home_pages[0]?.pageApi??'',
-    new Set(result?.writtenPages as string[]??[]),keep);
+    new Set(result?.writtenPages as string[]??[]),keep,{edition,both:alongside,keepPublished});
+   else await this.db.query(`UPDATE md_app_store_copies SET installed=true WHERE tenant_id=$1 AND app_id=$2 AND edition=$3`,
+    [actor.tenant_id,found.app_id,edition]);
    return {packaged:true,version:found.version,keptTemplates:[...keep].sort(),reused:result?.reused??[],
     addedFields:[...new Set([...(result?.addedFields as string[]??[]),...seeded.addedFields])],flowWarnings,
     skippedFields:[...new Set([...(result?.skippedFields as string[]??[]),...seeded.skippedFields])],
     installedConnectors:connectors.map(item=>item.label),
     needsKeys:prerequisites.items.filter(item=>item.status==='needs-keys').map(item=>item.label)};
   });
-  // Live straight away as the company's GO app (/<app>_go). The TS app (/<app>) is not built here:
-  // Publish in App Studio does that. A problem never undoes the install.
+  // Live straight away, as what was installed: the TS listing builds the company's TS app (/<app>), the
+  // GO listing its GO app (/<app>_go). A problem never undoes the install.
   let publishWarning:string|undefined;
   if(appVersion!==null)try{
-   await publishAppVersion(this.db,this.pages,actor.tenant_id,appApi,appVersion,actor.user_id,undefined,true);
-   const problem=await this.goLive(actor,appApi,appVersion);
-   if(problem)publishWarning=problem;
+   if(edition==='TS'){
+    const {standalone}=await publishAppVersion(this.db,this.pages,actor.tenant_id,appApi,appVersion,actor.user_id);
+    if(standalone.error)publishWarning=standalone.error;
+   }else{
+    // With the TS version installed too, that one stays the version live with Publish.
+    if(!keepPublished)await publishAppVersion(this.db,this.pages,actor.tenant_id,appApi,appVersion,actor.user_id,undefined,true);
+    const problem=await this.goLive(actor,appApi,appVersion);
+    if(problem)publishWarning=problem;
+   }
   }catch(error){publishWarning=error instanceof Error?error.message:'could not be published';}
-  return {...installed,appVersion,...(publishWarning?{publishWarning}:{})};
+  return {...installed,edition,appVersion,...(publishWarning?{publishWarning}:{})};
+ }
+
+ /** Uninstall one listing. With the other one installed too only this one stops: its GO app no longer runs, or
+  * its TS builds go; the pages, records and licence stay for the other. The last one uninstalls the app. */
+ async uninstall(actor:Actor,appApi:string,edition?:StoreEdition){
+  const {rows:[app]}=await this.db.query<{id:string}>(`SELECT a.id FROM md_apps a
+   JOIN md_app_installations i ON i.app_id=a.id AND i.tenant_id=$1
+   LEFT JOIN md_tenant_app_metadata m ON m.tenant_id=$1 AND m.app_id=a.id
+   WHERE COALESCE(m.api_name,a.api_name)=$2 AND a.tenant_owner_id IS NULL`,[actor.tenant_id,appApi]);
+  const both=app&&edition&&await editionInstalled(this.db,actor.tenant_id,app.id,edition)
+   &&await editionInstalled(this.db,actor.tenant_id,app.id,otherEdition(edition));
+  if(!both)await this.apps.uninstall(actor.tenant_id,appApi);
+  else if(edition==='GO'){
+   const root=goPublishRoot();
+   await (root?await findGoApp(root,actor.tenant_id,appApi):null)?.folder.stop();
+  }else await dropStandalone(this.db,actor.tenant_id,appApi);
+  if(app)await this.db.query(`UPDATE md_app_store_copies SET installed=false
+   WHERE tenant_id=$1 AND app_id=$2 AND (edition=$3 OR NOT $4)`,[actor.tenant_id,app.id,edition??'TS',Boolean(both)]);
  }
 }

@@ -3,13 +3,17 @@ import { CircleAlert, Store, X } from 'lucide-react';
 import './AppPublishDialog.css';
 
 type Request = <T>(path: string, init?: RequestInit) => Promise<T>;
+export type StoreEdition = 'TS' | 'GO';
 type Item = { apiName: string; label: string; suggested: boolean };
 type Category = 'objects' | 'objectConfigurations' | 'pages' | 'components' | 'flows' | 'permissionSets';
 export type Discovery = {
   app: { apiName: string; label: string; description: string };
   published: { appExchangeApiName: string; latestVersion: number; listed: boolean; installs: number } | null;
-  /** The live App Studio version, and what it always takes along. */
+  /** The saved App Studio version it takes (TS: live with Publish; GO: what the GO app runs), and what goes with it. */
+  edition?: StoreEdition;
   liveVersion: number | null;
+  /** GO listing: the number of the running GO app. */
+  goVersion?: number | null;
   included: { pages: string[]; templates: string[]; missingTemplates: string[] };
   nextVersion: number;
   navigation: Array<{ type: string; apiName: string }>;
@@ -24,10 +28,11 @@ const CATEGORIES: Array<[Category, string, string]> = [
 ];
 
 /** Publish a tenant-built app to AppExchange so any licensed tenant can install it. */
-export default function AppPublishDialog({ appApiName, request, onClose, onPublished }: {
-  appApiName: string; request: Request; onClose: () => void; onPublished?: () => void;
+export default function AppPublishDialog({ appApiName, edition = 'TS', request, onClose, onPublished }: {
+  appApiName: string; edition?: StoreEdition; request: Request; onClose: () => void; onPublished?: () => void;
 }) {
-  const base = '/platform/apps/' + encodeURIComponent(appApiName) + '/publish';
+  const base = '/platform/apps/' + encodeURIComponent(appApiName) + '/publish?edition=' + edition;
+  const go = edition === 'GO';
   const [data, setData] = useState<Discovery | null>(null);
   const [selected, setSelected] = useState<Record<Category, string[]>>({
     objects: [], objectConfigurations: [], pages: [], components: [], flows: [], permissionSets: [] });
@@ -56,7 +61,7 @@ export default function AppPublishDialog({ appApiName, request, onClose, onPubli
     try {
       const published = await request<{ appExchangeApiName: string; version: number; activateFlows: string[] }>(base, {
         method: 'POST', body: JSON.stringify({ version: data.nextVersion, description, ...selected, pages: [] }) });
-      setResult(data.app.label + ' version ' + published.version + ' is now on AppExchange as "' + published.appExchangeApiName
+      setResult(data.app.label + (go ? ' GO' : '') + ' version ' + published.version + ' is now on AppExchange as "' + published.appExchangeApiName
         + '". Licensed tenants can install it from Setup → AppExchange.');
       onPublished?.();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Publishing failed'); }
@@ -64,7 +69,7 @@ export default function AppPublishDialog({ appApiName, request, onClose, onPubli
   };
 
   return <div className="app-publish-backdrop" role="presentation">
-    <section className="app-publish-dialog" role="dialog" aria-modal="true" aria-label={'Publish ' + appApiName + ' to AppExchange'}>
+    <section className="app-publish-dialog" role="dialog" aria-modal="true" aria-label={'Publish ' + appApiName + (go ? ' GO' : '') + ' to AppExchange'}>
       <header><h2><Store size={18} /> Publish to AppExchange</h2>
         <button type="button" className="btn btn-small" aria-label="Close" onClick={onClose}><X size={14} /></button></header>
       {!data && !error && <p role="status">Loading app metadata…</p>}
@@ -72,7 +77,7 @@ export default function AppPublishDialog({ appApiName, request, onClose, onPubli
       {result ? <><p className="form-success" role="status">{result}</p>
         <div className="app-publish-actions"><button type="button" className="btn btn-brand" onClick={onClose}>Done</button></div></>
       : data && <>
-        <p><strong>{data.app.label}</strong> · version {data.nextVersion}
+        <p><strong>{data.app.label}{go ? ' GO' : ''}</strong> · version {data.nextVersion}
           {data.published ? ' (currently v' + data.published.latestVersion + ')' : ' (first release)'}</p>
         <p className="app-publish-help">Metadata only: credentials, records and users are never published. Installing tenants keep
           anything they already have; existing objects only gain missing fields.</p>
@@ -80,12 +85,15 @@ export default function AppPublishDialog({ appApiName, request, onClose, onPubli
           <textarea className="form-control" rows={2} maxLength={4000} value={description}
             onChange={(event) => setDescription(event.target.value)} /></label>
         {data.liveVersion === null
-          ? <p className="form-error" role="alert"><CircleAlert size={14} /> Publish the app in App Studio first.</p>
-          : <p>Takes App Studio version {data.liveVersion} (live now), complete: {data.included.pages.length} pages
+          ? <p className="form-error" role="alert"><CircleAlert size={14} /> {go ? 'Press Publish GO in App Studio first.' : 'Publish the app in App Studio first.'}</p>
+          : <p>{go ? 'Takes the GO app that runs now: GO version ' + (data.goVersion ?? data.liveVersion) + (data.goVersion && data.goVersion !== data.liveVersion
+              ? ' (made from App Studio version ' + data.liveVersion + ')' : '')
+            : 'Takes App Studio version ' + data.liveVersion + ' (live with Publish)'}, complete: {data.included.pages.length} pages
             and {data.included.templates.length} print templates.</p>}
         {data.included.missingTemplates.length > 0 && <p className="form-error" role="alert"><CircleAlert size={14} />
           {' '}Printed by this app but not found: {data.included.missingTemplates.join(', ')}</p>}
-        <details><summary>What else goes with it</summary>
+        <details><summary>Optional extras (nothing to tick for the app itself)</summary>
+        <p className="app-publish-help">Its pages, print templates, flows and the fields they use always go along. Tick more only for something no page uses.</p>
         {CATEGORIES.map(([key, label, help]) => data.available[key].length > 0 && <fieldset key={key} className="app-publish-group">
           <legend>{label} <span>({selected[key].length} of {data.available[key].length})</span></legend>
           {help && <p className="app-publish-help">{help}</p>}

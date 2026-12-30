@@ -110,6 +110,7 @@ import {registerCloudPrntPublicRoutes,queueDeviceJob} from './cloudprnt-routes.j
 import {sendActionCommunication} from './action-formula-communication-service.js';
 import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScript} from '../api/PageScriptController.js';
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
+import {storeEdition} from './store-editions.js';
 import {publishGoAndBuild,registerPublishGoRoutes} from './publish-go-routes.js';
 import {registerGoVersionRoutes} from './go-version-routes.js';
 import {appDownloads,registerAppDownloadOwnerRoutes,registerAppDownloadPublicRoutes} from './app-download-routes.js';
@@ -2872,34 +2873,35 @@ export function createSystemServer(db:SqlPersistence) {
     // installPrerequisites: also install the connectors this app needs ("Install both").
     // Installing also publishes every page of the app, which can take over a minute.
     await answerWhenReady(res,()=>appPublishing.install(actor,req.params.apiName,req.body?.pageSeed,
-      {installPrerequisites:req.body?.installPrerequisites===true}));
+      {installPrerequisites:req.body?.installPrerequisites===true,edition:storeEdition(req.body?.edition)}));
   }));
   // What installing a published AppExchange app will create, reuse or still needs.
   app.get('/api/apps/:apiName/install-preview',route(async(req,res)=>{
     const actor=req.actor!;
     await rbac.require(actor.tenant_id,actor.user_id,'AppExchange','read');
     res.setHeader('Cache-Control','private, no-store');
-    res.json(await appPublishing.preview(actor,req.params.apiName));
+    res.json(await appPublishing.preview(actor,req.params.apiName,storeEdition(req.query.edition)));
   }));
   // Publish a tenant-authored app to AppExchange (OneEngine).
   app.get('/api/platform/apps/:apiName/publish',route(async(req,res)=>{
     res.setHeader('Cache-Control','private, no-store');
-    res.json(await appPublishing.discover(req.actor!,req.params.apiName));
+    res.json(await appPublishing.discover(req.actor!,req.params.apiName,storeEdition(req.query.edition)));
   }));
   app.post('/api/platform/apps/:apiName/publish',route(async(req,res)=>{
-    res.status(201).json(await appPublishing.publish(req.actor!,req.params.apiName,req.body));
+    res.status(201).json(await appPublishing.publish(req.actor!,req.params.apiName,req.body,storeEdition(req.query.edition)));
   }));
   // Hide an app from the store or show it again; delete it from the store. Installed copies stay.
   app.put('/api/platform/apps/:apiName/publish/listing',route(async(req,res)=>{
-    res.json(await appPublishing.setListed(req.actor!,req.params.apiName,req.body?.listed));
+    res.json(await appPublishing.setListed(req.actor!,req.params.apiName,req.body?.listed,storeEdition(req.query.edition)));
   }));
   app.delete('/api/platform/apps/:apiName/publish',route(async(req,res)=>{
-    res.json(await appPublishing.removeFromStore(req.actor!,req.params.apiName));
+    res.json(await appPublishing.removeFromStore(req.actor!,req.params.apiName,storeEdition(req.query.edition)));
   }));
   app.delete('/api/metadata/apps/:apiName',route(async(req,res)=>{
     const actor=req.actor!;
     await rbac.require(actor.tenant_id,actor.user_id,'AppExchange','manage');
-    await apps.uninstall(actor.tenant_id,req.params.apiName);
+    // edition: only that store listing of the app; without it the whole app.
+    await appPublishing.uninstall(actor,req.params.apiName,req.query.edition?storeEdition(req.query.edition):undefined);
     res.status(204).end();
   }));
   app.get('/api/metadata/route-aliases',route(async(req,res)=>{

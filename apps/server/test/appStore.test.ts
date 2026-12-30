@@ -232,3 +232,193 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
   await setup.query('DROP SCHEMA '+schema+' CASCADE');await setup.end();
  }
 });
+
+test('the TS and the GO listing of one app are published, installed, updated and removed apart (PostgreSQL)',{skip:!url,timeout:900_000},async()=>{
+ const {Pool}=await import('pg');
+ const {SqlPersistence}=await import('../src/system-files/sql-persistence.js');
+ const {applySystemMigrations}=await import('../src/system-support/system-migrations.js');
+ const {TenantProvisioning}=await import('../src/system-files/tenant-provisioning.js');
+ const {createSystemServer}=await import('../src/system-support/server.js');
+ const {STORE_EDITION_DDL}=await import('../src/system-support/store-editions.js');
+ const {findGoApp}=await import('../src/system-support/go-publish-folder.js');
+ const schema='app_store_duo_'+Date.now(),password='Local-test-Pw-12345';
+ const setup=new Pool({connectionString:url});
+ await setup.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');await setup.query('CREATE EXTENSION IF NOT EXISTS pg_trgm');
+ await setup.query('CREATE SCHEMA '+schema);
+ const extensions=(await setup.query("SELECT DISTINCT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname IN ('pgcrypto','pg_trgm')")).rows.map(row=>String(row.nspname));
+ const isolated=new URL(url!);isolated.searchParams.set('options','-c search_path='+[schema,...new Set([...extensions,'public'])].join(','));
+ const db=new SqlPersistence(isolated.toString());
+ let server:import('node:http').Server|undefined;
+ const goRoot=mkdtempSync(join(tmpdir(),'app-store-duo-')),goUi=join(goRoot,'ui'),root=join(goRoot,'apps');
+ mkdirSync(goUi);writeFileSync(join(goUi,'index.html'),'<title>x</title><div data-go-app=""></div>');
+ const before={GO_PUBLISH_ROOT:process.env.GO_PUBLISH_ROOT,GO_UI_DIR:process.env.GO_UI_DIR};
+ process.env.GO_PUBLISH_ROOT=root;process.env.GO_UI_DIR=goUi;
+ try{
+  await db.query(readFileSync(new URL('../src/system-files/schema.sql',import.meta.url),'utf8'));
+  await applySystemMigrations(db);
+  for(const slug of ['maker','shopa','shopb','shopc'])await new TenantProvisioning(db).provision({slug,name:slug,
+   domain:slug+'.example.org',developerEmail:'admin@'+slug+'.example.org',developerPassword:password});
+  server=createSystemServer(db).listen(0,'127.0.0.1');await once(server,'listening');
+  const address=server.address();assert.ok(address&&typeof address==='object');
+  const base='http://127.0.0.1:'+address.port+'/api';
+  type Body=Record<string,any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const call=async(token:string,method:string,path:string,body?:unknown)=>{
+   const response=await fetch(base+path,{method,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},
+    ...(body===undefined?{}:{body:JSON.stringify(body)})});
+   const text=await response.text();
+   return {status:response.status,body:(text?JSON.parse(text):null) as Body};
+  };
+  const ok=async(...input:Parameters<typeof call>)=>{const r=await call(...input);assert.ok(r.status<300,input[1]+' '+input[2]+' '+r.status+' '+JSON.stringify(r.body).slice(0,600));return r.body;};
+  const login=async(slug:string)=>(await ok('','POST','/auth/login',{tenantSlug:slug,email:'admin@'+slug+'.example.org',password})).access_token as string;
+  const [maker,shopA,shopB,shopC]=[await login('maker'),await login('shopa'),await login('shopb'),await login('shopc')];
+  const idOf=async(slug:string)=>(await db.query<{id:string}>('SELECT id FROM md_tenants WHERE slug=$1',[slug])).rows[0].id;
+  const [A,B,M]=[await idOf('shopa'),await idOf('shopb'),await idOf('maker')];
+  const cards=async(token:string)=>((await ok(token,'GET','/connector-apps/catalog')).records as Body[]).filter(row=>row.AppKey__c==='duo')
+   .map(row=>[row.Name,row.Edition__c,row.Installed__c,row.PackageVersion__c,row.InstalledPackageVersion__c]);
+  const buttons=(count:number)=>Array.from({length:count},(_,index)=>({id:'b'+index,type:'Custom:smart_button',label:'B'+index,region:'main',visible:true,
+   position:{x:10,y:10+60*index,width:120,height:40},properties:{libraryComponentId:'smart_button',navigatorName:'B'+index,label:'B'+index,
+    actionFlows:{click:{actionType:'Formula',formula:'=SCREEN(duo_pay, popup)'}}}}));
+  const page=(apiName:string,pageType:string)=>({apiName,label:apiName,targetObject:'',pageType,recordMode:'View',layoutMode:'free-canvas',
+   template:'main-sidebar',canvasWidth:1920,canvasHeight:1080,canvasFillColor:'#ffffff',status:'Active',devices:['Desktop'],components:[],activationAssignments:[]});
+  const design=async(token:string,name:string,count:number)=>{
+   const {page:draft}=await ok(token,'GET','/metadata/pages/'+name+'/layouts/Desktop/editor') as {page:Body};
+   await ok(token,'PUT','/metadata/pages/'+name+'/layouts/Desktop/draft',{...draft,components:buttons(count)});
+  };
+  const save=async(token:string,pages=['duo_home','duo_pay'])=>(await ok(token,'POST','/metadata/apps/duo/versions',{pages,menu:['duo_home'],home:'duo_home'})).version as number;
+  const publishGo=async(version:number)=>{
+   assert.equal((await ok(maker,'POST','/metadata/apps/duo/publish-go',{version})).status,'published');
+   for(let i=0;i<120;i++){
+    const build=(await ok(maker,'GET','/metadata/apps/duo/publish-go/report')).report?.build??{};
+    if(build.status==='built'&&(await findGoApp(root,M,'duo'))?.current.appVersion===version)return;
+    assert.notEqual(build.status,'build-failed',JSON.stringify(build));
+    await new Promise(resolve=>setTimeout(resolve,250));
+   }
+   assert.fail('GO was not built');
+  };
+  const live=async(token:string,name='duo_home')=>((await ok(token,'GET','/metadata/pages/'+name)).page.components as unknown[]).length;
+  /** What the company's GO app runs: its own version, and how many buttons its home page has there. */
+  const go=async(tenant:string)=>{
+   const found=await findGoApp(root,tenant,'duo');
+   if(!found)return null;
+   const {rows:[row]}=await db.query<{n:number}>(`SELECT count(*)::int AS n FROM md_app_version_pages a
+    JOIN md_page_definitions p ON p.tenant_id=a.tenant_id AND p.api_name=a.page_api
+    JOIN md_page_layout_version_nodes c ON c.tenant_id=p.tenant_id AND c.page_id=p.id AND c.variant=a.layout_variant AND c.version=a.page_version
+    WHERE a.tenant_id=$1 AND a.app_api='duo' AND a.version=$2 AND a.page_api='duo_home' AND a.layout_variant='Desktop'`,[tenant,found.current.appVersion]);
+   return {version:found.current.version,buttons:row.n};
+  };
+  const ts=async(tenant:string)=>(await db.query<{version:number;hash:string}>("SELECT version,hash FROM md_app_standalone WHERE tenant_id=$1 AND app_api='duo' ORDER BY version DESC LIMIT 1",[tenant])).rows[0]??null;
+  const pages=async(tenant:string)=>(await db.query<{n:number}>("SELECT count(*)::int AS n FROM md_page_definitions WHERE tenant_id=$1 AND api_name LIKE 'duo%'",[tenant])).rows[0].n;
+  const install=async(token:string,edition:string)=>{
+   await ok(token,'POST','/connector-apps/duo/licence',{});
+   const result=await ok(token,'POST','/apps/duo/install',{edition});
+   assert.equal(result.publishWarning,undefined);return result;
+  };
+
+  await ok(maker,'PUT','/metadata/pages/duo_home',page('duo_home','App Page'));
+  await ok(maker,'POST','/metadata/apps',{apiName:'duo',label:'Duo',description:'Two ways',brandColor:'#0b57d0',navigationItems:[],
+   navigationPageApiNames:['duo_home'],navigationOrder:[{type:'App Page',apiName:'duo_home'}],utilityItems:[],homePageApiName:'duo_home'});
+  await ok(maker,'PUT','/metadata/pages/duo_pay',page('duo_pay','In-Screen Page'));
+  await design(maker,'duo_pay',1);await design(maker,'duo_home',1);
+  const first=await save(maker);await ok(maker,'POST','/metadata/apps/duo/versions/'+first+'/publish',{});
+  assert.equal((await call(maker,'POST','/platform/apps/duo/publish?edition=GO',{})).status,400,'no GO app yet');
+  await design(maker,'duo_home',2);
+  const second=await save(maker);await publishGo(second);
+
+  // Only the GO version goes to the store: what GO runs, not what is live with Publish.
+  assert.equal((await ok(maker,'GET','/platform/apps/duo/publish')).liveVersion,first);
+  assert.equal((await ok(maker,'GET','/platform/apps/duo/publish?edition=GO')).liveVersion,second);
+  assert.equal((await ok(maker,'POST','/platform/apps/duo/publish?edition=GO',{})).version,1);
+  assert.equal(await live(maker),1,'publishing GO to the store leaves the TS app alone');
+  assert.deepEqual(await cards(shopA),[['Duo GO','GO',false,1,undefined]]);
+  assert.equal(await go(A),null,'on the store is not live: only Install makes it live');
+  await install(shopA,'GO');
+  assert.equal((await go(A))?.buttons,2);assert.equal(await ts(A),null);
+
+  // The TS version too: a second card, with the next number; the installed GO one has no update.
+  assert.equal((await ok(maker,'POST','/platform/apps/duo/publish',{})).version,2);
+  assert.deepEqual(await cards(shopA),[['Duo','TS',false,2,undefined],['Duo GO','GO',true,1,1]]);
+  const goBefore=await go(A);
+  await install(shopA,'TS');
+  assert.ok(await ts(A));assert.equal(await live(shopA),1);
+  assert.deepEqual(await go(A),goBefore,'installing TS leaves GO as it runs');
+  assert.equal(await pages(A),2,'one set of pages');
+
+  // TS first, then GO, which has the lower number here.
+  await install(shopB,'TS');
+  assert.equal(await go(B),null);
+  const tsBefore=await ts(B);assert.ok(tsBefore);
+  await install(shopB,'GO');
+  assert.equal((await go(B))?.buttons,2);
+  assert.equal(await live(shopB),1,'installing GO leaves TS as it is live');assert.deepEqual(await ts(B),tsBefore);
+
+  // A newer GO version, with a new page: only the GO card has an update, and only GO changes.
+  await ok(maker,'PUT','/metadata/pages/duo_new',page('duo_new','App Page'));
+  await design(maker,'duo_new',1);await design(maker,'duo_home',3);
+  await publishGo(await save(maker,['duo_home','duo_pay','duo_new']));
+  assert.equal((await ok(maker,'POST','/platform/apps/duo/publish?edition=GO',{})).version,3);
+  assert.deepEqual(await cards(shopA),[['Duo','TS',true,2,2],['Duo GO','GO',true,3,1]]);
+  assert.equal((await ok(shopA,'GET','/apps/duo/install-preview?edition=GO')).locked,false);
+  const tsA=await ts(A);
+  await install(shopA,'GO');
+  assert.equal((await go(A))?.buttons,3);assert.equal(await live(shopA),1);assert.deepEqual(await ts(A),tsA);
+  assert.equal(await pages(A),3);
+  assert.deepEqual(await cards(shopA),[['Duo','TS',true,2,2],['Duo GO','GO',true,3,3]]);
+  // And the other way round.
+  await design(maker,'duo_home',4);
+  const fourth=await save(maker,['duo_home','duo_pay']);await ok(maker,'POST','/metadata/apps/duo/versions/'+fourth+'/publish',{});
+  assert.equal((await ok(maker,'POST','/platform/apps/duo/publish',{})).version,4);
+  const goA=await go(A);
+  await install(shopA,'TS');
+  assert.equal(await live(shopA),4);assert.notDeepEqual(await ts(A),tsA);assert.deepEqual(await go(A),goA);
+  assert.equal((await ok(shopA,'GET','/metadata/pages/duo_new')).page.status,'Active','a page only GO uses stays');
+
+  // Uninstall one: the other keeps running. Installing it again never gives a GO number twice.
+  await ok(shopA,'DELETE','/metadata/apps/duo?edition=GO');
+  assert.equal(await go(A),null);assert.deepEqual((await ok(shopA,'GET','/go-publish/apps')).apps,[]);
+  assert.equal(await live(shopA),4);assert.ok(await ts(A));
+  assert.deepEqual((await cards(shopA)).map(row=>row[2]),[true,false]);
+  await install(shopA,'GO');
+  const again=await go(A);
+  assert.equal(again?.buttons,3);assert.ok(again!.version>goA!.version);
+  await ok(shopB,'DELETE','/metadata/apps/duo?edition=TS');
+  assert.equal(await ts(B),null);assert.equal((await go(B))?.buttons,2);
+  assert.deepEqual((await cards(shopB)).map(row=>row[2]),[false,true]);
+  // The last one: the app itself goes, and comes back.
+  await ok(shopB,'DELETE','/metadata/apps/duo?edition=GO');
+  assert.deepEqual((await cards(shopB)).map(row=>row[2]),[false,false]);
+  await install(shopB,'GO');
+  assert.deepEqual((await cards(shopB)).map(row=>row[2]),[false,true]);assert.equal((await go(B))?.buttons,3);
+
+  // An edited copy is locked for both listings.
+  await design(shopB,'duo_home',7);await save(shopB,['duo_home','duo_pay','duo_new']);
+  await publishGo(await save(maker,['duo_home','duo_pay','duo_new']));
+  await ok(maker,'POST','/platform/apps/duo/publish?edition=GO',{});
+  for(const edition of ['TS','GO']){
+   assert.equal((await ok(shopB,'GET','/apps/duo/install-preview?edition='+edition)).locked,true,edition);
+   assert.equal((await call(shopB,'POST','/apps/duo/install',{edition})).status,409,edition);
+  }
+
+  // Hide and delete one listing: the other stays on the store.
+  await ok(maker,'PUT','/platform/apps/duo/publish/listing?edition=GO',{listed:false});
+  assert.deepEqual((await cards(shopC)).map(row=>row[1]),['TS']);
+  assert.equal((await call(shopC,'POST','/apps/duo/install',{edition:'GO'})).status,409);
+  await ok(maker,'PUT','/platform/apps/duo/publish/listing?edition=GO',{listed:true});
+  await ok(maker,'DELETE','/platform/apps/duo/publish');
+  assert.deepEqual((await cards(shopC)).map(row=>row[1]),['GO']);
+  await install(shopC,'GO');
+  assert.equal((await call(shopC,'POST','/apps/duo/install',{edition:'web'})).status,400);
+
+  // A database from before the two listings: what shops installed counts as the GO listing.
+  await db.query("DELETE FROM md_app_store_copies WHERE edition='TS'");
+  await db.query('ALTER TABLE md_app_store_copies DROP CONSTRAINT md_app_store_copies_pkey');
+  await db.query('ALTER TABLE md_app_store_copies DROP COLUMN edition,DROP COLUMN installed');
+  await db.query('ALTER TABLE md_app_store_copies ADD PRIMARY KEY(tenant_id,app_id)');
+  for(let i=0;i<2;i++)await db.query(STORE_EDITION_DDL);
+  assert.deepEqual((await cards(shopC)).map(row=>[row[1],row[2]]),[['GO',true]]);
+ }finally{
+  for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value;
+  if(server){server.closeAllConnections();server.close();}
+  await db.close();rmSync(goRoot,{recursive:true,force:true});
+  await setup.query('DROP SCHEMA '+schema+' CASCADE');await setup.end();
+ }
+});

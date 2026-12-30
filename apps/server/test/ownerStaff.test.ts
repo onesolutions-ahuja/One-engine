@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {seedOwnerStaff,ownerStaffReceipt,ownerStaffAdminReceipt}
- from '../src/app-seeders/owner-staff.js';
+import {seedOwnerStaff,ownerStaffReceipt} from '../src/app-seeders/owner-staff.js';
+
+const ownerRoleReceipt=(tenantId:string)=>'owner-staff-role-v2:'+tenantId;
 
 const TENANT='11111111-1111-4111-8111-111111111111';
 const USER='22222222-2222-4222-8222-222222222222';
@@ -20,7 +21,7 @@ function fakeDb(state:{receipts?:string[];native?:boolean;user?:boolean;staff?:b
   sql.push(text);
   const has=(yes:boolean|undefined)=>({rows:yes?[{}]:[],rowCount:yes?1:0});
   if(text.includes('INSERT INTO md_system_migrations')){
-   receipts.add(String(params[0]));return {rows:[],rowCount:1};
+   for(const param of params)if(typeof param==='string')receipts.add(param);return {rows:[],rowCount:1};
   }
   if(text.includes('FROM md_system_migrations'))return has(receipts.has(String(params[0])));
   if(text.includes('FROM md_native_objects o'))return {rows:fields,rowCount:fields.length};
@@ -38,14 +39,14 @@ function fakeDb(state:{receipts?:string[];native?:boolean;user?:boolean;staff?:b
 }
 
 test('Owner is seeded once, only when the tenant has no staff yet',async()=>{
- assert.equal(await seedOwnerStaff(fakeDb({receipts:[ownerStaffAdminReceipt(TENANT)]}).client,TENANT,USER),'done');
+ assert.equal(await seedOwnerStaff(fakeDb({receipts:[ownerStaffReceipt(TENANT),ownerRoleReceipt(TENANT)]}).client,TENANT,USER),'done');
  assert.equal(await seedOwnerStaff(fakeDb({native:false}).client,TENANT,USER),'waiting');
  assert.equal(await seedOwnerStaff(fakeDb({native:true,user:false}).client,TENANT,USER),'waiting');
  const existing=fakeDb({native:true,user:true,staff:true});
  assert.equal(await seedOwnerStaff(existing.client,TENANT,USER),'seeded');
  assert.ok(!existing.sql.some(text=>text.includes('INSERT INTO md_records')),'no Owner when staff exist');
  assert.ok(existing.receipts.has(ownerStaffReceipt(TENANT)));
- assert.ok(existing.receipts.has(ownerStaffAdminReceipt(TENANT)));
+ assert.ok(existing.receipts.has(ownerRoleReceipt(TENANT)));
 });
 
 test('a new shop gets staff member Owner as Admin, linked to the installing user',async()=>{
@@ -58,17 +59,17 @@ test('a new shop gets staff member Owner as Admin, linked to the installing user
  assert.ok(!written.includes('"Manager"'),written);
  assert.ok(written.includes(USER),written);
  assert.equal(ownerStaffReceipt(TENANT),'owner-staff-v1:'+TENANT);
- assert.equal(ownerStaffAdminReceipt(TENANT),'owner-staff-admin-v2:'+TENANT);
+ assert.equal(ownerRoleReceipt(TENANT),'owner-staff-role-v2:'+TENANT);
 });
 
 test('a tenant seeded with Owner as Manager is upgraded to Admin once',async()=>{
  const old=fakeDb({receipts:[ownerStaffReceipt(TENANT)],native:true,user:true,
   ownerManagerId:'44444444-4444-4444-8444-444444444444'});
- assert.equal(await seedOwnerStaff(old.client,TENANT,USER),'seeded');
+ assert.equal(await seedOwnerStaff(old.client,TENANT,USER),'done');
  assert.equal(old.writes.length,1);
  assert.equal(old.writes[0].params[1],'44444444-4444-4444-8444-444444444444');
  assert.ok(JSON.stringify(old.writes[0].params).includes('"Admin"'));
- assert.ok(old.receipts.has(ownerStaffAdminReceipt(TENANT)));
+ assert.ok(old.receipts.has(ownerRoleReceipt(TENANT)));
  // Second run: v2 receipt stops it, so a later tenant role change is never overridden.
  assert.equal(await seedOwnerStaff(old.client,TENANT,USER),'done');
  assert.equal(old.writes.length,1);

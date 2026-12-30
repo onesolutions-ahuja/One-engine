@@ -28,8 +28,7 @@ import {APP_SIGN_IN_DDL} from './app-sign-in-service.js';
 import {APP_DOMAIN_DDL} from './app-domain-service.js';
 import {APP_PACKAGE_DDL} from '../page-compiler/source/appPackageDdl.js';
 import {STANDALONE_DDL} from '../page-compiler/standalone/standaloneDdl.js';
-import {APP_VERSION_DDL,TS_PUBLISHED_FILL} from './app-version-ddl.js';
-import {MONITOR_HOURS_DDL} from './security-monitor-service.js';
+import {APP_VERSION_DDL} from './app-version-ddl.js';
 import {applyPagePropertyStorage} from './page-property-storage.js';
 import {GO_PACKAGE_DDL} from './go-package-ddl.js';
 import {APP_FIELD_LOCK_DDL} from './app-required-fields.js';
@@ -57,6 +56,7 @@ import {applySmartBuilderPropertyParity} from './smart-builder-property-parity.j
 import {applySupportedRibbonProperties} from './smart-ribbon-supported-properties.js';
 import {applyquidtillLook} from './smart-till-look.js';
 import {applyQuidtillRename} from './quidtill-rename.js';
+import {TS_PUBLISHED_FILL} from './app-version-ddl.js';
 
 /** Recover original migration files from the immutable SQL baseline.
  * The old runner accepted any subset of known versions and ran missing files
@@ -1142,7 +1142,6 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
   // Last ribbon writer: switch on properties the component code already supports.
   await applySupportedRibbonProperties(client);
   if(appliedNewMigration)await client.query('SELECT md_install_setup_audit()');
-  await client.query(MONITOR_HOURS_DDL);
   // Page settings in compact rows; md_page_layout_version_properties stays as a view (idempotent).
   // After the audit: saved versions are never edited, so their settings write no audit row each.
   await applyPagePropertyStorage(client);

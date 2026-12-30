@@ -214,6 +214,21 @@ test('a staff PIN works under any login of the shop (PostgreSQL)',{skip:!url,tim
    await db.query("UPDATE md_tenant_mfa_policies SET mode='Off' WHERE tenant_id=$1",[tenant]);
   });
 
+  await t.test('the platform is the login\'s own: a PIN in an app changes nothing in Setup',async()=>{
+   const platform={'x-une-platform':'1'};
+   ok(await pin(onB,cat,'1414'));
+   const setup=ok(await http(onB,'GET','/auth/me',undefined,platform)).body.user;
+   assert.deepEqual([setup.id,setup.staffId||''],[b,'']);
+   assert.deepEqual([(await me(onB)).id,(await me(onB)).staffName],[a,'Cat'],'the app keeps its person');
+   ok(await http(onB,'POST','/me/access-keys',{label:'x'},platform));
+   // An app's own sign-in is never the platform, whatever it says.
+   const signedB=await login('b@shop.test'),cookie=signedB.cookies.find(item=>item.startsWith('md_refresh='))!.split(';')[0]!;
+   const inApp=String(ok(await http('','POST','/auth/app/session',{app:'shopapp'},{cookie})).body.access_token);
+   ok(await pin(inApp,cat,'1414'));
+   assert.equal(ok(await http(inApp,'GET','/auth/me',undefined,platform)).body.user.staffName,'Cat');
+   assert.equal((await http(inApp,'POST','/me/access-keys',{label:'x'},platform)).status,403);
+  });
+
   await t.test('switched off, or their user closed, while working: never full rights',async()=>{
    ok(await pin(onB,adam,'3333'));
    await db.query('UPDATE md_users SET enabled=false WHERE id=$1',[a]);

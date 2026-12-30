@@ -457,7 +457,7 @@ export function createSystemServer(db:SqlPersistence) {
       res.setHeader('Access-Control-Allow-Origin',origin);
       if(authorized.rows.length)res.setHeader('Access-Control-Allow-Credentials','true');
       res.setHeader('Vary','Origin');
-      res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, If-Match, If-Unmodified-Since, X-MetaDrive-Request-Source, X-MetaDrive-Offline-Sync, X-Une-Guest');
+      res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, If-Match, If-Unmodified-Since, X-MetaDrive-Request-Source, X-MetaDrive-Offline-Sync, X-Une-Guest, X-Une-Platform');
       res.setHeader('Access-Control-Allow-Methods','GET,POST,PUT,PATCH,DELETE,OPTIONS');
     }
     if(req.method==='OPTIONS') {res.status(204).end();return;}
@@ -481,7 +481,7 @@ export function createSystemServer(db:SqlPersistence) {
         next();return;
       }
       const authStarted=performance.now();
-      req.actor=await auth.authenticate(token,{ip:req.ip,path,method:req.method});
+      req.actor=await auth.authenticate(token,{ip:req.ip,path,method:req.method,platform:req.get('x-une-platform')==='1'});
       setAuditActor(req.actor.tenant_id,req.actor.user_id);
       setAuditSession((req.actor as {family_id?:string}).family_id??'');
       setAuditStaff(req.actor.tenant_id,req.actor.user_id,(req.actor as {staff_permission_set?:string|null}).staff_permission_set,(req.actor as {staff_id?:string|null}).staff_id);
@@ -644,7 +644,7 @@ export function createSystemServer(db:SqlPersistence) {
       res.setHeader('Set-Cookie',`${cookie}=${session.refreshToken}; ${cookieOptions(req)}`);
       if(req.query.landing==='1')res.setHeader('Cache-Control','no-store');
       // A Staff Member at work here: this answer is for their own user and rights, like every other.
-      const actor=await auth.authenticate(session.accessToken,{ip:req.ip});
+      const actor=await auth.authenticate(session.accessToken,{ip:req.ip,platform:req.get('x-une-platform')==='1'});
       setAuditStaff(actor.tenant_id,actor.user_id,actor.staff_permission_set,actor.staff_id);
       const [landingAppApi,bootPage,landing,appRuntime]=await Promise.all([
         landingFor(req,actor.tenant_id,actor.user_id),

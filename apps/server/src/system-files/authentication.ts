@@ -278,7 +278,7 @@ export class AuthenticationService {
   }
   async authenticate(token:string,context:LoginContext={}) {
     const {rows}=await this.db.query<{tenant_id:string;user_id:string;family_id?:string;staff_id:string|null;staff_name:string|null;staff_permission_set:string|null;login_user_id:string}>(`WITH active AS (
-      SELECT s.tenant_id,s.user_id,s.family_id,
+      SELECT s.tenant_id,s.user_id,s.family_id,s.app_api,
              s.last_seen_at<now()-interval '5 seconds' AS stale
       FROM md_sessions s
       JOIN md_users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id
@@ -313,9 +313,11 @@ export class AuthenticationService {
       md_staff_permission_set(a.tenant_id,st.staff_member_id) AS staff_permission_set FROM active a
       -- Staff Member signed in on this device (SIGNIN with a staff PIN): kept for the session family.
       -- They work as their own user (staff-permissions.ts), whichever login of the shop is under it.
+      -- The PIN is for apps only: Setup and app consents of a platform sign-in are the login's own.
       LEFT JOIN md_session_staff st ON st.tenant_id=a.tenant_id AND st.family_id=a.family_id
+       AND (a.app_api IS NOT NULL OR NOT $5::boolean)
       WHERE st.staff_member_id IS NULL
-       OR md_login_boundary_allowed(a.tenant_id,md_staff_user(a.tenant_id,a.user_id,st.staff_member_id),$2::inet)`,[fingerprint(token),normalizedLoginIp(context.ip),context.path??'',context.method??'']);
+       OR md_login_boundary_allowed(a.tenant_id,md_staff_user(a.tenant_id,a.user_id,st.staff_member_id),$2::inet)`,[fingerprint(token),normalizedLoginIp(context.ip),context.path??'',context.method??'',context.platform===true]);
     if(!rows[0])throw Error('Invalid session');
     return rows[0];
   }

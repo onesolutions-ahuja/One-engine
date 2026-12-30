@@ -67,27 +67,17 @@ function AuditTrail({request}:{request:Request}){
  </div></>;
 }
 type Rule={id?:string;label:string;enabled:boolean;event_type:string;method:string;path_prefix:string;threshold:number;window_seconds:number;response:string;flow_api:string|null;service_user_id:string|null};
-type Monitor={events:{id:string;created_at:string;event_type:string;resource:string;method:string;status_code:number;elapsed_ms:number}[];rules:Rule[];settings:{enabled:boolean;retention_days:number};summary:{requests:number;errors:number;average_ms:number};nextCursor:string|null};
+type Monitor={rules:Rule[];settings:{enabled:boolean;retention_days:number};summary:{requests:number;errors:number;average_ms:number}};
 const emptyRule=():Rule=>({label:'',enabled:false,event_type:'api',method:'*',path_prefix:'/api',threshold:100,window_seconds:60,response:'Block',flow_api:null,service_user_id:null});
 function Monitoring({request}:{request:Request}){
- const pageSize=10;
- const [page,setPage]=useState(0);
- useEffect(()=>setPage(0),[pageSize]);
- const [eventQuery,setEventQuery]=useState('');
- const [eventStatus,setEventStatus]=useState('all');
  const [ruleBusy,setRuleBusy]=useState(false);
- const [pruneOpen,setPruneOpen]=useState(false),[pruneConfirmation,setPruneConfirmation]=useState(''),[pruning,setPruning]=useState(false);
- const [prunePreview,setPrunePreview]=useState<{eligible:number;retentionDays:number}|null>(null);
  const [persistedSettings,setPersistedSettings]=useState<Monitor['settings']|null>(null);
  const [data,setData]=useState<Monitor|null>(null),[draft,setDraft]=useState<Rule>(emptyRule),[message,setMessage]=useState(''),[users,setUsers]=useState<{id:string;email:string}[]>([]),[flows,setFlows]=useState<{apiName:string;label:string}[]>([]);
- const load=async(before?:string)=>{
-   const params=new URLSearchParams({limit:String(pageSize)});
-   if(before)params.set('before',before);
-   const result=await request<Monitor>('/security/monitoring?'+params);
-   setData(previous=>before&&previous?{...result,events:[...previous.events,...result.events]}:result);
-   if(!before){setPage(0);setPersistedSettings(result.settings);}
+ const load=async()=>{
+   const result=await request<Monitor>('/security/monitoring');
+   setData(result);setPersistedSettings(result.settings);
   };
- useEffect(()=>{void load().catch(e=>setMessage(String(e)));},[pageSize]);
+ useEffect(()=>{void load().catch(e=>setMessage(String(e)));},[]);
  useEffect(()=>{
    void request<{users:typeof users}>('/security/licenses').then(r=>setUsers(Array.isArray(r?.users)?r.users:[])).catch(()=>setUsers([]));
    void request<{flows:typeof flows}>('/metadata/flows/list?page=1&search=').then(r=>setFlows(Array.isArray(r?.flows)?r.flows:[])).catch(()=>setFlows([]));
@@ -103,56 +93,18 @@ function Monitoring({request}:{request:Request}){
   catch(e){setMessage('Unable to save transaction rule: '+String(e));}
   finally{setRuleBusy(false);}
  };
- const eventFilter=eventQuery.trim().toLocaleLowerCase();
- const filteredEvents=(data?.events??[]).filter(event=>{
-   if(eventStatus==='errors'&&event.status_code<400)return false;
-   if(eventStatus==='success'&&(event.status_code<200||event.status_code>=400))return false;
-   return !eventFilter||[event.event_type,event.resource,event.method,String(event.status_code)]
-    .some(value=>value.toLocaleLowerCase().includes(eventFilter));
- });
- const visibleEvents=filteredEvents.slice(page*pageSize,(page+1)*pageSize);
  const ruleValid=draft.label.trim().length>0&&draft.path_prefix.startsWith('/')&&Number.isFinite(draft.threshold)&&draft.threshold>=1
   &&Number.isFinite(draft.window_seconds)&&draft.window_seconds>=1
   &&(draft.response!=='Flow'||Boolean(draft.flow_api&&draft.service_user_id));
- const settingsValid=Boolean(data&&Number.isInteger(data.settings.retention_days)&&data.settings.retention_days>=90
-  &&data.settings.retention_days<=3650);
- const settingsChanged=Boolean(data&&persistedSettings&&(data.settings.enabled!==persistedSettings.enabled
-  ||data.settings.retention_days!==persistedSettings.retention_days));
- const prune=async()=>{
-  if(pruning||pruneConfirmation!=='PRUNE'||!prunePreview)return;
-  setPruning(true);setMessage('');
-  try{
-   await request('/security/monitoring/prune',{method:'POST',
-    body:JSON.stringify({confirmation:'PRUNE',expectedRetentionDays:prunePreview.retentionDays})});
-   await load();setMessage('Retention cleanup completed. Events older than the saved retention policy were removed.');
-   setPruneOpen(false);setPruneConfirmation('');setPrunePreview(null);
-  }catch(e){setMessage('Unable to remove older events: '+String(e));}
-  finally{setPruning(false);}
- };
+ const settingsChanged=Boolean(data&&persistedSettings&&data.settings.enabled!==persistedSettings.enabled);
  return <><h3>Event Monitoring and Transaction Security</h3><p>Rules count authenticated requests per user and time window. Blocking starts at the threshold. Flow responses run once per window through the durable Flow worker, using the selected service identity.</p>{message&&<p role="status">{message}</p>}
  {data&&<><dl className="md-monitoring-metrics" aria-label="Event totals for the last 24 hours">
   <div><dt>Requests</dt><dd>{data.summary.requests.toLocaleString()}</dd></div>
   <div><dt>Errors</dt><dd>{data.summary.errors.toLocaleString()}</dd></div>
   <div><dt>Average response</dt><dd>{data.summary.average_ms.toLocaleString()} ms</dd></div>
  </dl>
- <div className="md-admin-settings-block"><div className="md-admin-form-grid"><label className="checkbox-row md-admin-span-all"><input type="checkbox" checked={data.settings.enabled} onChange={e=>setData({...data,settings:{...data.settings,enabled:e.target.checked}})}/>Record request events (rules remain enforced)</label>
- <label className="form-label md-admin-field-short">Event retention days<input className="form-control" type="number" min="90" max="3650" value={data.settings.retention_days} onChange={e=>setData({...data,settings:{...data.settings,retention_days:Number(e.target.value)}})}/></label>
- </div><div className="md-admin-actions"><button type="button" className="btn btn-brand" disabled={!settingsValid||!settingsChanged||pruning} onClick={()=>save('/security/monitoring',data.settings)}>Save monitoring settings</button><button type="button" className="btn btn-danger" disabled={pruning} onClick={()=>{
-   setPruneConfirmation('');setPruneOpen(true);setPrunePreview(null);
-   void request<{eligible:number;retentionDays:number}>('/security/monitoring/prune-preview')
-     .then(setPrunePreview).catch(e=>{setMessage('Could not load cleanup preview: '+String(e));setPruneOpen(false);});
-  }}>Remove events older than retention</button></div>
- {pruneOpen&&<div className="md-prune-confirmation" role="group" aria-label="Confirm removal of old security events">
-  <strong>Confirm permanent event removal</strong>
-  <p>{prunePreview
-     ?`${prunePreview.eligible.toLocaleString()} security events older than ${prunePreview.retentionDays} days (before ${new Date(Date.now()-prunePreview.retentionDays*86400000).toLocaleDateString()}) will be permanently removed.`
-     :'Loading the saved retention policy and event count…'}
-   This cannot be undone. Unsaved retention changes do not affect the cutoff.</p>
-  <label className="form-label">Type PRUNE to confirm<input className="form-control" value={pruneConfirmation} disabled={pruning} onChange={e=>setPruneConfirmation(e.target.value)}/></label>
-  <div className="md-admin-actions"><button type="button" className="btn btn-danger" disabled={pruning} onClick={()=>{setPruneOpen(false);setPruneConfirmation('');}}>Cancel</button>
-   <button type="button" className="btn btn-danger" disabled={pruning||!prunePreview||pruneConfirmation!=='PRUNE'} onClick={()=>void prune()}>{pruning?'Removing…':'Remove old events'}</button>
-  </div>
- </div>}</div><h4 className="md-admin-subheading">Transaction rule</h4><div className="md-admin-form-grid">
+ <div className="md-admin-settings-block"><div className="md-admin-form-grid"><label className="checkbox-row md-admin-span-all"><input type="checkbox" checked={data.settings.enabled} onChange={e=>setData({...data,settings:{...data.settings,enabled:e.target.checked}})}/>Count requests (rules remain enforced)</label>
+ </div><div className="md-admin-actions"><button type="button" className="btn btn-brand" disabled={!settingsChanged} onClick={()=>save('/security/monitoring',data.settings)}>Save monitoring settings</button></div></div><h4 className="md-admin-subheading">Transaction rule</h4><div className="md-admin-form-grid">
  <label className="form-label">Transaction rule<select className="form-control" value={draft.id??''} onChange={e=>setDraft(data.rules.find(r=>r.id===e.target.value)??emptyRule())}><option value="">New rule</option>{data.rules.map(r=><option key={r.id} value={r.id}>{r.label}</option>)}</select></label>
  <label className="form-label">Rule name (required)<input className="form-control" required value={draft.label} onChange={e=>setDraft({...draft,label:e.target.value})}/></label>
  <label className="checkbox-row"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>Enabled</label>
@@ -160,25 +112,6 @@ function Monitoring({request}:{request:Request}){
  <label className="form-label">Request path prefix (must start with /)<input className="form-control" required value={draft.path_prefix} onChange={e=>setDraft({...draft,path_prefix:e.target.value})}/></label>
  {(['threshold','window_seconds'] as const).map((key,i)=><label className="form-label" key={key}>{['Request threshold','Window in seconds'][i]}<input className="form-control" type="number" min="1" value={draft[key]} onChange={e=>setDraft({...draft,[key]:Number(e.target.value)})}/></label>)}
  {draft.response==='Flow'&&<><label className="form-label">Published Flow<select className="form-control" value={draft.flow_api??''} onChange={e=>setDraft({...draft,flow_api:e.target.value||null})}><option value="">Select Flow</option>{flows.map(f=><option key={f.apiName} value={f.apiName}>{f.label||f.apiName}</option>)}</select></label><label className="form-label">Service user<select className="form-control" value={draft.service_user_id??''} onChange={e=>setDraft({...draft,service_user_id:e.target.value||null})}><option value="">Select user</option>{users.map(u=><option key={u.id} value={u.id}>{u.email}</option>)}</select></label></>}
- </div><div className="md-admin-actions"><button type="button" className="btn btn-brand" disabled={!ruleValid||!ruleChanged||ruleBusy} onClick={()=>void saveRule()}>{ruleBusy?'Saving…':'Save rule'}</button></div><h4 className="md-admin-subheading">Recent requests</h4>
- <p className="permission-help">Filters below apply to requests already loaded on this page. Use Next to load older requests.</p>
- <div className="md-admin-toolbar">
-  <label className="form-label">Filter loaded requests<input type="search" className="form-control" value={eventQuery}
-    placeholder="Path, method, status or event" onChange={e=>{setEventQuery(e.target.value);setPage(0);}}/></label>
-  <label className="form-label" htmlFor="monitoring-event-status-filter">Status</label><select id="monitoring-event-status-filter" aria-label="Monitoring event status" className="form-control" value={eventStatus}
-    onChange={e=>{setEventStatus(e.target.value);setPage(0);}}>
-    <option value="all">All loaded statuses</option><option value="errors">Errors (400+)</option>
-    <option value="success">Successful (200–399)</option>
-   </select>
-  <span role="status">{filteredEvents.length} matching of {data.events.length} loaded requests</span>
- </div>
- <div className="md-admin-table-wrap" role="region" aria-label="Security monitoring events" tabIndex={0}><table className="data-table md-admin-table md-audit-table"><thead><tr><th scope="col">Time</th><th scope="col">Event</th><th scope="col">Request</th><th scope="col">Status</th><th scope="col">Milliseconds</th></tr></thead><tbody>{visibleEvents.map(e=><tr key={e.id}><td data-label="Time">{new Date(e.created_at).toLocaleString()}</td><td data-label="Event">{e.event_type}</td><td data-label="Request">{e.method} {e.resource}</td><td data-label="Status">{e.status_code||'In progress'}</td><td data-label="Milliseconds">{e.elapsed_ms}</td></tr>)}{visibleEvents.length===0&&<tr><td colSpan={5} className="md-admin-empty-row">{data.events.length===0?'No recent requests recorded.':'No loaded requests match these filters.'}</td></tr>}</tbody></table></div>
- <div className="md-admin-pagination" role="group" aria-label="Monitoring event pages">
-   <button type="button" className="btn" disabled={page===0} onClick={()=>setPage(p=>Math.max(0,p-1))}>Previous {pageSize}</button>
-   <span>Page {page+1} · {filteredEvents.length} matching loaded requests</span>
-   <button type="button" className="btn" disabled={(page+1)*pageSize>=filteredEvents.length}
-    onClick={()=>setPage(p=>p+1)}>Next {pageSize}</button>
-   {data.nextCursor&&<button type="button" className="btn" onClick={()=>void load(data.nextCursor!).catch(e=>setMessage(String(e)))}>Load older requests</button>}
-  </div></>}
+ </div><div className="md-admin-actions"><button type="button" className="btn btn-brand" disabled={!ruleValid||!ruleChanged||ruleBusy} onClick={()=>void saveRule()}>{ruleBusy?'Saving…':'Save rule'}</button></div></>}
  </>;
 }

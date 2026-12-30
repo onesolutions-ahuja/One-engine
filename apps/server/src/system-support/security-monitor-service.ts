@@ -10,30 +10,25 @@ const rule=z.object({id:z.string().uuid().optional(),label:z.string().trim().min
  method:z.enum(['*','GET','POST','PUT','PATCH','DELETE']),path_prefix:z.string().regex(/^\/(api|services)(\/[A-Za-z0-9_:/.-]*)?$/).max(200),
  threshold:z.number().int().min(1).max(100000),window_seconds:z.number().int().min(1).max(86400),response:z.enum(['Block','RevokeSessions','Flow']),
  flow_api:z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/).nullable().default(null),service_user_id:z.string().uuid().nullable().default(null)}).strict();
-export function monitorPath(raw:string){return raw.split('?')[0].split('/').map(s=>/^[0-9a-f-]{36}$/i.test(s)?':id':/^\d+$/.test(s)?':number':/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(s)?s:s===''?'':':value').join('/').slice(0,300);}
+/** Requests per tenant and hour: the numbers of the last 24 hours on the Monitoring screen. */
+export const MONITOR_HOURS_DDL=`
+CREATE TABLE IF NOT EXISTS md_monitor_hours(
+ tenant_id uuid NOT NULL REFERENCES md_tenants(id) ON DELETE CASCADE,hour timestamptz NOT NULL,
+ requests integer NOT NULL DEFAULT 0,errors integer NOT NULL DEFAULT 0,elapsed_ms bigint NOT NULL DEFAULT 0,
+ PRIMARY KEY(tenant_id,hour));
+-- Counters, not setup: they write no audit rows.
+DROP TRIGGER IF EXISTS md_capture_setup_mutation ON md_monitor_hours;
+-- The list of every request is no longer kept. The table stays for a release that is put back.
+TRUNCATE md_monitor_events;`;
 export class SecurityMonitorService{
  constructor(private readonly db:SqlPersistence,private readonly rbac:RbacEngine){}
  async enforce(input:MonitorRequest){
   const id=randomUUID();
-  // Common case: the tenant has no rule for this request. Log the event and check for rules in ONE
-  // round trip instead of a 5-statement transaction on every API request. When a rule does apply,
-  // the original transactional path below enforces it (the event is already logged).
-  // Every value has its own parameter so Postgres infers each type from its single use, exactly as
-  // the separate statements did (no cross-statement type conflicts on enum or domain columns).
-  // md_monitor_events has no setup-audit trigger, so this needs no audit transaction
-  // (that wrapper cost 4 extra database round trips on every API request).
-  const direct=typeof this.db.queryUnaudited==='function'?this.db.queryUnaudited.bind(this.db):this.db.query.bind(this.db);
-  const quick=await direct<{rule_count:number}>(`WITH settings AS (
-     SELECT enabled FROM md_monitor_settings WHERE tenant_id=$1
-    ), logged AS (
-     INSERT INTO md_monitor_events(id,tenant_id,actor_user_id,correlation_id,event_type,resource,method,status_code,elapsed_ms,source_ip)
-     SELECT $2,$3,$4,$5,$6,$7,$8,0,0,$9::inet WHERE COALESCE((SELECT enabled FROM settings),true)<>false
-     RETURNING id
-    ) SELECT (SELECT count(*) FROM md_transaction_security_rules
-      WHERE tenant_id=$10 AND enabled=true AND event_type=$11 AND (method='*' OR method=$12)
-      AND starts_with($13,path_prefix))::integer AS rule_count`,
-   [input.actor.tenant_id,id,input.actor.tenant_id,input.actor.user_id,input.correlationId,input.eventType,
-    monitorPath(input.path),input.method,input.ip,input.actor.tenant_id,input.eventType,input.method,input.path]);
+  // Requests are not listed one by one (only counted per hour, see complete). Common case: the tenant
+  // has no rule for this request, which is one read and no write.
+  const quick=await this.db.query<{rule_count:number}>(`SELECT count(*)::integer AS rule_count FROM md_transaction_security_rules
+    WHERE tenant_id=$1 AND enabled=true AND event_type=$2 AND (method='*' OR method=$3) AND starts_with($4,path_prefix)`,
+   [input.actor.tenant_id,input.eventType,input.method,input.path]);
   if(Number(quick.rows[0]?.rule_count??0)===0)return {id,blocked:false};
   const blocked=await this.db.transaction(async c=>{
    const {rows}=await c.query<z.infer<typeof rule>>(`SELECT id,label,enabled,event_type,method,path_prefix,threshold,window_seconds,response,flow_api,service_user_id
@@ -63,13 +58,15 @@ export class SecurityMonitorService{
    }return deny;
   });return {id,blocked};
  }
- // Request results are written in one statement every 0.5 s, not one UPDATE per request.
- private readonly completed:Array<{tenant:string;id:string;status:number;elapsed:number;done:()=>void;fail:(e:unknown)=>void}>=[];
+ // Only totals per tenant and hour are kept, written at most every 0.5 s. Nothing says who asked for what.
+ private readonly completed=new Map<string,{requests:number;errors:number;elapsed:number}>();
+ private waiting:Array<{done:()=>void;fail:(e:unknown)=>void}>=[];
  private completeTimer:ReturnType<typeof setTimeout>|null=null;
- async complete(tenant:string,id:string,status:number,elapsed:number){
+ async complete(tenant:string,_id:string,status:number,elapsed:number){
   return new Promise<void>((done,fail)=>{
-   this.completed.push({tenant,id,status,elapsed:Math.min(2147483647,Math.max(0,Math.floor(elapsed))),done,fail});
-   if(this.completed.length>=500){void this.flushCompleted();return;}
+   const total=this.completed.get(tenant)??{requests:0,errors:0,elapsed:0};
+   total.requests+=1;total.errors+=status>=400?1:0;total.elapsed+=Math.max(0,Math.floor(elapsed));
+   this.completed.set(tenant,total);this.waiting.push({done,fail});
    if(!this.completeTimer){
     this.completeTimer=setTimeout(()=>{void this.flushCompleted();},500);
     this.completeTimer.unref?.();
@@ -77,30 +74,35 @@ export class SecurityMonitorService{
   });
  }
  private async flushCompleted(){
-  if(this.completeTimer){clearTimeout(this.completeTimer);this.completeTimer=null;}
-  const batch=this.completed.splice(0,this.completed.length);
+  this.completeTimer=null;
+  const batch=[...this.completed],waiting=this.waiting;
+  this.completed.clear();this.waiting=[];
   if(!batch.length)return;
+  // md_monitor_hours has no setup-audit trigger, so this needs no audit transaction.
+  const direct=typeof this.db.queryUnaudited==='function'?this.db.queryUnaudited.bind(this.db):this.db.query.bind(this.db);
   try{
-   await this.db.query(`UPDATE md_monitor_events e SET status_code=v.status_code,elapsed_ms=v.elapsed_ms
-    FROM unnest($1::uuid[],$2::uuid[],$3::integer[],$4::integer[]) AS v(tenant_id,id,status_code,elapsed_ms)
-    WHERE e.tenant_id=v.tenant_id AND e.id=v.id`,
-    [batch.map(item=>item.tenant),batch.map(item=>item.id),batch.map(item=>item.status),batch.map(item=>item.elapsed)]);
-   batch.forEach(item=>item.done());
-  }catch(error){batch.forEach(item=>item.fail(error));}
+   // Two days are kept: the screen shows the last 24 hours.
+   await direct(`WITH old AS (DELETE FROM md_monitor_hours WHERE tenant_id=ANY($1::uuid[]) AND hour<now()-interval '48 hours')
+    INSERT INTO md_monitor_hours AS h(tenant_id,hour,requests,errors,elapsed_ms)
+    SELECT v.tenant_id,date_trunc('hour',now()),v.requests,v.errors,v.elapsed_ms
+    FROM unnest($1::uuid[],$2::integer[],$3::integer[],$4::bigint[]) AS v(tenant_id,requests,errors,elapsed_ms)
+    WHERE NOT EXISTS(SELECT 1 FROM md_monitor_settings s WHERE s.tenant_id=v.tenant_id AND s.enabled=false)
+    ORDER BY v.tenant_id
+    ON CONFLICT(tenant_id,hour) DO UPDATE SET requests=h.requests+EXCLUDED.requests,
+     errors=h.errors+EXCLUDED.errors,elapsed_ms=h.elapsed_ms+EXCLUDED.elapsed_ms`,
+    [batch.map(item=>item[0]),batch.map(item=>item[1].requests),batch.map(item=>item[1].errors),batch.map(item=>item[1].elapsed)]);
+   waiting.forEach(item=>item.done());
+  }catch(error){waiting.forEach(item=>item.fail(error));}
  }
- async describe(tenant:string,user:string,before?:unknown,requestedLimit?:unknown){
+ async describe(tenant:string,user:string){
   await this.rbac.require(tenant,user,'SecurityMonitoring','read');
-  const limit=Number(requestedLimit??100);
-  if(!Number.isSafeInteger(limit)||limit<1||limit>200)throw Error('Invalid monitoring page size');
-  const parts=typeof before==='string'?before.split('|'):[];
-  if(before!==undefined&&(parts.length!==2||!Number.isFinite(Date.parse(parts[0]))||!z.string().uuid().safeParse(parts[1]).success))throw Error('Invalid monitoring cursor');
-  const [events,rules,settings,totals]=await Promise.all([
-   this.db.query('SELECT id,actor_user_id,correlation_id,event_type,resource,method,status_code,elapsed_ms,source_ip,created_at,created_at::text AS cursor_time FROM md_monitor_events WHERE tenant_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id)<($2::timestamptz,$3::uuid)) ORDER BY created_at DESC,id DESC LIMIT $4',[tenant,parts[0]??null,parts[1]??null,limit+1]),
+  const [rules,settings,totals]=await Promise.all([
    this.db.query('SELECT id,label,enabled,event_type,method,path_prefix,threshold,window_seconds,response,flow_api,service_user_id FROM md_transaction_security_rules WHERE tenant_id=$1 ORDER BY label',[tenant]),
    this.db.query('SELECT enabled,retention_days FROM md_monitor_settings WHERE tenant_id=$1',[tenant]),
-   this.db.query("SELECT count(*)::integer AS requests,count(*) FILTER(WHERE status_code>=400)::integer AS errors,COALESCE(avg(elapsed_ms),0)::integer AS average_ms FROM md_monitor_events WHERE tenant_id=$1 AND created_at>now()-interval '24 hours'",[tenant])]);
-  const page=events.rows.slice(0,limit);
-  return {events:page,rules:rules.rows,settings:settings.rows[0]??{enabled:true,retention_days:365},summary:totals.rows[0],nextCursor:events.rows.length>limit?String(page.at(-1)?.cursor_time)+'|'+String(page.at(-1)?.id):null};
+   this.db.query(`SELECT COALESCE(sum(requests),0)::integer AS requests,COALESCE(sum(errors),0)::integer AS errors,
+     COALESCE(sum(elapsed_ms)/NULLIF(sum(requests),0),0)::integer AS average_ms
+    FROM md_monitor_hours WHERE tenant_id=$1 AND hour>date_trunc('hour',now())-interval '24 hours'`,[tenant])]);
+  return {rules:rules.rows,settings:settings.rows[0]??{enabled:true,retention_days:365},summary:totals.rows[0]};
  }
  async saveRule(tenant:string,user:string,input:unknown){
   await this.rbac.require(tenant,user,'SecurityMonitoring','manage');
@@ -128,29 +130,5 @@ export class SecurityMonitorService{
   await this.rbac.require(tenant,user,'SecurityMonitoring','manage');const p=z.object({enabled:z.boolean(),retention_days:z.number().int().min(90).max(3650)}).strict().safeParse(input);
   if(!p.success)throw Error('Invalid monitoring settings');
   await this.db.query('INSERT INTO md_monitor_settings VALUES($1,$2,$3) ON CONFLICT(tenant_id) DO UPDATE SET enabled=$2,retention_days=$3',[tenant,p.data.enabled,p.data.retention_days]);return {saved:true};
- }
- async prunePreview(tenant:string,user:string){
-  await this.rbac.require(tenant,user,'SecurityMonitoring','manage');
-  const result=await this.db.query<{eligible:string;retention_days:number}>(`
-    SELECT count(e.id)::text AS eligible,
-      COALESCE((SELECT retention_days FROM md_monitor_settings WHERE tenant_id=$1),365)::integer AS retention_days
-    FROM md_monitor_events e
-    WHERE e.tenant_id=$1
-      AND e.created_at<now()-(COALESCE((SELECT retention_days FROM md_monitor_settings WHERE tenant_id=$1),365)*interval '1 day')`,[tenant]);
-  return {eligible:Number(result.rows[0]?.eligible??0),retentionDays:Number(result.rows[0]?.retention_days??365)};
- }
- async prune(tenant:string,user:string,confirmation?:unknown,expectedRetentionDays?:unknown){
-  await this.rbac.require(tenant,user,'SecurityMonitoring','manage');
-  if(confirmation!=='PRUNE'||typeof expectedRetentionDays!=='number'||!Number.isSafeInteger(expectedRetentionDays)
-   ||expectedRetentionDays<90||expectedRetentionDays>3650)
-   throw new Error('Explicit retention cleanup confirmation is required');
-  return this.db.transaction(async c=>{
-   const policy=await c.query<{retention_days:number}>('SELECT retention_days FROM md_monitor_settings WHERE tenant_id=$1 FOR SHARE',[tenant]);
-   const days=Number(policy.rows[0]?.retention_days??365);
-   if(days!==expectedRetentionDays)throw new Error('Retention policy changed; review the cleanup preview again');
-   const result=await c.query(`DELETE FROM md_monitor_events
-     WHERE tenant_id=$1 AND created_at<now()-($2*interval '1 day')`,[tenant,days]);
-   return {removed:result.rowCount??0};
-  });
  }
 }

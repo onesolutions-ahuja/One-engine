@@ -185,7 +185,8 @@ export class AppRuntime {
 
   /** Install one published SQL manifest, never all catalog apps or their executable code. */
   /** installerUserId: who installs (the app's first staff member, Owner, is linked to them). */
-  async install(tenantId:string,appApi:string,seed?:import('../system-support/app-page-seeder.js').AppPageSeed,installerUserId?:string) {
+  /** packageVersion: the store version to install (an app can have two listings); else the newest. */
+  async install(tenantId:string,appApi:string,seed?:import('../system-support/app-page-seeder.js').AppPageSeed,installerUserId?:string,packageVersion?:number) {
     await this.db.transaction(async client=>{
       // Serialize tenant install/uninstall so dependency checks cannot race removal.
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[tenantId+':app-lifecycle']);
@@ -201,8 +202,8 @@ export class AppRuntime {
       const app=rows[0];
       const {rows:versions}=await client.query<{version:number;description:string;brand_color:string}>(`
         SELECT version,description,brand_color FROM md_app_package_versions
-        WHERE app_id=$1 AND published=true ORDER BY version DESC LIMIT 1
-      `,[app.id]);
+        WHERE app_id=$1 AND published=true AND ($2::integer IS NULL OR version=$2) ORDER BY version DESC LIMIT 1
+      `,[app.id,packageVersion??null]);
       const published=versions[0];
       if(published){
         const {rows:dependencies}=await client.query<{
@@ -300,13 +301,13 @@ export class AppRuntime {
         SELECT version FROM md_tenant_app_installed_versions
         WHERE tenant_id=$1 AND app_id=$2 FOR UPDATE
       `,[tenantId,app.id]);
-      if(current[0]&&current[0].version>published.version)
+      if(packageVersion===undefined&&current[0]&&current[0].version>published.version)
         throw new Error('App downgrade is not allowed');
       await client.query(`
         INSERT INTO md_tenant_app_installed_versions(tenant_id,app_id,version)
         VALUES($1,$2,$3)
         ON CONFLICT(tenant_id,app_id) DO UPDATE SET
-          version=EXCLUDED.version,installed_at=now()
+          version=GREATEST(md_tenant_app_installed_versions.version,EXCLUDED.version),installed_at=now()
       `,[tenantId,app.id,published.version]);
     });
   }
@@ -419,12 +420,13 @@ export class AppRuntime {
     const {rows}=await this.db.query<{
       id:string;api_name:string;label:string;app_type:'Application'|'ConnectorApp';description:string|null;installed:boolean;
       expires_at:Date|null;licensed:boolean;package_version:number|null;installed_version:number|null;
-      credential_name:string|null;credential_base_url:string|null;credential_auth_type:string|null
+      credential_name:string|null;credential_base_url:string|null;credential_auth_type:string|null;edition:'TS'|'GO'|null
     }>(`
-      SELECT a.id,a.app_type,COALESCE(m.api_name,a.api_name) AS api_name,COALESCE(m.label,a.label) AS label,
+      SELECT a.id,a.app_type,CASE WHEN pub.app_id IS NOT NULL THEN ed.edition END AS edition,COALESCE(m.api_name,a.api_name) AS api_name,COALESCE(m.label,a.label) AS label,
         COALESCE(m.description,p.description) AS description,
-        (i.app_id IS NOT NULL) AS installed,iv.version AS installed_version,
-        CASE WHEN pub.listed=false THEN iv.version ELSE p.version END AS package_version,e.expires_at,
+        (i.app_id IS NOT NULL AND ed.here) AS installed,
+        CASE WHEN pub.app_id IS NULL THEN iv.version ELSE COALESCE(sc.store_version,CASE WHEN ed.here THEN iv.version END) END AS installed_version,
+        CASE WHEN ed.listed=false THEN COALESCE(sc.store_version,iv.version) ELSE p.version END AS package_version,e.expires_at,
         c.credential_name,cred.base_url AS credential_base_url,cred.auth_type AS credential_auth_type,
         (COALESCE(e.active,false) AND
           (e.expires_at IS NULL OR e.expires_at>now())) AS licensed
@@ -435,18 +437,28 @@ export class AppRuntime {
       LEFT JOIN md_tenant_app_installed_versions iv ON iv.tenant_id=$1 AND iv.app_id=a.id
       LEFT JOIN md_connector_app_credentials c ON c.tenant_id=$1 AND c.app_id=a.id
       LEFT JOIN md_named_credentials cred ON cred.tenant_id=$1 AND cred.id=c.credential_id
+      LEFT JOIN md_app_publications pub ON pub.app_id=a.id
+      -- A published app has two listings, its TS and its GO version; anything else is one row.
+      CROSS JOIN LATERAL (
+        SELECT x.edition,CASE WHEN x.edition='GO' THEN pub.go_listed ELSE pub.listed END AS listed,
+          -- Installed before copies were kept: it counts as the TS listing.
+          (pub.app_id IS NULL OR EXISTS(SELECT 1 FROM md_app_store_copies c WHERE c.tenant_id=$1 AND c.app_id=a.id AND c.edition=x.edition AND c.installed)
+            OR x.edition='TS' AND NOT EXISTS(SELECT 1 FROM md_app_store_copies c WHERE c.tenant_id=$1 AND c.app_id=a.id AND c.installed)) AS here
+        FROM (VALUES('TS'),('GO')) x(edition) WHERE x.edition='TS' OR pub.app_id IS NOT NULL
+      ) ed
+      LEFT JOIN md_app_store_copies sc ON sc.tenant_id=$1 AND sc.app_id=a.id AND sc.edition=ed.edition AND sc.installed
       LEFT JOIN LATERAL (
         SELECT version,description FROM md_app_package_versions
-        WHERE app_id=a.id AND published=true ORDER BY version DESC LIMIT 1
+        WHERE app_id=a.id AND published=true AND (pub.app_id IS NULL OR edition=ed.edition) ORDER BY version DESC LIMIT 1
       ) p ON true
-      LEFT JOIN md_app_publications pub ON pub.app_id=a.id
       WHERE a.enabled=true AND (a.tenant_owner_id IS NULL OR a.tenant_owner_id=$1)
         -- The publisher has the app itself, not its store copy; a hidden app stays for who installed it.
-        AND (pub.app_id IS NULL OR (pub.source_tenant_id<>$1 AND (pub.listed OR i.app_id IS NOT NULL)))
-      ORDER BY a.label
+        AND (pub.app_id IS NULL OR (pub.source_tenant_id<>$1 AND (ed.listed AND p.version IS NOT NULL OR i.app_id IS NOT NULL AND ed.here)))
+      ORDER BY a.label,ed.edition DESC
     `,[tenantId]);
     return {records:rows.map(row=>({
-      Id:row.id,Name:row.label,AppKey__c:row.api_name,
+      Id:row.id,Name:row.edition==='GO'?row.label+' GO':row.label,AppKey__c:row.api_name,
+      ...(row.edition?{Edition__c:row.edition}:{}),
       AppType__c:row.app_type??'Application',
       Category__c:row.app_type==='ConnectorApp'?'Connector Apps':'Applications',
       Description__c:row.description??'',CredentialName__c:row.credential_name??'',

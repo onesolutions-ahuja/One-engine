@@ -140,14 +140,25 @@ test('the real till app is published, installed, updated and published to GO (Po
   const {version}=await ok(maker,'POST','/metadata/apps/smarttill/versions',{pages:names,menu:[names[0]],home:names[0]});
   assert.equal(await twice(),1,'saving the app gives the second one its own name');
   await ok(maker,'POST','/metadata/apps/smarttill/versions/'+version+'/publish',{});
+  // The GO listing takes what the maker's own GO app runs.
+  const goBuilt=async(token:string)=>{
+   assert.equal((await ok(token,'POST','/metadata/apps/smarttill/publish-go',{})).status,'published');
+   let build:Body={};
+   for(let i=0;i<240&&!['built','build-failed'].includes(build.status);i++){
+    await new Promise(resolve=>setTimeout(resolve,500));
+    build=(await ok(token,'GET','/metadata/apps/smarttill/publish-go/report')).report?.build??{};
+   }
+   assert.equal(build.status,'built',JSON.stringify(build).slice(0,3000));
+  };
+  await goBuilt(maker);
 
   const install=async(slug:string)=>{
    const token=await login(slug);
    await ok(token,'POST','/connector-apps/smarttill/licence',{active:true,expiresAt:null});
-   const plan=await ok(token,'GET','/apps/smarttill/install-preview');
+   const plan=await ok(token,'GET','/apps/smarttill/install-preview?edition=GO');
    assert.equal(plan.canInstall,true,JSON.stringify(plan).slice(0,3000));
    const started=Date.now();
-   const result=await ok(token,'POST','/apps/smarttill/install',{installPrerequisites:true});
+   const result=await ok(token,'POST','/apps/smarttill/install',{installPrerequisites:true,edition:'GO'});
    console.log(slug,'installed in',Date.now()-started,'ms',JSON.stringify({flowWarnings:result.flowWarnings,skipped:result.skippedFields,publishWarning:result.publishWarning}));
    assert.deepEqual(result.skippedFields,[]);assert.deepEqual(result.flowWarnings,[]);assert.equal(result.publishWarning,undefined);
    return token;
@@ -160,12 +171,12 @@ test('the real till app is published, installed, updated and published to GO (Po
    assert.deepEqual([...(all?['AdjustedQty']:[]),'PurchasedQty','SoldQty','StockLevel'].filter(name=>!product.some(field=>field.apiName===name)),[]);
   };
   const choose=async(all:boolean)=>{
-   const found=await ok(maker,'GET','/platform/apps/smarttill/publish');
+   const found=await ok(maker,'GET','/platform/apps/smarttill/publish?edition=GO');
    return Object.fromEntries(['objects','objectConfigurations','components','flows','permissionSets'].map(key=>
     [key,(found.available[key] as Body[]).filter(item=>all||item.suggested).map(item=>item.apiName)]));
   };
   // As the dialog ticks it.
-  await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(false)});
+  await ok(maker,'POST','/platform/apps/smarttill/publish?edition=GO',{description:'Till',pages:[],...await choose(false)});
   const shopA=await install('shopa');
   await computed(shopA,false);
   assert.match((await ok(shopA,'GET','/tenant/brand')).logo,/maker\.png$/);
@@ -179,7 +190,7 @@ test('the real till app is published, installed, updated and published to GO (Po
   // A package listed before that: the names are still made unique on install.
   await db.query("UPDATE md_app_package_manifests SET metadata_package=replace(metadata_package::text,'\"PrThanks\"','\"PrGift\"')::jsonb");
   // Everything ticked: a new tenant, and an update of the one that has it.
-  await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(true)});
+  await ok(maker,'POST','/platform/apps/smarttill/publish?edition=GO',{description:'Till',pages:[],...await choose(true)});
   // An app listed before pictures were stored with it: the maker's own are used.
   await db.query('DELETE FROM md_app_package_assets');
   const shopB=await install('shopb');
@@ -202,7 +213,7 @@ test('the real till app is published, installed, updated and published to GO (Po
    assert.deepEqual(shape(theirs.page),shape(mine.page),key);
   }
 
-  // Installed is live: as the GO app, and not as the TS one.
+  // Installed from the GO listing is live as the GO app, and not as the TS one.
   for(const token of [shopA,shopB])
    assert.deepEqual((await ok(token,'GET','/go-publish/apps')).apps.map((row:Body)=>row.apiName),['smarttill']);
   // A shop whose pages still name the maker's pictures (installed before they came along) sees them too:
@@ -224,13 +235,13 @@ test('the real till app is published, installed, updated and published to GO (Po
   };
   await paper(shopB,'smart_till_receipt_print','OUR RECEIPT');
   await paper(maker,'smart_till_receipt_print','MAKER RECEIPT');await paper(maker,'smart_till_bill_print','MAKER BILL');
-  await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(true)});
+  await ok(maker,'POST','/platform/apps/smarttill/publish?edition=GO',{description:'Till',pages:[],...await choose(true)});
   for(let i=0;i<2;i++)await install('shopb');
   assert.deepEqual([await paper(shopB,'smart_till_receipt_print'),await paper(shopB,'smart_till_bill_print')],['OUR RECEIPT','MAKER BILL']);
   await install('shopa');
   assert.deepEqual([await paper(shopA,'smart_till_receipt_print'),await paper(shopA,'smart_till_bill_print')],['MAKER RECEIPT','MAKER BILL']);
   // And again with the next update: still its own.
-  await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(true)});
+  await ok(maker,'POST','/platform/apps/smarttill/publish?edition=GO',{description:'Till',pages:[],...await choose(true)});
   await install('shopb');assert.equal(await paper(shopB,'smart_till_receipt_print'),'OUR RECEIPT');
   // Uninstalled: gone from the menus with everything it brought kept, and an install brings it back.
   const goNames=async(token:string)=>(await ok(token,'GET','/go-publish/apps')).apps.map((row:Body)=>row.apiName);
@@ -290,8 +301,8 @@ test('the real till app is published, installed, updated and published to GO (Po
   for(const name of ['quidtill_receipt_print','smart_till_receipt_print'])
    assert.equal((await ok(maker,'GET','/apps/smarttill/print-templates/'+name+'?formFactor=Desktop')).page.apiName,'quidtill_receipt_print',name);
   // Published again, the store app has them by their new names, and none is missing.
-  const again=await ok(maker,'GET','/platform/apps/smarttill/publish');
-  await ok(maker,'POST','/platform/apps/smarttill/publish',{description:'Till',pages:[],...await choose(true)});
+  const again=await ok(maker,'GET','/platform/apps/smarttill/publish?edition=GO');
+  await ok(maker,'POST','/platform/apps/smarttill/publish?edition=GO',{description:'Till',pages:[],...await choose(true)});
   await install('shopb');
   for(const name of done!.renamed)assert.equal((await ok(shopB,'GET','/apps/smarttill/print-templates/'+name+'?formFactor=Desktop')).page.apiName,name);
   assert.ok(again);
@@ -299,13 +310,7 @@ test('the real till app is published, installed, updated and published to GO (Po
   const live=(await ok(shopB,'GET','/metadata/apps/smarttill/versions')).versions.find((row:Body)=>row.published);
   const ts=await ok(shopB,'POST','/metadata/apps/smarttill/versions/'+live.version+'/publish',{});
   assert.ok(ts.standalone.version>0,JSON.stringify(ts.standalone));assert.equal(ts.standalone.error,null);
-  assert.equal((await ok(shopB,'POST','/metadata/apps/smarttill/publish-go',{})).status,'published');
-  let build:Body={};
-  for(let i=0;i<240&&!['built','build-failed'].includes(build.status);i++){
-   await new Promise(resolve=>setTimeout(resolve,500));
-   build=(await ok(shopB,'GET','/metadata/apps/smarttill/publish-go/report')).report?.build??{};
-  }
-  assert.equal(build.status,'built',JSON.stringify(build).slice(0,3000));
+  await goBuilt(shopB);
  }finally{
   for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value;
   rmSync(goRoot,{recursive:true,force:true});

@@ -34,6 +34,8 @@ export type GoCurrent={version:number;appApi:string;tenantId:string;appId:string
 /** What a version was made from; versions published before this was recorded have none. */
 export type GoSource={appVersion:number|null;pages:Array<{page:string;layout:string;version:number}>;builtBy?:string};
 export const GO_SOURCE_FILE='source.json';
+/** Versions of a GO app that was uninstalled (see stop). */
+const UNINSTALLED='uninstalled';
 
 export class GoAppFolder{
  readonly dir:string;
@@ -77,6 +79,8 @@ export class GoAppFolder{
     const number=Number(building?.[1]??name);
     if(Number.isInteger(number))taken.push(number);
    }
+   for(const name of await readdir(join(this.dir,UNINSTALLED)).catch(missing)??[])
+    if(/^[1-9]\d*$/.test(name))taken.push(Number(name));
    const version=Math.max(appVersion??1,Math.max(...taken)+1);
    try{await mkdir(this.buildingDir(version));return version;}
    catch(error){if((error as {code?:string}).code!=='EEXIST')throw error;}
@@ -143,6 +147,22 @@ export class GoAppFolder{
    ...(source?.builtBy?{builtBy:source.builtBy}:{}),restoredAt:new Date().toISOString(),restoredBy:userId};
   await this.run(next);
   return next;
+ }
+ /** Uninstalled while the company keeps the app's TS version: the Go server stops running it. Its files
+  * are set aside, so a later install never gives a version number twice. */
+ async stop():Promise<void>{
+  if(!existsSync(this.dir))return;
+  const aside=join(this.dir,UNINSTALLED);
+  await mkdir(aside,{recursive:true});
+  for(const version of await this.versions()){
+   await rm(join(aside,String(version)),{recursive:true,force:true});
+   await rename(this.versionDir(version),join(aside,String(version)));
+  }
+  // The Go server looks again when the pointer goes, and finds no versions.
+  await rm(join(this.dir,'versions'),{recursive:true,force:true});
+  await rm(join(this.dir,'current.json'),{force:true});
+  // Only the newest is needed: it keeps the count.
+  for(const name of (await readdir(aside)).map(Number).sort((a,b)=>b-a).slice(1))await rm(join(aside,String(name)),{recursive:true,force:true});
  }
  pathOf(root:string,version:number):string{return relative(root,this.versionDir(version));}
 }

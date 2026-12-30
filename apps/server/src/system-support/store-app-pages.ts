@@ -1,3 +1,5 @@
+import {findGoApp,goPublishRoot} from './go-publish-folder.js';
+import type {StoreEdition} from './store-editions.js';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {PageRuntime} from '../system-files/page-runtime.js';
 import type {MetadataPackage} from './metadata-package-service.js';
@@ -26,10 +28,24 @@ export function pageTargets(text:string):{screens:string[];templates:string[]}{
 
 export type AppContents={liveVersion:number|null;pages:string[];templates:string[];missingTemplates:string[];words:Set<string>};
 
-/** Everything the app's live version shows or prints, read from its published layouts. */
-export async function appContents(db:Pick<SqlPersistence,'query'>,pages:Pick<PageRuntime,'metadata'>,
- tenant:string,app:string,required:readonly string[]):Promise<AppContents>{
- const live=await db.query<{version:number}>(
+/** The app version the running GO app was made from, with the layout versions it has ('page/Variant');
+ * null when no GO app runs, or its saved version is not known any more. */
+export async function goAppVersion(db:Pick<SqlPersistence,'query'>,tenant:string,app:string,
+ root=goPublishRoot()):Promise<{version:number;goVersion:number;layouts:Map<string,number>}|null>{
+ const running=root?await findGoApp(root,tenant,app):null;
+ const version=running?(await running.folder.source(running.current.version,running.current))?.appVersion:null;
+ if(!running||!Number.isInteger(version))return null;
+ const {rows}=await db.query<{page_api:string;layout_variant:string;page_version:number}>(`SELECT page_api,layout_variant,page_version
+  FROM md_app_version_pages WHERE tenant_id=$1 AND app_api=$2 AND version=$3`,[tenant,app,version]);
+ return rows.length?{version:version as number,goVersion:running.current.version,
+  layouts:new Map(rows.map(row=>[row.page_api+'/'+row.layout_variant,row.page_version]))}:null;
+}
+
+/** Everything the app's live version shows or prints, read from its published layouts; or everything one
+ * saved version does (go: the one its GO app runs), read from that version's own layouts. */
+export async function appContents(db:Pick<SqlPersistence,'query'>,pages:Pick<PageRuntime,'metadata'|'version'>,
+ tenant:string,app:string,required:readonly string[],go?:{version:number;layouts:ReadonlyMap<string,number>}|null):Promise<AppContents>{
+ const live=go!==undefined?{rows:go?[{version:go.version}]:[]}:await db.query<{version:number}>(
   'SELECT version FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2 AND published=true',[tenant,app]);
  const liveVersion=live.rows[0]?.version??null;
  const listed=liveVersion===null?[]:(await db.query<{page_api:string}>(`SELECT DISTINCT page_api FROM md_app_version_pages
@@ -44,7 +60,12 @@ export async function appContents(db:Pick<SqlPersistence,'query'>,pages:Pick<Pag
   if(found.has(name))continue;
   found.add(name);
   const layouts:unknown[]=[];
-  for(const variant of VARIANTS)layouts.push((await pages.metadata(tenant,name,variant)).components);
+  const own=[...go?.layouts.keys()??[]].some(key=>key.startsWith(name+'/'));
+  for(const variant of VARIANTS){
+   const version=go?.layouts.get(name+'/'+variant);
+   if(own&&!version)continue;
+   layouts.push((version?await pages.version(tenant,name,variant,version):await pages.metadata(tenant,name,variant)).components);
+  }
   const text=JSON.stringify(layouts);
   for(const word of text.match(/[A-Za-z][A-Za-z0-9_]*/g)??[])words.add(word);
   const targets=pageTargets(text);
@@ -62,13 +83,14 @@ export async function appContents(db:Pick<SqlPersistence,'query'>,pages:Pick<Pag
  * version, or saved page changes. Store updates are then locked for that app. */
 export async function storeCopyEdited(db:Pick<SqlPersistence,'query'>,tenant:string,appId:string,app:string):Promise<boolean>{
  const [store,versions]=await Promise.all([
-  db.query<{app_version:number}>('SELECT app_version FROM md_app_store_copies WHERE tenant_id=$1 AND app_id=$2',[tenant,appId]),
+  // One row per installed listing (TS, GO): the newest is what the pages hold now.
+  db.query<{app_version:number}>('SELECT app_version FROM md_app_store_copies WHERE tenant_id=$1 AND app_id=$2 ORDER BY app_version DESC',[tenant,appId]),
   db.query<{latest:number|null;live:number|null}>(`SELECT max(version) AS latest,max(version) FILTER (WHERE published) AS live
    FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2`,[tenant,app])]);
  const {latest,live}=versions.rows[0]??{latest:null,live:null};
  const written=store.rows[0]?.app_version;
  if(written===undefined)return latest!==null;
- if(latest!==written||(live!==null&&live!==written))return true;
+ if(latest!==written||(live!==null&&!store.rows.some(row=>row.app_version===live)))return true;
  const drafts=await db.query(`SELECT 1 FROM md_app_version_pages v
   JOIN md_page_definitions p ON p.tenant_id=v.tenant_id AND p.api_name=v.page_api
   JOIN md_page_layout_heads h ON h.tenant_id=p.tenant_id AND h.page_id=p.id AND h.variant=v.layout_variant
@@ -80,13 +102,15 @@ export async function storeCopyEdited(db:Pick<SqlPersistence,'query'>,tenant:str
 /** Print templates the company changed after the store last wrote them. Its own receipt stays its own,
  * with every later update too (own_templates). */
 export async function editedTemplates(db:Pick<SqlPersistence,'query'>,tenant:string,appId:string,names:readonly string[]):Promise<Set<string>>{
- return new Set((await db.query<{api_name:string}>(`SELECT DISTINCT p.api_name FROM md_app_store_copies s
-  JOIN md_page_definitions p ON p.tenant_id=s.tenant_id AND p.enabled=true AND p.api_name=ANY($3::text[])
+ return new Set((await db.query<{api_name:string}>(`SELECT DISTINCT p.api_name FROM (SELECT max(written_at) AS written_at
+   FROM md_app_store_copies WHERE tenant_id=$1 AND app_id=$2) s
+  JOIN md_page_definitions p ON p.tenant_id=$1 AND p.enabled=true AND p.api_name=ANY($3::text[])
   JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id AND d.page_type=$4
   JOIN md_page_layout_heads h ON h.tenant_id=p.tenant_id AND h.page_id=p.id
   JOIN md_page_layout_versions v ON v.tenant_id=h.tenant_id AND v.page_id=h.page_id AND v.variant=h.variant
    AND v.version IN (h.draft_version,h.published_version)
-  WHERE s.tenant_id=$1 AND s.app_id=$2 AND (v.created_at>s.written_at OR p.api_name=ANY(s.own_templates))`,[tenant,appId,[...names],TEMPLATE])).rows.map(row=>row.api_name));
+  WHERE v.created_at>s.written_at OR EXISTS(SELECT 1 FROM md_app_store_copies c
+   WHERE c.tenant_id=$1 AND c.app_id=$2 AND p.api_name=ANY(c.own_templates))`,[tenant,appId,[...names],TEMPLATE])).rows.map(row=>row.api_name));
 }
 
 type PackagedPage=MetadataPackage['contents']['pages'][number]&{layouts?:Array<Record<string,unknown>>};
@@ -95,9 +119,12 @@ type PackagedPage=MetadataPackage['contents']['pages'][number]&{layouts?:Array<R
 export async function writeStoreVersion(db:SqlPersistence,pages:PageRuntime,actor:{tenant_id:string;user_id:string},
  app:{id:string;api:string;storeVersion:number},pkg:MetadataPackage,menu:readonly string[],home:string,
  /** Pages this same install has just saved: only their layouts are left to write. */
- saved:ReadonlySet<string>=new Set(),
+ saved:ReadonlySet<string>,
  /** The company's own versions of print templates: not written over. */
- keep:ReadonlySet<string>=new Set()):Promise<number>{
+ keep:ReadonlySet<string>,
+ /** Which listing this is; both: the other one is installed too; keepPublished: that other one is live from
+  * the pages' published design, so that stays as it is. */
+ listing:{edition:StoreEdition;both:boolean;keepPublished:boolean}):Promise<number>{
  const tenant=actor.tenant_id;
  const owned=new Set((await db.query<{component_api:string}>(`SELECT component_api FROM md_metadata_package_components
   WHERE tenant_id=$1 AND package_api=$2 AND component_type='page' AND component_state='Active'`,
@@ -109,7 +136,7 @@ export async function writeStoreVersion(db:SqlPersistence,pages:PageRuntime,acto
   if(!owned.has(page.apiName)||keep.has(page.apiName))continue;
   const {layouts=[],...base}=page;
   const current=await pages.metadata(tenant,page.apiName) as unknown as Record<string,unknown>;
-  if(!saved.has(page.apiName)){
+  if(!saved.has(page.apiName)&&!listing.keepPublished){
    await pages.save(tenant,page.apiName,{...base,revision:current.revision,
     activationAssignments:current.activationAssignments});
   }
@@ -118,7 +145,7 @@ export async function writeStoreVersion(db:SqlPersistence,pages:PageRuntime,acto
   const packaged=new Set((layouts as Array<Record<string,unknown>>).map(layout=>layout.layoutVariant));
   const stale=(await db.query<{variant:string}>(`SELECT h.variant FROM md_page_layout_heads h
    JOIN md_page_definitions p ON p.tenant_id=h.tenant_id AND p.id=h.page_id
-   WHERE h.tenant_id=$1 AND p.api_name=$2 AND h.variant<>'Desktop' AND h.published_version IS NOT NULL`,[tenant,page.apiName])).rows
+   WHERE h.tenant_id=$1 AND p.api_name=$2 AND h.variant<>'Desktop' AND (h.published_version IS NOT NULL OR $3)`,[tenant,page.apiName,listing.both])).rows
    .filter(row=>!packaged.has(row.variant)).map(row=>({...desktop,layoutVariant:row.variant}));
   for(const layout of [desktop,...layouts,...stale] as Array<Record<string,unknown>>){
    const variant=layout.layoutVariant as Variant;
@@ -130,8 +157,8 @@ export async function writeStoreVersion(db:SqlPersistence,pages:PageRuntime,acto
   }
  }
  const version=await recordAppVersion(db,tenant,app.api,names,[],actor.user_id,menu,home);
- await db.query(`INSERT INTO md_app_store_copies(tenant_id,app_id,store_version,app_version,own_templates) VALUES($1,$2,$3,$4,$5::text[])
-  ON CONFLICT(tenant_id,app_id) DO UPDATE SET store_version=EXCLUDED.store_version,app_version=EXCLUDED.app_version,
-  own_templates=EXCLUDED.own_templates,written_at=now()`,[tenant,app.id,app.storeVersion,version,[...keep]]);
+ await db.query(`INSERT INTO md_app_store_copies(tenant_id,app_id,store_version,app_version,own_templates,edition) VALUES($1,$2,$3,$4,$5::text[],$6)
+  ON CONFLICT(tenant_id,app_id,edition) DO UPDATE SET store_version=EXCLUDED.store_version,app_version=EXCLUDED.app_version,
+  own_templates=EXCLUDED.own_templates,installed=true,written_at=now()`,[tenant,app.id,app.storeVersion,version,[...keep],listing.edition]);
  return version;
 }

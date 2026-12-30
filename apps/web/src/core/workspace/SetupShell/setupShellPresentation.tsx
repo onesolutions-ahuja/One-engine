@@ -571,10 +571,10 @@ export function renderSetupShell(ctx: any) {
             grantLicence={async(appKey:string)=>{
               await apiRequest('/connector-apps/'+encodeURIComponent(appKey)+'/licence',{method:'POST',body:'{}'});
             }}
-            installApp={async(appKey:string)=>{
+            installApp={async(appKey:string,edition?:'TS'|'GO')=>{
               // The install preview lists any connector installed alongside the app.
               const result=await apiRequest<unknown>('/apps/'+encodeURIComponent(appKey)+'/install',
-                {method:'POST',body:JSON.stringify({installPrerequisites:true})});
+                {method:'POST',body:JSON.stringify({installPrerequisites:true,edition})});
               const [installed,published]=await Promise.all([
                 apiRequest<{apps:LightningAppMetadata[]}>('/metadata/apps'),
                 apiRequest<{pages:LightningPageMetadata[]}>('/metadata/pages')]);
@@ -585,10 +585,14 @@ export function renderSetupShell(ctx: any) {
               if(Array.isArray(snapshot.credentials))setNamedCredentials(snapshot.credentials);
               return result;
             }}
-            openApp={(appKey:string)=>openGoApp(apiRequest,appKey)}
-            previewInstall={(appKey:string)=>apiRequest('/apps/'+encodeURIComponent(appKey)+'/install-preview')}
-            uninstallApp={async(appKey:string)=>{
-              await apiRequest('/metadata/apps/'+encodeURIComponent(appKey),{method:'DELETE'});
+            openApp={async(appKey:string,edition?:'TS'|'GO')=>{
+              if(edition!=='TS')return openGoApp(apiRequest,appKey);
+              openInstalledApp(appKey);
+              return true;
+            }}
+            previewInstall={(appKey:string,edition?:'TS'|'GO')=>apiRequest('/apps/'+encodeURIComponent(appKey)+'/install-preview'+(edition?'?edition='+edition:''))}
+            uninstallApp={async(appKey:string,edition?:'TS'|'GO')=>{
+              await apiRequest('/metadata/apps/'+encodeURIComponent(appKey)+(edition?'?edition='+edition:''),{method:'DELETE'});
               const [installed,published]=await Promise.all([
                 apiRequest<{apps:LightningAppMetadata[]}>('/metadata/apps'),
                 apiRequest<{pages:LightningPageMetadata[]}>('/metadata/pages')]);

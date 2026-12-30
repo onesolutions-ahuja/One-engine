@@ -1,6 +1,7 @@
 import { currentFormFactor } from '../../workspace/Responsive/useFormFactor';
 import {renamedAppId,shortAppEntry} from '../../workspace/Navigation/shortAppEntry';
 import {guestSessionHeaders} from '../GuestAccess/guestAccess';
+import {platformHeaders} from './platformSurface';
 import {createRecordBatcher} from './recordBatch';
 import {createRecordPageCoalescer} from './recordPageCoalescer';
 import {invalidatePageMediaAssets,setPageMediaBlobReader} from '../../pages/PageRuntime/pageMediaAssetCoalescer';
@@ -38,7 +39,7 @@ function refreshAccessToken() {
   if (!refreshInFlight) {
     const startedToken = accessToken;
     refreshInFlight = withAuthRefreshLock(() =>
-      fetch(`${apiBase}/auth/refresh`, { method: 'POST', credentials: 'include', headers: guestSessionHeaders() })
+      fetch(`${apiBase}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { ...guestSessionHeaders(), ...platformHeaders() } })
     )
       .then(async (response) => {
         if (!response.ok) {
@@ -128,7 +129,7 @@ export function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   // semantics (cache mode, credentials, abort signal, headers, etc.) and must
   // remain an independent request.
   if (init !== undefined) return performApiRequest<T>(path, init);
-  const key = JSON.stringify([accessToken ?? null, path,
+  const key = JSON.stringify([accessToken ?? null, path, Boolean(platformHeaders()['X-Une-Platform']),
     path.startsWith('/records/')?recordReadGeneration:0]);
   const existing = inFlightGetRequests.get(key);
   if (existing) return existing as Promise<T>;
@@ -153,6 +154,7 @@ async function performApiRequest<T>(path: string, init?: RequestInit): Promise<T
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init?.headers,
       ...guestSessionHeaders(),
+      ...platformHeaders(),
       'X-MetaDrive-Request-Source': 'web-app'
     }
   });
@@ -206,7 +208,7 @@ async function performApiRequest<T>(path: string, init?: RequestInit): Promise<T
 export async function apiStream(path:string,signal:AbortSignal):Promise<Response> {
  const send=(token:string|undefined)=>fetch(apiBase+path,{
   method:'GET',signal,credentials:'include',
-  headers:{Accept:'text/event-stream',...(token?{Authorization:'Bearer '+token}:{}),
+  headers:{Accept:'text/event-stream',...(token?{Authorization:'Bearer '+token}:{}),...platformHeaders(),
    'X-MetaDrive-Request-Source':'web-app'}
  });
  const original=accessToken;
@@ -227,6 +229,7 @@ export async function apiDownload(path: string, init?: RequestInit): Promise<Blo
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init?.headers,
+      ...platformHeaders(),
       'X-MetaDrive-Request-Source': 'web-app'
     }
   });

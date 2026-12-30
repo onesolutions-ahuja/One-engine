@@ -12,6 +12,7 @@ import { relatedLookupFilterOperators } from '../../records/RecordWorkspace/reco
 
 
 import { objectSettings, parseAppRoute, appRoutePath, keepScreenParams, renamedAppId, type AppRoute } from '../Navigation/appRouting';
+import {reloadForStaff} from '../../authentication/Client/staffSurface';
 import {standaloneEntryForAppId} from '../Standalone/standaloneEntries';
 import { NavigationLoadTime, resolveCurrentAppNavigation } from '../Navigation/appNavigationView';
 import { reconcileNavigationOrder } from '../Navigation/appNavigation';
@@ -543,6 +544,7 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
       }
       setRouteTiming({ routeKey: window.location.pathname + window.location.search, startedAt: performance.now(), kind: 'navigation', authMs: null });
       setRoute(nextRoute);
+      reloadForStaff(route.kind === 'setup', nextRoute.kind === 'setup');
       setCurrentAppId(renamedAppId(new URLSearchParams(window.location.search).get('appId') || 'Records'));
     };
     window.addEventListener('popstate', syncRoute);
@@ -621,6 +623,7 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
       else window.history.pushState({}, '', path);
     }
     setRoute(routeWithApp);
+    reloadForStaff(route.kind === 'setup', routeWithApp.kind === 'setup');
     if (routeWithApp.kind !== 'setup') setCurrentAppId(routeWithApp.appId ?? 'Records');
     return true;
   };

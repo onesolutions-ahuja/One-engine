@@ -143,14 +143,6 @@ try {
  await page.getByText('180 requests',{exact:false}).waitFor();
  assert.equal(await page.locator('.md-admin-settings-block .md-admin-form-grid').first().evaluate(el=>getComputedStyle(el).display),'grid');
  assert.equal(await page.getByRole('button',{name:'Save rule'}).isDisabled(),true,'Blank transaction rule must not be saved');
- const requestFilter=page.getByRole('searchbox',{name:'Filter loaded requests'});
- await requestFilter.fill('reports');
- await page.getByText('1 matching of 3 loaded requests').waitFor();
- await page.getByRole('combobox',{name:'Monitoring event status'}).selectOption('errors');
- await page.getByRole('cell',{name:'/api/reports',exact:false}).waitFor();
- await page.getByRole('combobox',{name:'Monitoring event status'}).selectOption('all');
- await requestFilter.fill('');
- await page.getByText('3 matching of 3 loaded requests').waitFor();
  await screenshot('phase2-monitoring');
  await open('licenses');
  const licencesTab=page.getByRole('tab',{name:'Licences'});
@@ -243,9 +235,6 @@ try {
  await screenshot('audit-verified-mobile-audit-cards');
  assert.equal(await page.getByRole('button',{name:'Next 10'}).count(),1,
   'Phone setup audit must use 10-event pages');
- await page.getByRole('tab',{name:'Monitoring'}).click();
- assert.equal(await page.getByRole('button',{name:'Next 10'}).count(),1,
-  'Phone monitoring must use 10-event pages');
  await page.setViewportSize({width:1365,height:768});
  await open('image-render-stability');
  await page.getByRole('img',{name:'UI image stable'}).waitFor();

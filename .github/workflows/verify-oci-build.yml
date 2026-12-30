@@ -103,7 +103,7 @@ jobs:
       - name: Mail administration
         env:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test
-        run: node --import tsx --test apps/server/test/mailAdmin.test.ts
+        run: node --import tsx --test apps/server/test/mailAdmin.test.ts apps/server/test/monitorHours.test.ts
       - name: Publish GO on a database
         env:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test

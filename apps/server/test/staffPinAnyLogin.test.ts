@@ -167,9 +167,17 @@ test('a staff PIN works under any login of the shop (PostgreSQL)',{skip:!url,tim
    refused(await update(plainB,cat,{Pin:'9999'}),'a manager');
    refused(await update(plainB,adam,{Pin:'9999'}),'a manager, the Admin');
    refused(await update(plainB,max,{Role:'Admin',PermissionSet:null}),'a manager, for himself');
-   ok(await update(plainB,max,{Pin:'2323'}));
+   refused(await update(plainB,max,{Pin:'2323'}),'a manager, his own PIN');
+   refused(await update(plainB,max,{PinSet:false}),'or its reset');
+   assert.equal((await http(plainB,'POST','/me/till-pin',{password,pin:'9898'})).status,403,"nor the user's own PIN");
+   const maxSet=await setId('TillManager');
+   await db.query("INSERT INTO md_permission_rules(tenant_id,permission_set_id,resource,action,effect) VALUES($1,$2,'SystemPermission:ManageUsers','read','allow')",[tenant,maxSet]);
+   refused(await update(plainB,max,{Pin:'2323'}),'also when his set may manage users');
+   await db.query("DELETE FROM md_permission_rules WHERE tenant_id=$1 AND permission_set_id=$2 AND resource='SystemPermission:ManageUsers'",[tenant,maxSet]);
+   assert.equal((await pin(plainB,max,'2222')).status,200,'the PIN is the old one');
    // Till Admin: any staff's PIN, under whichever login.
    ok(await pin(plainB,adam,'3333'));
+   ok(await update(plainB,adam,{Pin:'3535'}));ok(await update(plainB,adam,{Pin:'3333'}));
    ok(await update(plainB,cat,{Pin:'1414'}));ok(await update(plainB,bea,{Pin:'4545'}));
    assert.deepEqual([await status(plainB,cat),await verify(plainB,bea,'4545')],['ok',true]);
    // B's Admin is not a way into A's user.
@@ -194,6 +202,7 @@ test('a staff PIN works under any login of the shop (PostgreSQL)',{skip:!url,tim
    const fresh=await staff('Fresh',{User:a,Role:'Cashier'}),owner=await staff('Owner',{User:a,Role:'Admin'});
    assert.equal(await status(plainB,fresh),'nopin');
    ok(await update(plainB,fresh,{Pin:'6161'}));ok(await pin(plainB,fresh,'6161'));
+   refused(await update(plainB,fresh,{Pin:'6363'}),'a second one of their own');
    refused(await update(plainB,fresh.replace(fresh,max),{Pin:'6161'}),'a second one is a change');
    refused(await update(String((await login('b@shop.test')).body.access_token),owner,{Pin:'6262'}),"the Owner's first PIN under another login");
    ok(await update(String((await login('a@shop.test')).body.access_token),owner,{Pin:'6262'}));

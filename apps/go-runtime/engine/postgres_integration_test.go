@@ -1751,8 +1751,26 @@ func TestPostgresIntegration(t *testing.T) {
 		// An Admin of one user is no way into another.
 		permission(update(admin, pgBossID, map[string]Value{"Pin": "9999"}))
 		permission(update(admin, pgHelperID, map[string]Value{"User": pgManager}))
-		if err := update(helper, pgHelperID, map[string]Value{"Role": "Cashier", "User": pgCashier, "Pin": "1414"}); err != nil {
-			t.Fatalf("the same values and one's own PIN: %v", err)
+		if err := update(helper, pgHelperID, map[string]Value{"Role": "Cashier", "User": pgCashier}); err != nil {
+			t.Fatalf("the same values are no change: %v", err)
+		}
+		// One's own PIN that exists is an Admin's to change; the first one is not.
+		permission(update(helper, pgHelperID, map[string]Value{"Pin": "1414"}))
+		permission(update(helper, pgHelperID, map[string]Value{"PinSet": false}))
+		if err := update(admin, pgHelperID, map[string]Value{"PinSet": false}); err != nil {
+			t.Fatalf("an Admin resets: %v", err)
+		}
+		if err := update(helper, pgHelperID, map[string]Value{"Pin": "1414"}); err != nil {
+			t.Fatalf("a first PIN: %v", err)
+		}
+		if err := signIn(pgHelperID, "1414"); err != nil {
+			t.Fatal(err)
+		}
+		if err := update(admin, pgStaffID, map[string]Value{"Pin": "4321"}); err != nil {
+			t.Fatalf("an Admin's own PIN: %v", err)
+		}
+		if fixture.server.core.guardUserPIN(ctx, helper) == nil || fixture.server.core.guardUserPIN(ctx, admin) != nil {
+			t.Fatal("only an Admin changes the user's PIN")
 		}
 		if err := update(admin, pgHelperID, map[string]Value{"Active": false}); err != nil {
 			t.Fatal(err)

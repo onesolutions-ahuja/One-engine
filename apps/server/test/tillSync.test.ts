@@ -797,7 +797,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.deepEqual((await linked('/logo.png')).bytes,red);
    const asked=mainCalls.length;
    online=false;
-   let added='',dora='',photo={id:'',bytes:Buffer.alloc(0)};
+   let added='',dora='',eliId='',photo={id:'',bytes:Buffer.alloc(0)};
    try{
     const list=await here('GET','/api/metadata/apps/quidtill/reports');
     assert.deepEqual(list.body.reports.map((item:Any)=>item.name),['Both','Old','Prices']);
@@ -829,6 +829,14 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     assert.equal(await signs(cleo,'8642'),401);
     assert.equal((await shop.call('PATCH','/records/StaffMember/'+cleo,{Pin:'8642'})).status<300,true);
     const own=(password:string,pin:string)=>here('POST','/api/me/till-pin',{password,pin});
+    // With no internet too: a first PIN is made, and only an Admin changes one that exists.
+    const eli=await shop.call('POST','/records/StaffMember',{Name:'Eli',User:owner.id,Role:'Cashier',Active:true});
+    eliId=String(eli.body.record?.Id??eli.body.id);
+    const change=async(who:string,values:Any)=>(await shop.call('PATCH','/records/StaffMember/'+who,values)).status;
+    assert.equal(await change(eliId,{Pin:'1470'})<300,true);
+    assert.equal(await signs(eliId,'1470'),200);
+    assert.deepEqual([await change(eliId,{Pin:'1471'}),await change(eliId,{PinSet:false}),await change(cleo,{Pin:'1471'}),(await own('4821','9753')).status],[403,403,403,403]);
+    assert.deepEqual([await signs(eliId,'1471'),await signs(eliId,'1470'),await signs(dora,'2580')],[401,200,200]);
     assert.equal((await own('1111','9753')).status,400);
     assert.match((await own('Till-Sync-E2E-1!','9753')).body.error,/current PIN instead/);
     assert.equal((await own('4821','9753')).status,204);assert.equal((await own('9753','7531')).status,204);
@@ -880,7 +888,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    await until('the office\'s version is on the till',async()=>(await here('GET','/api/metadata/apps/quidtill/reports/Both')).body.report.label==='From the office');
    for(const name of ['Mine','Both'])assert.deepEqual(same((await here('GET','/api/metadata/apps/quidtill/reports/'+name)).body.report),JSON.parse(JSON.stringify(same(await reports.get(tenant,'quidtill',name)))),name);
    const staffPin=new StaffPinService(db);
-   assert.deepEqual([await staffPin.verify(tenant,cleo,'8642',owner.id),await staffPin.verify(tenant,dora,'2580',owner.id),await new TillPinService(db).verify(tenant,owner.id,'7531')],['ok','ok',true]);
+   assert.deepEqual([await staffPin.verify(tenant,cleo,'8642',owner.id),await staffPin.verify(tenant,dora,'2580',owner.id),await staffPin.verify(tenant,eliId,'1470',owner.id),await new TillPinService(db).verify(tenant,owner.id,'7531')],['ok','ok','ok',true]);
    // The approval: the flow goes on just as after a decision on the main server.
    const {finishFlowOrchestrationDecision}=await import('../src/system-files/flow-orchestration-runtime.js');
    const {DurableJobService}=await import('../src/system-support/durable-job-service.js');

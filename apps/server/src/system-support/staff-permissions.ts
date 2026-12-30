@@ -59,14 +59,17 @@ RETURNS uuid LANGUAGE sql STABLE AS $$
 $$;
 -- Who may change a Staff Member's PIN ('pin') or their user, role and set ('rights'; target NULL = a
 -- new one, new_user = the user asked for). The main server and the Go server ask the same question.
--- 'yes', 'no' (never one's own limits), or 'users': only with the right to manage users.
+-- A PIN that exists is changed by a till Admin, or by a platform user who may manage users with no
+-- staff at work on the sign-in: no other staff member, not a manager, not even for their own PIN.
+-- 'yes', 'no' (never), or 'users': only with the right to manage users.
 CREATE OR REPLACE FUNCTION md_staff_change(t uuid,actor uuid,working uuid,target uuid,kind text,new_user text)
 RETURNS text LANGUAGE sql STABLE AS $$
  SELECT CASE
-  WHEN kind='pin' AND target=working THEN 'yes'
   -- The first PIN: anyone's at the till, but an Admin's only under their own user.
   WHEN kind='pin' AND NOT EXISTS(SELECT 1 FROM md_staff_pins p WHERE p.tenant_id=t AND p.staff_member_id=target)
    AND (NOT COALESCE(them.is_admin,false) OR working IS NULL AND them.parent=actor) THEN 'yes'
+  WHEN kind='pin' AND working IS NOT NULL AND (COALESCE(me.status,'')<>'ok' OR NOT me.is_admin) THEN 'no'
+  WHEN kind='pin' AND target=working THEN 'yes'
   WHEN kind='rights' AND target=working AND me.permission_set IS NOT NULL THEN 'no'
   WHEN COALESCE(me.status,'')<>'ok' OR NOT me.is_admin THEN 'users'
   WHEN kind='pin' AND NOT COALESCE(them.is_admin,false) THEN 'yes'

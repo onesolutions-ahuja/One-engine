@@ -430,9 +430,12 @@ func (server *Server) ownPin(writer http.ResponseWriter, request *http.Request) 
 	}
 	server.requireSession(func(writer http.ResponseWriter, request *http.Request, session Session) {
 		ctx := request.Context()
-		right, err := server.services.Permissions.VerifyPIN(ctx, session, session.userID, now)
-		if err == nil && !right {
-			err = uiInvalid("That is not your current PIN")
+		err := server.core.guardUserPIN(ctx, session)
+		if err == nil {
+			var right bool
+			if right, err = server.services.Permissions.VerifyPIN(ctx, session, session.userID, now); err == nil && !right {
+				err = uiInvalid("That is not your current PIN")
+			}
 		}
 		if err == nil {
 			err = server.core.setOwnPIN(ctx, session, next)
@@ -490,29 +493,37 @@ func (core *engineCore) tillPinIn(ctx context.Context, link tillLink, news tillN
 	if err != nil {
 		return err
 	}
+	// Who worked on the till, when it is somebody of that user: their rights count.
+	if deviceIDPattern.MatchString(news.Worker) {
+		worker, err := core.staffPerson(ctx, session, news.Worker)
+		if err != nil {
+			return err
+		}
+		if worker == nil || worker.status != "ok" || worker.parent != session.userID {
+			return &Error{Code: CodePermissionDenied, Message: "This staff member cannot change a PIN"}
+		}
+		session.staffID = news.Worker
+	}
 	table, key, column, id := "md_users", "id", "till_pin_hash", session.userID
 	if news.Staff != "" {
 		if !deviceIDPattern.MatchString(news.Staff) {
 			return uiInvalid("Unknown staff member")
 		}
-		// Who worked on the till, when it is somebody of that user: their rights count.
-		if deviceIDPattern.MatchString(news.Worker) {
-			worker, err := core.staffPerson(ctx, session, news.Worker)
-			if err != nil {
-				return err
-			}
-			if worker == nil || worker.status != "ok" || worker.parent != session.userID {
-				return &Error{Code: CodePermissionDenied, Message: "This staff member cannot change a PIN"}
-			}
-			session.staffID = news.Worker
-		}
 		if err := core.services.Permissions.RequireRecord(ctx, session, staffMember, news.Staff, PermissionEdit); err != nil {
+			return err
+		}
+		// Told again after a lost answer: that PIN is already here, and no change.
+		same, err := core.database.query(ctx, `SELECT 1 AS found FROM md_staff_pins WHERE tenant_id = $1 AND staff_member_id = $2 AND pin_hash = $3`,
+			link.tenantID, news.Staff, news.Hash)
+		if err != nil || len(same) > 0 {
 			return err
 		}
 		if err := core.guardStaffPIN(ctx, session, news.Staff); err != nil {
 			return err
 		}
 		table, key, column, id = "md_staff_pins", "staff_member_id", "pin_hash", news.Staff
+	} else if err := core.guardUserPIN(ctx, session); err != nil {
+		return err
 	}
 	return core.database.transaction(ctx, func(tx querier) error {
 		rows, err := tx.query(ctx, fmt.Sprintf(`SELECT %s AS hash FROM %s WHERE tenant_id = $1 AND %s = $2 FOR UPDATE`, column, table, key), link.tenantID, id)

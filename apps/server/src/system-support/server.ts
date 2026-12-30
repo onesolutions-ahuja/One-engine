@@ -2761,6 +2761,11 @@ export function createSystemServer(db:SqlPersistence) {
     const password=req.body?.password;
     const pin=req.body?.pin;
     if(typeof password!=='string'||typeof pin!=='string')throw new Error('Invalid PIN setup');
+    // The user's own PIN is not for the staff who work on their sign-in, unless they are an Admin.
+    const working=(actor as {staff_id?:string|null}).staff_id;
+    if(working&&!(await new StaffPinService(db).person(actor.tenant_id,working))?.is_admin){
+      res.status(403).json({error:'Only an Admin can change a PIN'});return;
+    }
     const authCheck=await db.query<{password_hash:string}>(
       'SELECT password_hash FROM md_users WHERE tenant_id=$1 AND id=$2 AND enabled=true',
       [actor.tenant_id,actor.user_id]);

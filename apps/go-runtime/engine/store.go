@@ -160,14 +160,36 @@ func (store *postgresStore) transaction(ctx context.Context, run func(tx querier
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := run(&postgresTx{tx: tx}); err != nil {
+	open := &postgresTx{tx: tx, checks: &commitChecks{}}
+	if err := run(open); err != nil {
 		return err
+	}
+	for _, check := range open.checks.list {
+		if err := check(ctx, open); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }
 
+// commitChecks is what must be true at the end of a whole action, not after
+// its first step: asked just before the outer transaction commits.
+type commitChecks struct {
+	list []func(ctx context.Context, tx querier) error
+}
+
 type postgresTx struct {
-	tx pgx.Tx
+	tx     pgx.Tx
+	checks *commitChecks
+}
+
+func beforeCommit(database querier, check func(ctx context.Context, tx querier) error) error {
+	open, ok := database.(*postgresTx)
+	if !ok || open.checks == nil {
+		return &Error{Code: CodeUnavailable, Message: "This check needs an open transaction"}
+	}
+	open.checks.list = append(open.checks.list, check)
+	return nil
 }
 
 func (tx *postgresTx) query(ctx context.Context, sql string, args ...any) ([]map[string]any, error) {
@@ -195,7 +217,7 @@ func (tx *postgresTx) transaction(ctx context.Context, run func(inner querier) e
 		return err
 	}
 	defer savepoint.Rollback(ctx)
-	if err := run(&postgresTx{tx: savepoint}); err != nil {
+	if err := run(&postgresTx{tx: savepoint, checks: tx.checks}); err != nil {
 		return err
 	}
 	return savepoint.Commit(ctx)

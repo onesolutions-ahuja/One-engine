@@ -101,7 +101,9 @@ export type ServerDb = {
   /** serverSteps.ts: the PIN is checked here, in this same transaction. */
   verifyPin(pin: unknown, user?: unknown): Promise<boolean>;
   /** Why a person's PIN does not work (reason, message, tries left, minutes locked). */
-  pinStatus(person: unknown, what?: unknown): Promise<string | number>;
+  pinStatus(person: unknown, what?: unknown): Promise<string | number | boolean>;
+  /** The staff member at work changes their own PIN, with the one they have. */
+  changePin(old: unknown, pin: unknown, what?: unknown): Promise<string | number>;
   /** Post-commit list (serverActionRuntime.ts): collected now, done on the server after COMMIT. */
   sendEmail(credential: unknown, to: unknown, subject: unknown, body: unknown,
     attachment?: unknown): Promise<{queued: true}>;

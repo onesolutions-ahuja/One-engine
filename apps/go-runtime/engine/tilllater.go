@@ -430,12 +430,9 @@ func (server *Server) ownPin(writer http.ResponseWriter, request *http.Request) 
 	}
 	server.requireSession(func(writer http.ResponseWriter, request *http.Request, session Session) {
 		ctx := request.Context()
-		err := server.core.guardUserPIN(ctx, session)
-		if err == nil {
-			var right bool
-			if right, err = server.services.Permissions.VerifyPIN(ctx, session, session.userID, now); err == nil && !right {
-				err = uiInvalid("That is not your current PIN")
-			}
+		right, err := server.services.Permissions.VerifyPIN(ctx, session, session.userID, now)
+		if err == nil && !right {
+			err = uiInvalid("That is not your current PIN")
 		}
 		if err == nil {
 			err = server.core.setOwnPIN(ctx, session, next)
@@ -464,7 +461,7 @@ func (core *engineCore) setOwnPIN(ctx context.Context, session Session, pin stri
 WHERE tenant_id = $1 AND id = $2`, session.tenantID, session.userID, hash); err != nil {
 			return err
 		}
-		return core.till.tellPIN(ctx, tx, session, "", hash, rowString(rows[0], "till_pin_hash"))
+		return core.till.tellPIN(ctx, tx, session, "", hash, rowString(rows[0], "till_pin_hash"), true)
 	})
 }
 
@@ -476,9 +473,9 @@ func cmpError(err, otherwise error) error {
 }
 
 // tellPIN (till): told with the save. Only the hash leaves the till, never the PIN.
-func (till *tillSync) tellPIN(ctx context.Context, tx querier, session Session, staff, hash, before string) error {
+func (till *tillSync) tellPIN(ctx context.Context, tx querier, session Session, staff, hash, before string, own bool) error {
 	till.ahead.mark("pin")
-	return till.keepNews(ctx, tx, tillNews{Kind: "pin", User: session.userID, Worker: session.staffID, Staff: staff, Record: staff, At: time.Now(), Hash: hash, Before: before})
+	return till.keepNews(ctx, tx, tillNews{Kind: "pin", User: session.userID, Worker: session.staffID, Own: own, App: session.appAPI, Staff: staff, Record: staff, At: time.Now(), Hash: hash, Before: before})
 }
 
 // tillPinIn (platform): a PIN changed on a till. It counts when nobody
@@ -493,8 +490,9 @@ func (core *engineCore) tillPinIn(ctx context.Context, link tillLink, news tillN
 	if err != nil {
 		return err
 	}
+	session.appAPI = news.App
 	// Who worked on the till, when it is somebody of that user: their rights count.
-	if deviceIDPattern.MatchString(news.Worker) {
+	if news.Staff != "" && deviceIDPattern.MatchString(news.Worker) {
 		worker, err := core.staffPerson(ctx, session, news.Worker)
 		if err != nil {
 			return err
@@ -509,21 +507,22 @@ func (core *engineCore) tillPinIn(ctx context.Context, link tillLink, news tillN
 		if !deviceIDPattern.MatchString(news.Staff) {
 			return uiInvalid("Unknown staff member")
 		}
-		if err := core.services.Permissions.RequireRecord(ctx, session, staffMember, news.Staff, PermissionEdit); err != nil {
-			return err
-		}
 		// Told again after a lost answer: that PIN is already here, and no change.
 		same, err := core.database.query(ctx, `SELECT 1 AS found FROM md_staff_pins WHERE tenant_id = $1 AND staff_member_id = $2 AND pin_hash = $3`,
 			link.tenantID, news.Staff, news.Hash)
 		if err != nil || len(same) > 0 {
 			return err
 		}
-		if err := core.guardStaffPIN(ctx, session, news.Staff); err != nil {
-			return err
+		// Their own, changed with the PIN they had: it counts when that is the PIN here (below).
+		if !news.Own || news.Staff != news.Worker || news.Before == "" {
+			if err := core.services.Permissions.RequireRecord(ctx, session, staffMember, news.Staff, PermissionEdit); err != nil {
+				return err
+			}
+			if err := core.guardStaffPIN(ctx, session, news.Staff); err != nil {
+				return err
+			}
 		}
 		table, key, column, id = "md_staff_pins", "staff_member_id", "pin_hash", news.Staff
-	} else if err := core.guardUserPIN(ctx, session); err != nil {
-		return err
 	}
 	return core.database.transaction(ctx, func(tx querier) error {
 		rows, err := tx.query(ctx, fmt.Sprintf(`SELECT %s AS hash FROM %s WHERE tenant_id = $1 AND %s = $2 FOR UPDATE`, column, table, key), link.tenantID, id)

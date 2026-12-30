@@ -57,18 +57,21 @@ RETURNS uuid LANGUAGE sql STABLE AS $$
  SELECT CASE WHEN staff IS NULL THEN login
   ELSE COALESCE((SELECT w.parent FROM md_staff_signin(t,staff) w WHERE w.status='ok'),login) END
 $$;
--- Who may change a Staff Member's PIN ('pin') or their user, role and set ('rights'; target NULL = a
--- new one, new_user = the user asked for). The main server and the Go server ask the same question.
--- A PIN that exists is changed by a till Admin, or by a platform user who may manage users with no
--- staff at work on the sign-in: no other staff member, not a manager, not even for their own PIN.
--- 'yes', 'no' (never), or 'users': only with the right to manage users.
-CREATE OR REPLACE FUNCTION md_staff_change(t uuid,actor uuid,working uuid,target uuid,kind text,new_user text)
+-- Who may set, change or reset a Staff Member's PIN ('pin') or their user, role and set ('rights';
+-- target NULL = a new one, new_user = the user asked for). The main server, the Go server and a till
+-- ask the same question. on_app: an app's sign-in (a till), where the login under it proves the shop,
+-- not a person. One's own PIN is changed with the PIN one has (CHANGEPIN), never here.
+-- 'yes', 'no' (never), 'signin' (an Admin must enter their PIN first), or 'users': only with the
+-- right to manage users.
+CREATE OR REPLACE FUNCTION md_staff_change(t uuid,actor uuid,working uuid,target uuid,kind text,new_user text,on_app boolean)
 RETURNS text LANGUAGE sql STABLE AS $$
  SELECT CASE
-  -- The first PIN: anyone's at the till, but an Admin's only under their own user.
-  WHEN kind='pin' AND NOT EXISTS(SELECT 1 FROM md_staff_pins p WHERE p.tenant_id=t AND p.staff_member_id=target)
-   AND (NOT COALESCE(them.is_admin,false) OR working IS NULL AND them.parent=actor) THEN 'yes'
   WHEN kind='pin' AND working IS NOT NULL AND (COALESCE(me.status,'')<>'ok' OR NOT me.is_admin) THEN 'no'
+  -- Nobody at work on a till. The shop's first person: while no active staff has a PIN, an Admin makes
+  -- their own, on a login that may manage users.
+  WHEN working IS NULL AND on_app AND (kind='pin' AND NOT COALESCE(them.is_admin AND them.status='ok',false)
+   OR EXISTS(SELECT 1 FROM md_staff_pins p JOIN md_records r ON r.tenant_id=t AND r.id=p.staff_member_id AND NOT r.is_deleted
+    WHERE p.tenant_id=t AND COALESCE(md_record_field(t,r.id,'Active'),'true')<>'false')) THEN 'signin'
   WHEN kind='pin' AND target=working THEN 'yes'
   WHEN kind='rights' AND target=working AND me.permission_set IS NOT NULL THEN 'no'
   WHEN COALESCE(me.status,'')<>'ok' OR NOT me.is_admin THEN 'users'
@@ -79,6 +82,9 @@ RETURNS text LANGUAGE sql STABLE AS $$
   ELSE 'users' END
  FROM (SELECT 1) one LEFT JOIN LATERAL md_staff_signin(t,working) me ON true LEFT JOIN LATERAL md_staff_signin(t,target) them ON true
 $$;
+-- A Go server or till from before asks without on_app.
+CREATE OR REPLACE FUNCTION md_staff_change(t uuid,actor uuid,working uuid,target uuid,kind text,new_user text)
+RETURNS text LANGUAGE sql STABLE AS $$ SELECT md_staff_change(t,actor,working,target,kind,new_user,false) $$;
 CREATE OR REPLACE FUNCTION md_staff_allowed(t uuid,s uuid,res text,act text)
 RETURNS boolean LANGUAGE sql STABLE AS $$
  WITH rules AS (

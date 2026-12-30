@@ -18,13 +18,12 @@ import (
 
 type staffPerson struct {
 	name, parent, permissionSet, status string
-	admin                               bool
 }
 
 // staffPerson is one Staff Member of the session's company, or nil.
 func (core *engineCore) staffPerson(ctx context.Context, session Session, staffID string) (*staffPerson, error) {
 	rows, err := core.querierFor(ctx).query(ctx, `
-SELECT name, parent::text AS parent, permission_set::text AS permission_set, is_admin, status FROM md_staff_signin($1, $2::uuid)`,
+SELECT name, parent::text AS parent, permission_set::text AS permission_set, status FROM md_staff_signin($1, $2::uuid)`,
 		session.tenantID, staffID)
 	if functionMissing(err) {
 		return core.staffPersonBefore(ctx, session, staffID)
@@ -33,7 +32,7 @@ SELECT name, parent::text AS parent, permission_set::text AS permission_set, is_
 		return nil, err
 	}
 	return &staffPerson{name: rowString(rows[0], "name"), parent: rowString(rows[0], "parent"),
-		permissionSet: rowString(rows[0], "permission_set"), status: rowString(rows[0], "status"), admin: rowBool(rows[0], "is_admin")}, nil
+		permissionSet: rowString(rows[0], "permission_set"), status: rowString(rows[0], "status")}, nil
 }
 
 // functionMissing: this program is newer than its database (a till updated
@@ -107,8 +106,8 @@ func (core *engineCore) requireStaffChange(ctx context.Context, session Session,
 		return id
 	}
 	rows, err := core.querierFor(ctx).query(ctx,
-		`SELECT md_staff_change($1, $2::uuid, $3::uuid, $4::uuid, $5, $6) AS answer`,
-		session.tenantID, session.userID, none(session.staffID), none(target), kind, none(newUser))
+		`SELECT md_staff_change($1, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7) AS answer`,
+		session.tenantID, session.userID, none(session.staffID), none(target), kind, none(newUser), session.appAPI != "")
 	if err != nil && !functionMissing(err) {
 		return err
 	}
@@ -119,6 +118,8 @@ func (core *engineCore) requireStaffChange(ctx context.Context, session Session,
 	switch answer {
 	case "yes":
 		return nil
+	case "signin":
+		return &Error{Code: CodePermissionDenied, Message: "Only an Admin can do this: an Admin signs in with their PIN first (Permission denied)"}
 	case "no":
 		if kind == "pin" {
 			return onlyAdminChangesPIN()
@@ -129,20 +130,7 @@ func (core *engineCore) requireStaffChange(ctx context.Context, session Session,
 }
 
 func onlyAdminChangesPIN() error {
-	return &Error{Code: CodePermissionDenied, Message: "Only an Admin can change a PIN (Permission denied)"}
-}
-
-// guardUserPIN: a user's own PIN is not for the staff who work on their
-// sign-in, unless they are an Admin.
-func (core *engineCore) guardUserPIN(ctx context.Context, session Session) error {
-	if session.staffID == "" {
-		return nil
-	}
-	staff, err := core.staffPerson(ctx, session, session.staffID)
-	if err == nil && (staff == nil || staff.status != "ok" || !staff.admin) {
-		err = onlyAdminChangesPIN()
-	}
-	return err
+	return &Error{Code: CodePermissionDenied, Message: "Only an Admin can set or change a PIN (Permission denied)"}
 }
 
 // guardStaffRights: who a Staff Member works for and what they may do is a
@@ -240,7 +228,11 @@ func (state pinState) message() string {
 	case "locked":
 		return "Locked for " + count(state.lockedMinutes, "minute", "minutes") + ". An admin can set a new PIN to unlock it"
 	case "nopin":
-		return "No PIN yet"
+		return "No PIN yet. Ask your admin to set it"
+	case "nostaff":
+		return "Sign in with your PIN first"
+	case "badpin":
+		return "The new PIN must have 4 to 8 digits"
 	case "inactive":
 		return "This person is not active"
 	case "noparent":
@@ -263,7 +255,7 @@ func (state pinState) value(what string) (Value, error) {
 	case "lockedminutes":
 		return float64(state.lockedMinutes), nil
 	}
-	return nil, fmt.Errorf(`PINSTATUS answers "Reason", "Message", "TriesLeft" or "LockedMinutes"`)
+	return nil, fmt.Errorf(`PINSTATUS answers "Reason", "Message", "TriesLeft" or "LockedMinutes" (PINSTATUS also "CanSetPin")`)
 }
 
 // answer is what a refused sign-in says beside its error.
@@ -294,6 +286,9 @@ func (state *actionState) evalPINStatus(ctx context.Context, node *exprNode) (Va
 	if len(args) == 2 {
 		what = toText(args[1])
 	}
+	if strings.EqualFold(strings.TrimSpace(what), "CanSetPin") {
+		return state.core.maySetStaffPIN(ctx, state.session, recordIDText(args[0]))
+	}
 	status, err := state.core.pinStatus(ctx, state.session, recordIDText(args[0]))
 	if err != nil {
 		return nil, err
@@ -317,4 +312,92 @@ func (core *engineCore) whyNoSignIn(ctx context.Context, session Session, person
 		return plain
 	}
 	return status.answer(known.Message)
+}
+
+// maySetStaffPIN is PINSTATUS(id, "CanSetPin"): would this sign-in be let set
+// that person's PIN?
+func (core *engineCore) maySetStaffPIN(ctx context.Context, session Session, id string) (bool, error) {
+	if !personIDPattern.MatchString(id) || !core.postgres() {
+		return false, nil
+	}
+	if guest, err := core.guestScreen(ctx, session); err != nil || guest {
+		return false, err
+	}
+	staff, err := core.staffPerson(ctx, session, id)
+	if err != nil || staff == nil {
+		return false, err
+	}
+	err = core.requireStaffChange(ctx, session, "pin", id, "")
+	var known *Error
+	if errors.As(err, &known) && known.Code == CodePermissionDenied {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// changeOwnPIN is the person's own change: the PIN they have, checked and
+// counted like any try, then the new one.
+func (core *engineCore) changeOwnPIN(ctx context.Context, session Session, old, next string) (pinState, error) {
+	if session.staffID == "" || !core.postgres() {
+		return pinState{reason: "nostaff"}, nil
+	}
+	now, err := core.pinStatus(ctx, session, session.staffID)
+	if err != nil || now.reason != "ok" && now.reason != "wrong" {
+		return now, err
+	}
+	if !pinPattern.MatchString(next) {
+		now.reason = "badpin"
+		return now, nil
+	}
+	checked := ""
+	err = core.withWriteTransaction(ctx, func(txCore *engineCore) error {
+		var err error
+		if checked, err = (&sessionService{core: txCore}).verifyStaffPINForSignIn(ctx, session, session.staffID, old); err != nil || checked != "ok" {
+			return err
+		}
+		if err := txCore.keepStaffPIN(ctx, session, session.staffID, next, true); err != nil {
+			return err
+		}
+		_, err = txCore.querierFor(ctx).exec(ctx, `
+INSERT INTO md_security_events (tenant_id, actor_user_id, action, details)
+VALUES ($1, $2, 'StaffPinChanged', jsonb_build_object('staffMemberId', $3::text))`, session.tenantID, session.userID, session.staffID)
+		return err
+	})
+	if err != nil {
+		return pinState{}, err
+	}
+	if checked != "ok" {
+		return core.pinStatus(ctx, session, session.staffID)
+	}
+	return pinState{reason: "ok", triesLeft: 5}, nil
+}
+
+// evalChangePIN is CHANGEPIN(OldPin, NewPin [, what]).
+func (state *actionState) evalChangePIN(ctx context.Context, node *exprNode) (Value, error) {
+	if err := argCount(node, 2, 3); err != nil {
+		return nil, err
+	}
+	if state.core == nil {
+		return nil, &Error{Code: CodeUnavailable, Message: "PIN checks are not available"}
+	}
+	args, err := state.evalArgs(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	what := ""
+	if len(args) == 3 {
+		what = toText(args[2])
+	}
+	// A wrong third value is said before anything is changed.
+	if _, err := (pinState{}).value(what); err != nil {
+		return nil, err
+	}
+	status, err := state.core.changeOwnPIN(ctx, state.session, toText(args[0]), toText(args[1]))
+	if err != nil {
+		return nil, err
+	}
+	if status.reason == "ok" && strings.EqualFold(strings.TrimSpace(what), "Message") {
+		return "PIN changed", nil
+	}
+	return status.value(what)
 }

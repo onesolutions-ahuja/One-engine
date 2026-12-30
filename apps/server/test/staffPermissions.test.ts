@@ -67,7 +67,8 @@ test('a staff permission set narrows the sign-in everywhere (PostgreSQL)',{skip:
   const owner=await staff('Owner','1111',{Role:'Admin'});
   const cashier=await staff('Cashier','2222',{PermissionSet:cashierSet});
   const supervisor=await staff('Supervisor','3333',{PermissionSet:supervisorSet});
-  const newcomer=await create('StaffMember',{Name:'New',User:user,Active:true,PermissionSet:cashierSet});
+  const nobody=await http('POST','/records/StaffMember',{Name:'New',User:user,Active:true,PermissionSet:cashierSet});
+  assert.deepEqual([nobody.status,/New staff need a PIN/.test(nobody.body.error)],[400,true],JSON.stringify(nobody));
   const wrong=await http('POST','/records/StaffMember',{Name:'Bad',User:user,PermissionSet:'99999999-9999-4999-8999-999999999999'});
   assert.ok(wrong.status>=400,'the set must exist');
   const product=await create('Product',{Name:'Tea'});
@@ -97,9 +98,8 @@ test('a staff permission set narrows the sign-in everywhere (PostgreSQL)',{skip:
   refused(await http('POST','/records/StaffMember',{Name:'Me again',User:user,Active:true,Pin:'4444'}),'a new person');
   const refund=(await list('CustomPermission')).find(row=>row.Name==='Till_Refund')!;
   refused(await http('POST','/records/PermissionSetCustomPermission',{PermissionSet:cashierSet,CustomPermission:refund.Id}),'roles');
-  // Their own PIN is an Admin's to change too; the first PIN of someone who has none is fine.
+  // Their own PIN is changed with the PIN they have (CHANGEPIN), not on the record.
   refused(await update('StaffMember',cashier,{Pin:'2323'}),'their own PIN');
-  ok(await update('StaffMember',newcomer,{Pin:'5555'}));
   refused(await update('StaffMember',supervisor,{PinSet:false}),"a reset of somebody else's PIN");
 
   // The set only narrows: it cannot give what the sign-in does not have.

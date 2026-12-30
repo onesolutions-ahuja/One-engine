@@ -2,7 +2,7 @@ import {StaffPinService} from '../system-support/till-pin-service.js';
 import {recordWriteListeners,recordSavedHooks} from '../system-support/record-write-listeners.js';
 import {setupObject,setupRecords,changeSetupRecord,editableSetupObject,updateSetupAccess,updateCustomPermission} from '../system-support/setup-records.js';
 import {randomUUID} from 'node:crypto';
-import {auditContext} from '../system-support/audit-context.js';
+import {auditContext,asStaffImport} from '../system-support/audit-context.js';
 import {scopedMetadata} from '../system-support/record-read-scope.js';
 import {cachedMetadata} from '../system-support/metadata-cache.js';
 import {recordReadScope,forgetScopedRecords,noteChangedObject,resetRecordReadScope,withRecordReadScope as withSaveScope} from '../system-support/record-read-scope.js';
@@ -860,9 +860,11 @@ export class RecordEngine {
   /** May this sign-in change a Staff Member's PIN, or their user, role and Permission Set? An Admin
    * of the till, or whoever may Manage Users (md_staff_change, asked by the Go server too). */
   private async requireStaffChange(tenantId:string,userId:string,kind:'pin'|'rights',target:string|null,newUser:string|null,client?:PoolClient){
-    const answer=(await (client??this.db).query<{answer:string}>('SELECT md_staff_change($1,$2::uuid,$3::uuid,$4::uuid,$5,$6) AS answer',
-      [tenantId,userId,auditContext()?.staffMember??null,target,kind,newUser])).rows[0]?.answer;
-    if(answer==='no')throw new Error(kind==='pin'?'Only an Admin can change a PIN (Permission denied)'
+    const context=auditContext();
+    const answer=(await (client??this.db).query<{answer:string}>('SELECT md_staff_change($1,$2::uuid,$3::uuid,$4::uuid,$5,$6,$7) AS answer',
+      [tenantId,userId,context?.staffMember??null,target,kind,newUser,context?.appSession===true])).rows[0]?.answer;
+    if(answer==='signin')throw new Error('Only an Admin can do this: an Admin signs in with their PIN first (Permission denied)');
+    if(answer==='no')throw new Error(kind==='pin'?'Only an Admin can set or change a PIN (Permission denied)'
       :'You cannot change your own permission set (Permission denied)');
     if(answer!=='yes')await this.rbac.require(tenantId,userId,'SystemPermission:ManageUsers','read');
   }
@@ -879,8 +881,26 @@ export class RecordEngine {
     if(changed.length)await this.requireStaffChange(tenantId,userId,'rights',recordId??null,
       changed.includes('User')?id(values.User):null,client);
   }
-  private guardStaffPin(tenantId:string,userId:string,id:string,client?:PoolClient){
-    return this.requireStaffChange(tenantId,userId,'pin',id,null,client);
+  /** One at a time in a company: of two people making the shop's first PIN at once, one is first. */
+  private async guardStaffPin(tenantId:string,userId:string,id:string,client:PoolClient){
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[tenantId+':staff-pins']);
+    await this.requireStaffChange(tenantId,userId,'pin',id,null,client);
+  }
+  /** PINSTATUS(id, "CanSetPin"): would this sign-in be let set that person's PIN? */
+  async maySetStaffPin(tenantId:string,userId:string,id:string):Promise<boolean>{
+    try{await this.requireStaffChange(tenantId,userId,'pin',id,null);return true;}
+    catch(error){if(/Permission denied/.test((error as Error).message))return false;throw error;}
+  }
+  /** A new person at work needs a PIN by the end of the action that adds them (the PIN may be its
+   * next step). An import and the first Owner may come without one. */
+  private needStaffPin(tenantId:string,id:string){
+    if(auditContext()?.staffImport)return;
+    this.db.beforeCommit('staff-pin:'+id,async client=>{
+      if((await client.query(`SELECT 1 FROM md_records r WHERE r.tenant_id=$1 AND r.id=$2 AND NOT r.is_deleted
+        AND COALESCE(md_record_field($1,r.id,'Active'),'true')<>'false'
+        AND NOT EXISTS(SELECT 1 FROM md_staff_pins p WHERE p.tenant_id=$1 AND p.staff_member_id=r.id)`,[tenantId,id])).rowCount)
+        throw new Error('New staff need a PIN: enter one (4 to 8 digits), or save them as not active');
+    });
   }
   private async prepare(tenantId:string,userId:string,objectApi:string,values:Record<string,unknown>,creating:boolean,client?:PoolClient,recordId?:string,deferRequired=false,prior?:Record<string,unknown>,
     /** The record's current record type, when the caller has just read it under its lock. */
@@ -1172,11 +1192,14 @@ export class RecordEngine {
     if(pin!==undefined){
       const create=async(client:PoolClient)=>{
         const id=await this.createRecord(tenantId,userId,objectApi,values,isClone,client);
+        await this.guardStaffPin(tenantId,userId,id,client);
         await new StaffPinService(this.db).set(tenantId,id,pin,client);
         return id;
       };
       return existingClient?create(existingClient):this.db.transaction(create);
     }
+    if(objectApi==='StaffMember'&&!this.db.inTransaction())
+      return this.db.transaction(client=>this.createRecord(tenantId,userId,objectApi,values,isClone,existingClient??client));
     if(setupObject(objectApi)){
       if(isClone)throw Error('Setup records cannot be cloned');
       return changeSetupRecord(this.db,this.rbac,tenantId,userId,objectApi,values);
@@ -1225,6 +1248,7 @@ export class RecordEngine {
           ...lifecycle,recordTypeId:finalValues.get('__RecordTypeId__')?.value_text??null
         });
       const id=await this.insertPrepared(client,tenantId,userId,objectApi,finalValues,isClone);
+      if(objectApi==='StaffMember')this.needStaffPin(tenantId,id);
       await recordSavedHooks.get(objectApi)?.(client,tenantId,id,Object.fromEntries([...finalValues].map(([field,value])=>[field,value.value_text])));
       // Records read before this write (e.g. the prior values) are now out of date.
       forgetScopedRecords();
@@ -1290,14 +1314,14 @@ export class RecordEngine {
       :updates.every(item=>item.id===undefined)?'create':null;
     if(!mode)throw new Error('Invalid import batch: cannot mix creates and updates');
     const resultIds:string[]=[];
-    await this.db.transaction(async client=>{
+    await asStaffImport(()=>this.db.transaction(async client=>{
       for(const item of updates){
         if(mode==='update'){
           await this.updateInTransaction(client,tenantId,userId,objectApi,item.id as string,item.values);
           resultIds.push(item.id as string);
         }else resultIds.push(await this.createInTransaction(client,tenantId,userId,objectApi,item.values));
       }
-    });
+    }));
     return {count:updates.length,mode,ids:resultIds};
   }
   /**
@@ -2274,10 +2298,13 @@ export class RecordEngine {
     values=staffPin.rest;
     if(staffPin.pin!==undefined||staffPin.clear){
       await this.requireObjectAccess(tenantId,userId,objectApi,'edit',Object.keys(values),client);
-      await this.guardStaffPin(tenantId,userId,id,client);
-      const pins=new StaffPinService(this.db);
-      if(staffPin.pin!==undefined)await pins.set(tenantId,id,staffPin.pin,client);
-      else await pins.clear(tenantId,id,client);
+      const change=async(open:PoolClient)=>{
+        await this.guardStaffPin(tenantId,userId,id,open);
+        const pins=new StaffPinService(this.db);
+        if(staffPin.pin!==undefined)await pins.set(tenantId,id,staffPin.pin,open);
+        else await pins.clear(tenantId,id,open);
+      };
+      await (client?change(client):this.db.transaction(change));
     }
     const checkDate=ifUnmodifiedSince?new Date(ifUnmodifiedSince):null;
     if(checkDate&&!Number.isFinite(checkDate.getTime()))throw new Error('Invalid record modification precondition');

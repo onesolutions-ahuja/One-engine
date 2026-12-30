@@ -741,9 +741,9 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    // ---- SIGNIN ----
    const cook=await person('cook@example.test',[['App:'+APP,'read'],['Item','read']]);
    await new TillPinService(db).set(tenant,cook,'2468');
-   const staffId=String(await records.create(tenant,owner,'StaffMember',{Name:'Sam',User:owner,Role:'Admin',Active:true} as never));
+   const staffId=String(await records.create(tenant,owner,'StaffMember',{Name:'Sam',User:owner,Role:'Admin',Active:true,Pin:'1357'} as never));
    await new StaffPinService(db).set(tenant,staffId,'1357');
-   const noRole=String(await records.create(tenant,owner,'StaffMember',{Name:'Nora',User:owner,Active:true} as never));
+   const noRole=String(await records.create(tenant,owner,'StaffMember',{Name:'Nora',User:owner,Active:true,Pin:'1357'} as never));
    await new StaffPinService(db).set(tenant,noRole,'1357');
    const cookToken=String((await ask(mainBase,'POST','/api/me/staff-signin',{userId:cook,secret:'2468'})).body.access_token);
    for(const [server,[base,prefix]] of servers.entries()){
@@ -921,7 +921,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     const made=(await db.query<{id:string}>("SELECT id FROM md_users WHERE email='new@example.test'")).rows[0]?.id;
     await send('person away','DELETE','/records/User/'+made);
     // staff
-    for(const values of [{Name:'Ann',User:owner,Role:'Admin',Active:true,Pin:'2468'},{Name:'Bob',User:owner,Active:true,Pin:'12'},{Name:'Cid',User:owner,Active:true,Pin:''},{Name:'Dan',User:owner,Active:true,PermissionSet:viewerSet},{Name:'Eve',PermissionSet:ids.Tea}])await send('staff '+clear(values),'POST','/records/StaffMember',values);
+    for(const values of [{Name:'Ann',User:owner,Role:'Admin',Active:true,Pin:'2468'},{Name:'Bob',User:owner,Active:true,Pin:'12'},{Name:'Cid',User:owner,Active:true,Pin:''},{Name:'Cy',User:owner,Active:false},{Name:'Dan',User:owner,Active:true,PermissionSet:viewerSet},{Name:'Eve',PermissionSet:ids.Tea}])await send('staff '+clear(values),'POST','/records/StaffMember',values);
     const ann=(await ask(mainBase,'GET','/api/records/StaffMember?filters='+encodeURIComponent('[{"field":"Name","operator":"eq","value":"Ann"}]'))).body.records[0].Id;
     names.set(ann,'ann');
     for(const values of [{Pin:'1357'},{Pin:'x'},{PermissionSet:viewerSet},{PermissionSet:null}])await send('staff '+clear(values),'PATCH','/records/StaffMember/'+ann,values);

@@ -76,6 +76,7 @@
 
     {"name": "CONNECTED", "kind": "display", "formula": "=CONNECTED(\"whatsapp\")"},
     {"name": "VERIFYPIN", "kind": "action", "formula": "=IF(VERIFYPIN(\"1234\"), CLOSESCREEN(), \"\")"},
+    {"name": "CHANGEPIN", "kind": "action", "formula": "=IF(CHANGEPIN(\"1234\", \"5678\") = \"ok\", CLOSESCREEN(), \"\")"},
     {"name": "PINSTATUS", "kind": "action", "formula": "=IF(PINSTATUS(\"s1\") = \"ok\", CLOSESCREEN(), \"\")"},
 
     {"name": "ACTIONS", "kind": "action", "formula": "=ACTIONS(@ThisPage.Out.Value = 1, @ThisPage.Out.Value = 2)"},

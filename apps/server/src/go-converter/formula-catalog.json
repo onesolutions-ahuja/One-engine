@@ -705,6 +705,14 @@
     "ribbon_binding"
    ]
   },
+  "CHANGEPIN": {
+   "min": 2,
+   "max": 3,
+   "category": "data",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
   "CONNECTED": {
    "min": 1,
    "max": 1,

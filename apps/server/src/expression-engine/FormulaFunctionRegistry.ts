@@ -26,7 +26,7 @@ const ribbonFunctions=new Set([
   'ROUNDUP','ROUNDDOWN','MIN','MAX','DATE','DATEVALUE','TODAY','NOW',
   'DAY','MONTH','YEAR','HOUR','MINUTE','SECOND','WEEKDAY','ADDDAYS',
   'ADDMONTHS','TIMEVALUE','TIMENOW','GEOLOCATION','DISTANCE','COLLECTION','SUM','TABLE',
-  'COUNTIFS','SUMIFS','AVERAGEIFS','MINIFS','MAXIFS','VERIFYPIN','PINSTATUS','CONNECTED','SUBSTITUTE'
+  'COUNTIFS','SUMIFS','AVERAGEIFS','MINIFS','MAXIFS','VERIFYPIN','PINSTATUS','CHANGEPIN','CONNECTED','SUBSTITUTE'
 ]);
 const numberFunctions=new Set([
   'ABS','INT','FLOOR','CEILING','MOD','RANDBETWEEN','VALUE','LEN','COUNTIFS','SUMIFS','AVERAGEIFS','MINIFS','MAXIFS','SUM',
@@ -107,6 +107,8 @@ const inputs:DefinitionInput[]=[
   ['VERIFYPIN',1,2,['ribbon_binding']],
   // Why a PIN does not work: PINSTATUS(StaffMemberId [, "Message" | "TriesLeft" | "LockedMinutes"]).
   ['PINSTATUS',1,2,['ribbon_binding']],
+  // The staff member at work changes their own PIN: CHANGEPIN(OldPin, NewPin [, "Message"]).
+  ['CHANGEPIN',2,3,['ribbon_binding']],
   // CONNECTED("whatsapp") / CONNECTED("my_api"): TRUE when that connector or tenant
   // callout is installed and has keys. Page formulas only (Visible, Disabled, actions).
   ['CONNECTED',1,1,['ribbon_binding','component_visibility']],

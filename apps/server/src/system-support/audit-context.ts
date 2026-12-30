@@ -12,7 +12,11 @@ export type AuditContext={correlationId:string;actorTenant?:string;actorUser?:st
   * rights (system-support/staff-permissions.ts). Absent = the sign-in alone decides. */
  staffRights?:{tenant:string;user:string;permissionSet:string;staffId?:string};
  /** The Staff Member (PIN) at work on this sign-in, limited or not. */
- staffMember?:string};
+ staffMember?:string;
+ /** An app's own sign-in (a till), not the platform's. */
+ appSession?:boolean;
+ /** An import or a package: people may come without a PIN (an Admin sets it later). */
+ staffImport?:boolean};
 /** Forget this request's remembered permission decisions (after a write). */
 export function clearRequestRbacMemo(){storage.getStore()?.rbacMemo?.clear();}
 /** Count one SQL round trip and its time against the current request. */
@@ -27,7 +31,10 @@ const storage=new AsyncLocalStorage<AuditContext>();
 export const auditContext=()=>storage.getStore();
 export const withAuditContext=<T>(context:Partial<AuditContext>,run:()=>T)=>storage.run({correlationId:randomUUID(),...context},run);
 export function setAuditActor(tenant:string,user:string){const context=auditContext();if(context){context.actorTenant=tenant;context.actorUser=user;}}
-export function setAuditSession(family:string){const context=auditContext();if(context)context.sessionFamily=family;}
+export function setAuditSession(family:string,app=false){const context=auditContext();if(context){context.sessionFamily=family;context.appSession=app;}}
+/** Imports add staff as their file has them, without the PIN a new person needs elsewhere. */
+export const asStaffImport=<T>(run:()=>Promise<T>):Promise<T>=>
+ storage.run({correlationId:randomUUID(),...storage.getStore(),staffImport:true},run);
 export function setAuditStaff(tenant:string,user:string,permissionSet:string|null|undefined,staffId?:string|null){
  const context=auditContext();
  if(!context)return;

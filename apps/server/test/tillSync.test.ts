@@ -577,7 +577,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   });
   const sha=(text:string)=>createHash('sha256').update(text).digest('hex');
   await t.test('a PIN sign-in made on the till is known on the platform, also when it was made with no internet',async()=>{
-   const ann=await make('StaffMember',{Name:'Ann',User:owner.id,Role:'Admin',Active:true});
+   const ann=await make('StaffMember',{Name:'Ann',User:owner.id,Role:'Admin',Active:true,Pin:'7315'});
    await new StaffPinService(db).set(tenant,ann,'7315');
    await until('the staff member and the PIN are on the till',async()=>Number((await shop.pool.query('SELECT count(*) AS n FROM md_staff_pins WHERE staff_member_id=$1',[ann])).rows[0].n)===1);
    const access=randomBytes(32).toString('base64url'),refresh=randomBytes(32).toString('base64url'),family=randomUUID();
@@ -644,7 +644,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    await until('it ends on the till',async()=>(await renew('md_refresh='+refresh)).status===401);
    // Somebody never seen on this till enters a PIN with no internet: the till says itself who they are,
    // with the sign-in's rights narrowed to what their own Permission Set allows.
-   const bea=await make('StaffMember',{Name:'Bea',User:owner.id,Role:'Admin',Active:true});
+   const bea=await make('StaffMember',{Name:'Bea',User:owner.id,Role:'Admin',Active:true,Pin:'2468'});
    await new StaffPinService(db).set(tenant,bea,'2468');
    const set=String((await db.query("INSERT INTO md_permission_sets(tenant_id,api_name) VALUES($1,'Bea_Set') RETURNING id",[tenant])).rows[0]!.id);
    for(const [resource,action] of [['CustomPermission:Till_Void','read'],['Product','read'],['Product.Name','read']])
@@ -778,7 +778,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const flows=[await waiting(first),await waiting(second)];
    await reports.save(tenant,'quidtill','Old',{label:'Old',kind:'table',blocks:[{object:'Product',columns:[{field:'Name'}],filters:[{field:'Name',operator:'ne',value:'x'}]}]},owner.id);
    await reports.save(tenant,'quidtill','Both',{label:'Both',kind:'table',blocks:[{object:'Product',columns:[{field:'Name'}]}]},owner.id);
-   const cleo=await make('StaffMember',{Name:'Cleo',User:owner.id,Role:'Admin',Active:true});
+   const cleo=await make('StaffMember',{Name:'Cleo',User:owner.id,Role:'Admin',Active:true,Pin:'1357'});
    await new StaffPinService(db).set(tenant,cleo,'1357');
    await new TillPinService(db).set(tenant,owner.id,'4821');
    const web=createHttp((request,answer)=>{
@@ -829,13 +829,14 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     assert.equal(await signs(cleo,'8642'),401);
     assert.equal((await shop.call('PATCH','/records/StaffMember/'+cleo,{Pin:'8642'})).status<300,true);
     const own=(password:string,pin:string)=>here('POST','/api/me/till-pin',{password,pin});
-    // With no internet too: a first PIN is made, and only an Admin changes one that exists.
-    const eli=await shop.call('POST','/records/StaffMember',{Name:'Eli',User:owner.id,Role:'Cashier',Active:true});
+    // With no internet too: new staff come with a PIN, from an Admin, who alone changes it on the record.
+    const bare=await shop.call('POST','/records/StaffMember',{Name:'Eli',User:owner.id,Role:'Cashier',Active:true});
+    assert.deepEqual([bare.status,/New staff need a PIN/.test(bare.body.error)],[400,true],JSON.stringify(bare));
+    const eli=await shop.call('POST','/records/StaffMember',{Name:'Eli',User:owner.id,Role:'Cashier',Active:true,Pin:'1470'});
     eliId=String(eli.body.record?.Id??eli.body.id);
     const change=async(who:string,values:Any)=>(await shop.call('PATCH','/records/StaffMember/'+who,values)).status;
-    assert.equal(await change(eliId,{Pin:'1470'})<300,true);
     assert.equal(await signs(eliId,'1470'),200);
-    assert.deepEqual([await change(eliId,{Pin:'1471'}),await change(eliId,{PinSet:false}),await change(cleo,{Pin:'1471'}),(await own('4821','9753')).status],[403,403,403,403]);
+    assert.deepEqual([await change(eliId,{Pin:'1471'}),await change(eliId,{PinSet:false}),await change(cleo,{Pin:'1471'}),(await shop.call('POST','/records/StaffMember',{Name:'Fay',User:owner.id,Active:true,Pin:'1472'})).status],[403,403,403,403]);
     assert.deepEqual([await signs(eliId,'1471'),await signs(eliId,'1470'),await signs(dora,'2580')],[401,200,200]);
     assert.equal((await own('1111','9753')).status,400);
     assert.match((await own('Till-Sync-E2E-1!','9753')).body.error,/current PIN instead/);

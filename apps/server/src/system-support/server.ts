@@ -1,3 +1,4 @@
+import {clearFinishedCarts} from './finished-carts.js';
 import {isRecordRef,saveRecordWrites,type RecordWrite} from './recordTransactionRefs.js';
 import {registerPageErrorRoutes} from './page-error-log.js';
 import {receiptSettings,receiptValue} from '../expression-engine/ReceiptSettings.js';
@@ -3892,6 +3893,10 @@ export async function startSystemServer() {
     });
   },60*60*1000);
   purgeTimer.unref();
+  // Paid and cleared carts go for good; only open and held sales stay (finished-carts.ts).
+  const clearCarts=()=>{void clearFinishedCarts(db).catch(error=>console.error('Finished carts clean-up failed:',error));};
+  const cartTimer=setInterval(clearCarts,10*60*1000);
+  cartTimer.unref();
   const dispatcherRbac=new RbacEngine(db);
   const calloutDispatcher=new NamedCredentialService(db,dispatcherRbac);
   const dispatcherOutbox=new IntegrationCommunicationOutbox(db,createIntegrationCommunicationWriter(db));
@@ -3903,6 +3908,6 @@ export async function startSystemServer() {
   },1000);
   calloutTimer.unref();
   const server=createSystemServer(db).listen(port,'0.0.0.0');
-  server.once('close',()=>{clearInterval(purgeTimer);clearInterval(calloutTimer);});
+  server.once('close',()=>{clearInterval(purgeTimer);clearInterval(cartTimer);clearInterval(calloutTimer);});
   return server;
 }

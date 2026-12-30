@@ -162,6 +162,17 @@ LEFT JOIN md_session_staff st ON st.tenant_id = a.tenant_id AND st.family_id = a
 		familyID: rowString(row, "family_id"), appAPI: rowString(row, "app_api"),
 		staffID: rowString(row, "staff_id"), staffName: rowString(row, "staff_name"),
 	}
+	if session.staffID != "" {
+		// They work as their own user, whoever is signed in under it.
+		user, allowed, err := staffUser(ctx, service.core.database, session.tenantID, session.userID, session.staffID, clientIP(ctx))
+		if err != nil {
+			return Session{}, err
+		}
+		if !allowed {
+			return Session{}, ErrSessionInvalid
+		}
+		session.userID = user
+	}
 	if expiresAt, ok := row["expires_at"].(time.Time); ok {
 		session.expiresAt = expiresAt
 	}

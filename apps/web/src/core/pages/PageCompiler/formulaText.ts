@@ -143,6 +143,7 @@ class StandaloneScope{
  }
  connected(name:unknown){return isConnected(identity()?.connections as never,name);}
  verifyPin():never{throw new FormulaNotHere('VERIFYPIN is checked on the server');}
+ pinStatus():never{throw new FormulaNotHere('PINSTATUS is asked of the server');}
  agg(_kind:string,object:string):never{throw new FormulaNotHere('Totals of '+object+' come from the page code');}
  count(object:string):never{return this.agg('COUNTIFS',object);}
  sum(object:string):never{return this.agg('SUMIFS',object);}

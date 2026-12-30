@@ -7,6 +7,9 @@
  *
  *   VERIFYPIN  -> TillPinService (system-support/till-pin-service.ts): the stored scrypt hash, the
  *                 5 wrong tries, the 15-minute lock and the security event. TRUE when it matches.
+ *                 A Staff Member of this company is checked by StaffPinService in the same way,
+ *                 whichever login is on the device.
+ *   PINSTATUS  -> StaffPinService.status: why a PIN does not work.
  *                 The failure count and the lock COMMIT ON THEIR OWN CONNECTION, so they are not
  *                 rolled back with the action that asked (SqlPersistence.transactionIsolated).
  *
@@ -49,7 +52,8 @@
  */
 import type {RecordEngine} from '../../system-files/record-engine.js';
 import type {SqlPersistence} from '../../system-files/sql-persistence.js';
-import {TillPinService} from '../../system-support/till-pin-service.js';
+import {TillPinService,StaffPinService,isGuestSession,pinStatusValue} from '../../system-support/till-pin-service.js';
+import {auditContext} from '../../system-support/audit-context.js';
 
 export type ServerStepActor={tenant_id:string;user_id:string};
 /** What a page may call on the server in its action: `db.<step>(...)`. */
@@ -84,16 +88,18 @@ export function serverSteps(records:RecordEngine,actor:ServerStepActor):ServerSt
   if(!engine.db)throw Error('This step needs the database the action runs in');
   return engine.db;
  };
- /** The person the page named, after checking they are an enabled member of THIS tenant. */
- const memberOf=async(given:unknown):Promise<string>=>{
+ /** The person the page named, after checking they are an enabled member of THIS tenant, or one
+  * of its Staff Members. */
+ const memberOf=async(given:unknown):Promise<{id:string;staff?:boolean}>=>{
   const id=String(given??'').trim();
   if(!uuid.test(id))throw Error('VERIFYPIN needs the user Id of the person');
-  if(id.toLowerCase()===actor.user_id.toLowerCase())return id;
+  if(id.toLowerCase()===actor.user_id.toLowerCase())return {id};
   const {rows}=await database().query<{id:string}>(
    'SELECT id FROM md_users WHERE tenant_id=$1 AND id=$2 AND enabled=true',
    [actor.tenant_id,id]);
-  if(!rows[0])throw Error('That user is not part of this company');
-  return id;
+  if(rows[0])return {id};
+  if(!await new StaffPinService(database()).person(actor.tenant_id,id))throw Error('That user is not part of this company');
+  return {id,staff:true};
  };
  return {
   /**
@@ -106,15 +112,24 @@ export function serverSteps(records:RecordEngine,actor:ServerStepActor):ServerSt
    */
   async verifyPin(pin,user){
    const who=user===undefined||user===null||user===''
-    ?actor.user_id
+    ?{id:actor.user_id}
     :await memberOf(user);
+   if(who.staff&&await isGuestSession(database(),actor.tenant_id,auditContext()?.sessionFamily))return false;
    const own=(client:Parameters<Parameters<SqlPersistence['transactionIsolated']>[0]>[0])=>
-    new TillPinService({
+    ({
      query:(sql:string,params:readonly unknown[]=[])=>client.query(sql,params as never[]),
      // The service runs its own savepoint: on this connection it IS the transaction.
      transaction:(run:(c:unknown)=>Promise<unknown>)=>run(client),
     } as unknown as SqlPersistence);
-   return database().transactionIsolated(client=>own(client).verify(actor.tenant_id,who,pin,actor.user_id));
+   return database().transactionIsolated(async client=>who.staff
+    ?await new StaffPinService(own(client)).check(actor.tenant_id,who.id,pin,actor.user_id)==='ok'
+    :new TillPinService(own(client)).verify(actor.tenant_id,who.id,pin,actor.user_id));
+  },
+  /** PINSTATUS(person [, what]): blank for a guest's screen and for people of other companies. */
+  async pinStatus(person,what){
+   const id=String(person??'').trim();
+   const known=uuid.test(id)&&!await isGuestSession(database(),actor.tenant_id,auditContext()?.sessionFamily);
+   return pinStatusValue(known?await new StaffPinService(database()).status(actor.tenant_id,id):{reason:''},what);
   },
  };
 }

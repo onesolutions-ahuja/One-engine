@@ -315,7 +315,7 @@ Object? _call(Map<Object?, Object?> node, SmartFormulaSource source) {
       return false;
     case 'PRIORVALUE':
       return null;
-    case 'TABLE' || 'VERIFYPIN' || 'CONNECTED' || 'FLOW' || 'RANDBETWEEN':
+    case 'TABLE' || 'VERIFYPIN' || 'PINSTATUS' || 'CONNECTED' || 'FLOW' || 'RANDBETWEEN':
       throw SmartNotHeld('$name runs on the server');
   }
   if (smartAggregates.contains(name)) return _aggregate(name, nodes, source);

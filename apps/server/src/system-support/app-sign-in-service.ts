@@ -133,10 +133,13 @@ export class AppSignInService{
   let who:{tenant_id:string;user_id:string;mfa_verified:boolean;family_id:string};
   try{who=await this.auth.verifyPlatformSession(platformRefreshToken,context);}
   catch{throw new AppSignInError(401,'Not signed in');}
+  // Somebody works in this browser's app with a staff PIN: the platform login under it stays theirs.
+  const working=await this.auth.workingStaffLogin(appRefreshToken,app,who.tenant_id);
+  if(working)who={...who,user_id:working.user_id,mfa_verified:working.mfa_verified};
   await this.mayOpen(who.tenant_id,who.user_id,app);
   const expiresAfter=await this.expiry(who.tenant_id,app),seconds=appSignInSeconds(expiresAfter);
   // The same person in the same browser goes on with the app sign-in it has: its till stays.
-  const going=await this.auth.continuingAppFamily(appRefreshToken,app,who.tenant_id,who.user_id);
+  const going=working?.family_id??await this.auth.continuingAppFamily(appRefreshToken,app,who.tenant_id,who.user_id);
   const tokens=await this.auth.issueAppSession(who.tenant_id,who.user_id,who.mfa_verified,{app,seconds,...(going?{family:going}:{})},context);
   if(!going)await joinLoginGroup(this.db,who.tenant_id,tokens.familyId,who.family_id);
   return this.shape(tokens,who.tenant_id,who.user_id,app,expiresAfter,seconds,Boolean(going));

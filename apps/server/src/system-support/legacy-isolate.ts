@@ -44,7 +44,7 @@ const READS=['session','tenant','permission','state','till','device','event','f'
 
 /** `$` methods that reach SQL or the page: run by the host, one pass each. */
 const STEPS=['sql','getRecord','list','count','sum','average','min','max','agg','create','update',
- 'remove','createLater','updateLater','removeWhere','verifyPin','ui','service','loadSet','applyRows'];
+ 'remove','createLater','updateLater','removeWhere','verifyPin','pinStatus','ui','service','loadSet','applyRows'];
 
 /**
  * A file path from a module URL. `node:url` is not used here: the web build type-checks this file

@@ -800,6 +800,8 @@ func (state *actionState) evalCall(ctx context.Context, node *exprNode) (Value, 
 		return items, nil
 	case "VERIFYPIN":
 		return state.evalVerifyPIN(ctx, node)
+	case "PINSTATUS":
+		return state.evalPINStatus(ctx, node)
 	case "CONNECTED":
 		return state.evalConnected(ctx, node)
 	case "TENANT":

@@ -60,11 +60,11 @@ test('a staff permission set narrows the sign-in everywhere (PostgreSQL)',{skip:
    return names.map(name=>mine.includes(name.toLowerCase()));
   };
 
-  // Staff get their set from the same list users have. No set = the sign-in decides, as before.
+  // Staff get their set from the same list users have. The role Admin without a set = their user decides.
   const setId=async(name:string)=>(await db.query<{id:string}>('SELECT id FROM md_permission_sets WHERE tenant_id=$1 AND api_name=$2',[tenant,name])).rows[0]!.id;
   const cashierSet=await setId('TillCashier'),supervisorSet=await setId('TillSupervisor');
   const staff=(name:string,pin:string,extra={})=>create('StaffMember',{Name:name,User:user,Active:true,Pin:pin,...extra});
-  const owner=await staff('Owner','1111');
+  const owner=await staff('Owner','1111',{Role:'Admin'});
   const cashier=await staff('Cashier','2222',{PermissionSet:cashierSet});
   const supervisor=await staff('Supervisor','3333',{PermissionSet:supervisorSet});
   const newcomer=await create('StaffMember',{Name:'New',User:user,Active:true,PermissionSet:cashierSet});
@@ -74,7 +74,7 @@ test('a staff permission set narrows the sign-in everywhere (PostgreSQL)',{skip:
   assert.deepEqual(await has('Till_Refund','Till_Hold','Product.Edit'),[true,true,true],'nobody signed in with a PIN');
 
   await signIn(owner,'1111');
-  assert.deepEqual(await has('Till_Refund','Product.Edit'),[true,true],'no set: as before');
+  assert.deepEqual(await has('Till_Refund','Product.Edit'),[true,true],'Admin without a set');
   await signIn(cashier,'2222');
   assert.deepEqual(await has('Till_Refund','Till_Hold'),[false,true]);
   await signIn(supervisor,'3333');
@@ -128,8 +128,8 @@ test('a staff permission set narrows the sign-in everywhere (PostgreSQL)',{skip:
   const {RecordEngine}=await import('../src/system-files/record-engine.js');
   const {RbacEngine:Rights}=await import('../src/system-files/rbac-engine.js');
   const engine=new RecordEngine(db,new Rights(db));
-  const several=[...await engine.createMany(tenant,user,'StaffMember',['Ida','Jon'].map(Name=>({Name,User:user,Active:true,Pin:'6161'}))),
-   ...(await engine.importRecords(tenant,user,'StaffMember',[{Name:'Kim',User:user,Active:true,Pin:'6161'}])).ids];
+  const several=[...await engine.createMany(tenant,user,'StaffMember',['Ida','Jon'].map(Name=>({Name,User:user,Role:'Cashier',Active:true,Pin:'6161'}))),
+   ...(await engine.importRecords(tenant,user,'StaffMember',[{Name:'Kim',User:user,Role:'Cashier',Active:true,Pin:'6161'}])).ids];
   for(const id of several){assert.equal(await tries(id,'6161'),200);const row=await pinned(id);assert.deepEqual([row.PinSet,row.Pin||null],[true,null]);}
   await engine.updateMany(tenant,user,'StaffMember',several.map(id=>({id,values:{Pin:'7272'}})));
   for(const id of several){assert.deepEqual([await tries(id,'6161'),await tries(id,'7272')],[401,200]);assert.equal((await pinned(id)).Pin||null,null);}

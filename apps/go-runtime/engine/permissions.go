@@ -543,26 +543,13 @@ VALUES ($1, $2, $3, $4)`, session.tenantID, session.userID, targetID, action)
 }
 
 func (service *permissionService) verifyStaffPINPostgres(ctx context.Context, session Session, staffID, pin string) (bool, error) {
-	// Staff fallback only when the StaffMember record is readable by
-	// the actor, active, and belongs to the actor (server.ts).
-	staff, err := service.core.services.Records.Get(ctx, session.withoutStaff(), "StaffMember", staffID)
-	if err != nil {
-		return false, nil
+	// A Staff Member of this shop, whichever login is on the device (server.ts).
+	if guest, err := service.core.guestScreen(ctx, session); err != nil || guest {
+		return false, err
 	}
-	if active, ok := staff["Active"].(bool); ok && !active {
-		return false, nil
-	}
-	owner := ""
-	switch value := staff["User"].(type) {
-	case string:
-		owner = value
-	case Record:
-		owner, _ = value["Id"].(string)
-	case map[string]any:
-		owner, _ = value["Id"].(string)
-	}
-	if owner != session.userID {
-		return false, nil
+	staff, err := service.core.staffPerson(ctx, session, staffID)
+	if err != nil || staff == nil || staff.status != "ok" {
+		return false, err
 	}
 	var verified bool
 	err = service.core.querierFor(ctx).transaction(ctx, func(tx querier) error {

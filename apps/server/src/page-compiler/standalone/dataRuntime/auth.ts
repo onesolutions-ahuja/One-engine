@@ -276,8 +276,11 @@ export async function signIn(user: unknown, pin: unknown): Promise<void> {
     body: JSON.stringify({ userId, secret }),
   });
   if (!response.ok) {
+    const said = response.status === 403
+      ? (await response.json().catch(() => null)) as { error?: unknown } | null : null;
     const message = response.status === 401 ? 'Wrong PIN or password'
       : response.status === 423 ? 'Too many wrong tries. Try again in 15 minutes'
+      : typeof said?.error === 'string' && said.error ? said.error
       : 'Sign-in failed';
     void showInfo(message);
     throw new Error(message);
@@ -388,6 +391,14 @@ export async function verifyPin(pin: unknown, user?: unknown): Promise<boolean> 
     ...(user === undefined || user === null || user === '' ? {} : { userId: String(user) }),
   })) as { valid?: unknown } | undefined;
   return answer?.valid === true;
+}
+
+/** PINSTATUS(person [, what]): why a PIN does not work, asked of the server. */
+export async function pinStatus(person: unknown, what?: unknown): Promise<string | number> {
+  const answer = (await send('POST', '/action-formulas/pin-status', {
+    userId: String(person ?? ''), ...(what === undefined ? {} : { what: String(what ?? '') }),
+  })) as { value?: unknown } | undefined;
+  return typeof answer?.value === 'number' ? answer.value : String(answer?.value ?? '');
 }
 
 /** The connections the tenant has: names only, never a secret. */

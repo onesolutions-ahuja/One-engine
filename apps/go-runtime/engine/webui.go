@@ -896,20 +896,23 @@ func (server *Server) uiStaffSignIn(writer http.ResponseWriter, request *http.Re
 	server.core.takePendingSignIn(session)
 	if err != nil {
 		var known *Error
+		say := func(status int) {
+			writeJSON(writer, status, server.core.whyNoSignIn(ctx, session, person, known))
+		}
 		switch {
 		case errors.As(err, &known) && known.Code == CodeConflict:
-			writePlainError(writer, http.StatusLocked, known.Message)
+			say(http.StatusLocked)
 		case errors.As(err, &known) && known.Code == CodePermissionDenied:
-			writePlainError(writer, http.StatusForbidden, known.Message)
+			say(http.StatusForbidden)
 		case errors.As(err, &known) && known.Code == CodeSessionInvalid:
-			writePlainError(writer, http.StatusUnauthorized, known.Message)
+			say(http.StatusUnauthorized)
 		default:
 			writeUIError(writer, err)
 		}
 		return
 	}
 	if tokens.AccessToken == "" { // a staff member: the same sign-in goes on
-		writeJSON(writer, http.StatusOK, map[string]any{"staff": map[string]any{"id": next.staffID, "name": next.staffName}})
+		writeJSON(writer, http.StatusOK, map[string]any{"staff": map[string]any{"id": next.staffID, "name": next.staffName, "userId": next.userID}})
 		return
 	}
 	writer.Header().Set("Set-Cookie", refreshCookie(request, "md_refresh", tokens.RefreshToken))

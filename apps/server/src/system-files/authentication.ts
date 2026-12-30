@@ -170,6 +170,19 @@ export class AuthenticationService {
     if(!await this.userMayRefresh(this.db,row.user_id,row.tenant_id,row.mfa_verified)) throw new Error('Invalid session');
     return {tenant_id:row.tenant_id,user_id:row.user_id,mfa_verified:row.mfa_verified,family_id:row.family_id};
   }
+  /** The app sign-in this browser already has, when a Staff Member works on it: it goes on whoever
+   * signed in to the platform since (who works in the app is the PIN's answer, not the platform's). */
+  async workingStaffLogin(token:string|undefined,app:string,tenantId:string):Promise<{family_id:string;user_id:string;mfa_verified:boolean}|null>{
+    if(!token||!/^[a-zA-Z0-9_-]{35,}$/.test(token))return null;
+    const {rows}=await this.db.query<{family_id:string;user_id:string;mfa_verified:boolean}>(`SELECT r.family_id,r.user_id,r.mfa_verified
+      FROM md_refresh_sessions r JOIN md_session_staff st ON st.tenant_id=r.tenant_id AND st.family_id=r.family_id
+      WHERE r.token_hash=$1 AND r.app_api=$2 AND r.tenant_id=$3
+       AND EXISTS(SELECT 1 FROM md_staff_signin(r.tenant_id,st.staff_member_id) w WHERE w.status='ok')
+       AND EXISTS(SELECT 1 FROM md_refresh_sessions live WHERE live.tenant_id=r.tenant_id AND live.family_id=r.family_id
+        AND live.revoked_at IS NULL AND live.expires_at>now() AND live.absolute_expires_at>now())`,
+      [fingerprint(token),app,tenantId]);
+    return rows[0]&&await this.userMayRefresh(this.db,rows[0].user_id,tenantId,rows[0].mfa_verified)?rows[0]:null;
+  }
   /** The app sign-in this browser already has (its HttpOnly cookie, also one a refresh just used):
    * the same person's new token continues it, so its till and staff member are kept. Null when it
    * was signed out. */
@@ -264,7 +277,7 @@ export class AuthenticationService {
     return { ...identity,accessToken:nextAccess,refreshToken:nextRefresh };
   }
   async authenticate(token:string,context:LoginContext={}) {
-    const {rows}=await this.db.query<{tenant_id:string;user_id:string;family_id?:string;staff_id:string|null;staff_name:string|null;staff_permission_set:string|null}>(`WITH active AS (
+    const {rows}=await this.db.query<{tenant_id:string;user_id:string;family_id?:string;staff_id:string|null;staff_name:string|null;staff_permission_set:string|null;login_user_id:string}>(`WITH active AS (
       SELECT s.tenant_id,s.user_id,s.family_id,
              s.last_seen_at<now()-interval '5 seconds' AS stale
       FROM md_sessions s
@@ -295,19 +308,23 @@ export class AuthenticationService {
       UPDATE md_refresh_sessions r SET last_seen_at=now() FROM active a
       WHERE a.stale AND r.family_id=a.family_id AND r.tenant_id=a.tenant_id AND r.user_id=a.user_id
        AND r.revoked_at IS NULL AND r.expires_at>now() RETURNING r.id
-    ) SELECT a.tenant_id,a.user_id,a.family_id,st.staff_member_id AS staff_id,st.staff_name,
+    ) SELECT a.tenant_id,md_staff_user(a.tenant_id,a.user_id,st.staff_member_id) AS user_id,a.user_id AS login_user_id,
+      a.family_id,st.staff_member_id AS staff_id,st.staff_name,
       md_staff_permission_set(a.tenant_id,st.staff_member_id) AS staff_permission_set FROM active a
       -- Staff Member signed in on this device (SIGNIN with a staff PIN): kept for the session family.
-      LEFT JOIN md_session_staff st ON st.tenant_id=a.tenant_id AND st.family_id=a.family_id`,[fingerprint(token),normalizedLoginIp(context.ip),context.path??'',context.method??'']);
+      -- They work as their own user (staff-permissions.ts), whichever login of the shop is under it.
+      LEFT JOIN md_session_staff st ON st.tenant_id=a.tenant_id AND st.family_id=a.family_id
+      WHERE st.staff_member_id IS NULL
+       OR md_login_boundary_allowed(a.tenant_id,md_staff_user(a.tenant_id,a.user_id,st.staff_member_id),$2::inet)`,[fingerprint(token),normalizedLoginIp(context.ip),context.path??'',context.method??'']);
     if(!rows[0])throw Error('Invalid session');
     return rows[0];
   }
 
   /** Session family of an access token (staff sign-in is kept per family, so it survives token refresh). */
-  async sessionFamily(tenantId:string,userId:string,token:string):Promise<string|null>{
+  async sessionFamily(tenantId:string,token:string):Promise<string|null>{
     const {rows}=await this.db.query<{family_id:string}>(
-      'SELECT family_id FROM md_sessions WHERE tenant_id=$1 AND user_id=$2 AND token_hash=$3 AND revoked_at IS NULL',
-      [tenantId,userId,fingerprint(token)]);
+      'SELECT family_id FROM md_sessions WHERE tenant_id=$1 AND token_hash=$2 AND revoked_at IS NULL',
+      [tenantId,fingerprint(token)]);
     return rows[0]?.family_id??null;
   }
   async activeSessions(tenantId:string,userId:string){

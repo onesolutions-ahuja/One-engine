@@ -24,6 +24,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -53,6 +54,10 @@ const (
 	pgTenant2Tea = "77777777-7777-4777-8777-777777777704"
 	pgStoreID    = "88888888-8888-4888-8888-888888888801"
 	pgStaffID    = "99999999-9999-4999-8999-999999999910"
+	pgBossID     = "99999999-9999-4999-8999-999999999911"
+	pgHelperID   = "99999999-9999-4999-8999-999999999912"
+	pgNoRoleID   = "99999999-9999-4999-8999-999999999913"
+	pgNoUserID   = "99999999-9999-4999-8999-999999999914"
 )
 
 type pgFixture struct {
@@ -291,7 +296,7 @@ func (fixture *pgFixture) seedIdentity() {
 		"Store":       {"Name"},
 		"Appointment": {"Name", "StartsAt", "EndsAt", "StaffId"},
 		"NamedDevice": {"Name", "DeviceId", "Connector", "DeviceType", "Active", "IsDefault", "Connection"},
-		"StaffMember": {"Name", "User", "Active"},
+		"StaffMember": {"Name", "User", "Active", "Role", "Pin", "PinSet"},
 		"Schedule":    {"Name", "Staff", "Weekday", "StartTime", "EndTime", "Active"},
 	}
 	type rule struct{ resource, action string }
@@ -405,6 +410,9 @@ func (fixture *pgFixture) seedObjects() {
 		{"NamedDevice", "Connection", "text", "", nil},
 		{"StaffMember", "Name", "text", "", nil},
 		{"StaffMember", "Active", "boolean", "", nil},
+		{"StaffMember", "Role", "text", "", nil},
+		{"StaffMember", "Pin", "text", "", nil},
+		{"StaffMember", "PinSet", "boolean", "", nil},
 	}
 	// required/track_history/default_value need values; handle by name.
 	for _, tenant := range []string{pgTenant1, pgTenant2} {
@@ -553,7 +561,15 @@ func (fixture *pgFixture) seedRecords() {
 		map[string]any{"DeviceId": "reader-9", "Connector": "SumUpConnector",
 			"DeviceType": "Card Reader", "Active": true, "IsDefault": true}, "Reader 1")
 	insert(pgTenant1, "StaffMember", pgStaffID, pgCashier,
-		map[string]any{"User": pgCashier, "Active": true}, "Sam Staff")
+		map[string]any{"User": pgCashier, "Active": true, "Role": "Admin"}, "Sam Staff")
+	insert(pgTenant1, "StaffMember", pgBossID, pgCashier,
+		map[string]any{"User": pgManager, "Active": true, "Role": "Admin"}, "Bo Boss")
+	insert(pgTenant1, "StaffMember", pgHelperID, pgCashier,
+		map[string]any{"User": pgCashier, "Active": true, "Role": "Cashier"}, "Hal Helper")
+	insert(pgTenant1, "StaffMember", pgNoRoleID, pgCashier,
+		map[string]any{"User": pgCashier, "Active": true}, "Nora")
+	insert(pgTenant1, "StaffMember", pgNoUserID, pgCashier,
+		map[string]any{"Active": true, "Role": "Cashier"}, "Nick")
 	for index, day := range []string{"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"} {
 		id := fmt.Sprintf("99999999-9999-4999-8999-9999999999%02d", index+1)
 		insert(pgTenant1, "Schedule", id, pgCashier, map[string]any{
@@ -1627,6 +1643,124 @@ func TestPostgresIntegration(t *testing.T) {
 		}
 		fixture.exec(`UPDATE md_users SET till_pin_failures=0, till_pin_locked_until=NULL
 			WHERE tenant_id=$1 AND id=$2`, pgTenant1, pgManager)
+	})
+
+	// A till PIN works under any login of the shop; the person works as their own user.
+	t.Run("staff-pin-any-login", func(t *testing.T) {
+		// The PIN 8642 as the main server's StaffPinService keeps it: changed in Records there, used here.
+		const mainHash = "scrypt:ff5051ee7bae75a687a567db1e601094:b3b6ad4d24b0ace97e804a36da4e2290ec03f47691ef57f2d468e5a0df3b600a182e0be808dbd6557d7e8c888ebe83d30c5109abc9b5edbb8d71b20af80735a2"
+		for _, id := range []string{pgBossID, pgHelperID, pgNoRoleID, pgNoUserID} {
+			fixture.exec(`INSERT INTO md_staff_pins (tenant_id,staff_member_id,pin_hash) VALUES ($1,$2,$3)`, pgTenant1, id, mainHash)
+		}
+		defer fixture.exec(`DELETE FROM md_session_staff WHERE tenant_id=$1`, pgTenant1)
+		signIn := func(id, pin string) error {
+			_, _, err := services.Sessions.SignInPerson(ctx, session, id, pin)
+			return err
+		}
+		refused := func(err error, words string) {
+			t.Helper()
+			if err == nil || !strings.Contains(err.Error(), words) {
+				t.Fatalf("wanted %q, got %v", words, err)
+			}
+		}
+		permission := func(err error) {
+			t.Helper()
+			var known *Error
+			if !errors.As(err, &known) || known.Code != CodePermissionDenied {
+				t.Fatalf("wanted a permission refusal, got %v", err)
+			}
+		}
+		working := func() Session {
+			t.Helper()
+			validated, err := services.Sessions.ValidateAccessToken(ctx, fixture.token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return validated
+		}
+		update := func(as Session, id string, values map[string]Value) error {
+			_, err := services.Records.Update(ctx, as, "StaffMember", id, values, UpdateOptions{})
+			return err
+		}
+		status := func(as Session, id string) pinState {
+			t.Helper()
+			state, err := fixture.server.core.pinStatus(ctx, as, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return state
+		}
+		// Bo works for the manager's user, on the cashier's sign-in.
+		if err := signIn(pgBossID, "8642"); err != nil {
+			t.Fatalf("a PIN under another login: %v", err)
+		}
+		if bo := working(); bo.UserID() != pgManager || bo.StaffID() != pgBossID {
+			t.Fatalf("Bo works as %s, staff %s", bo.UserID(), bo.StaffID())
+		}
+		refused(signIn(pgNoRoleID, "8642"), "no role")
+		refused(signIn(pgNoUserID, "8642"), "no user")
+		stranger := session
+		stranger.tenantID, stranger.userID = pgTenant2, pgTenant2Usr
+		if _, _, err := services.Sessions.SignInPerson(ctx, stranger, pgBossID, "8642"); err == nil || status(stranger, pgBossID).reason != "" {
+			t.Fatalf("another shop: %v", err)
+		}
+		guest := session
+		guest.guest = true
+		if _, _, err := services.Sessions.SignInPerson(ctx, guest, pgBossID, "8642"); err == nil || status(guest, pgBossID).reason != "" {
+			t.Fatalf("a guest: %v", err)
+		}
+		if ok, err := services.Permissions.VerifyPIN(ctx, session, pgBossID, "8642"); err != nil || !ok {
+			t.Fatalf("a manager's approval: %v %v", ok, err)
+		}
+
+		// The till Admin changes a PIN in Records: the old one stops.
+		if err := signIn(pgStaffID, "4321"); err != nil {
+			t.Fatal(err)
+		}
+		admin := working()
+		if err := update(admin, pgHelperID, map[string]Value{"Pin": "1212"}); err != nil {
+			t.Fatalf("an Admin changes a PIN: %v", err)
+		}
+		refused(signIn(pgHelperID, "8642"), "Wrong PIN")
+		if state := status(session, pgHelperID); state.reason != "wrong" || state.message() != "Wrong PIN. 4 tries left" {
+			t.Fatalf("status %+v", state)
+		}
+		for range 4 {
+			_ = signIn(pgHelperID, "0000")
+		}
+		refused(signIn(pgHelperID, "1212"), "Locked")
+		if state := status(session, pgHelperID); state.reason != "locked" || state.lockedMinutes != 15 {
+			t.Fatalf("status %+v", state)
+		}
+		if err := update(admin, pgHelperID, map[string]Value{"Pin": "1313"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := signIn(pgHelperID, "1313"); err != nil {
+			t.Fatalf("a new PIN unlocks: %v", err)
+		}
+		// Hal is a Cashier with no set: never the user's full rights, and no way to more.
+		helper := working()
+		if ok, err := services.Permissions.Allowed(ctx, helper, "Security", "manage"); err != nil || ok {
+			t.Fatalf("a Cashier without a set has everything: %v %v", ok, err)
+		}
+		permission(update(helper, pgStaffID, map[string]Value{"Pin": "9999"}))
+		permission(update(helper, pgBossID, map[string]Value{"PinSet": false}))
+		permission(update(helper, pgHelperID, map[string]Value{"Role": "Admin"}))
+		permission(update(session, pgHelperID, map[string]Value{"User": pgManager}))
+		permission(update(session, pgBossID, map[string]Value{"Pin": "9999"}))
+		// An Admin of one user is no way into another.
+		permission(update(admin, pgBossID, map[string]Value{"Pin": "9999"}))
+		permission(update(admin, pgHelperID, map[string]Value{"User": pgManager}))
+		if err := update(helper, pgHelperID, map[string]Value{"Role": "Cashier", "User": pgCashier, "Pin": "1414"}); err != nil {
+			t.Fatalf("the same values and one's own PIN: %v", err)
+		}
+		if err := update(admin, pgHelperID, map[string]Value{"Active": false}); err != nil {
+			t.Fatal(err)
+		}
+		refused(signIn(pgHelperID, "1414"), "Wrong PIN")
+		if state := status(session, pgHelperID); state.reason != "inactive" {
+			t.Fatalf("status %+v", state)
+		}
 	})
 
 	t.Run("wait-createpdf", func(t *testing.T) {

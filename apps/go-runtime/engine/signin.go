@@ -130,22 +130,22 @@ VALUES ($1, $2, $3, $4)`, session.tenantID, session.userID, userID, action); err
 }
 
 func (service *sessionService) signInStaffPostgres(ctx context.Context, session Session, staffID, secret string) (Session, TokenPair, error) {
-	staff, err := service.core.services.Records.Get(ctx, session.withoutStaff(), "StaffMember", staffID)
+	if guest, err := service.core.guestScreen(ctx, session); err != nil || guest {
+		if err == nil {
+			err = &Error{Code: CodePermissionDenied, Message: "Guest screens cannot sign staff in"}
+		}
+		return Session{}, TokenPair{}, err
+	}
+	staff, err := service.core.staffPerson(ctx, session, staffID)
 	if err != nil {
+		return Session{}, TokenPair{}, err
+	}
+	if staff == nil || staff.status == "inactive" || !pinPattern.MatchString(secret) {
 		return Session{}, TokenPair{}, wrongPINOrPassword()
 	}
-	owner := ""
-	switch value := staff["User"].(type) {
-	case string:
-		owner = value
-	case Record:
-		owner, _ = value["Id"].(string)
-	case map[string]any:
-		owner, _ = value["Id"].(string)
-	}
-	active, hasActive := staff["Active"].(bool)
-	if (hasActive && !active) || owner != session.userID || !pinPattern.MatchString(secret) {
-		return Session{}, TokenPair{}, wrongPINOrPassword()
+	if staff.status != "ok" {
+		return Session{}, TokenPair{}, &Error{Code: CodePermissionDenied,
+			Message: pinState{reason: strings.Replace(staff.status, "_", "", 1)}.message()}
 	}
 	checked, err := service.verifyStaffPINForSignIn(ctx, session, staffID, secret)
 	if err != nil {
@@ -161,7 +161,15 @@ func (service *sessionService) signInStaffPostgres(ctx context.Context, session 
 	if session.familyID == "" {
 		return Session{}, TokenPair{}, ErrSessionInvalid
 	}
-	name := toText(staff["Name"])
+	if staff.permissionSet == "" {
+		if twoSteps, err := service.core.staffNeedsTwoSteps(ctx, session, staff.parent); err != nil || twoSteps {
+			if err == nil {
+				err = &Error{Code: CodePermissionDenied, Message: "This person needs to sign in with email (two-step check)"}
+			}
+			return Session{}, TokenPair{}, err
+		}
+	}
+	name := staff.name
 	if _, err := service.core.querierFor(ctx).exec(ctx, `
 INSERT INTO md_session_staff (tenant_id, family_id, staff_member_id, staff_name)
 VALUES ($1, $2, $3, $4)
@@ -176,7 +184,10 @@ SET staff_member_id = EXCLUDED.staff_member_id,
 			return Session{}, TokenPair{}, err
 		}
 	}
+	// From here on they work as their own user, whoever is signed in under it.
 	next := session
+	next.userID = staff.parent
+	next = service.core.identity(ctx, next)
 	next.staffID = staffID
 	next.staffName = name
 	service.core.parkSignIn(session, next, TokenPair{})

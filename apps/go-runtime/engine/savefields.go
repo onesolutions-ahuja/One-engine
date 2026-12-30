@@ -919,19 +919,10 @@ ON CONFLICT (tenant_id, staff_member_id) DO UPDATE SET pin_hash = EXCLUDED.pin_h
 	return err
 }
 
-// guardStaffPIN: a limited Staff Member may set their own PIN, or the first
-// PIN of someone who has none.
+// guardStaffPIN: one's own PIN and a first one are anybody's; another's is
+// changed by an Admin of the till, or whoever may Manage Users.
 func (core *engineCore) guardStaffPIN(ctx context.Context, session Session, staffID string) error {
-	limited, err := core.limitedStaff(ctx, session)
-	if err != nil || limited == "" || limited == staffID {
-		return err
-	}
-	rows, err := core.querierFor(ctx).query(ctx,
-		`SELECT 1 AS found FROM md_staff_pins WHERE tenant_id = $1 AND staff_member_id = $2`, session.tenantID, staffID)
-	if err != nil || len(rows) == 0 {
-		return err
-	}
-	return core.services.Permissions.Require(ctx, session, "SystemPermission:ManageUsers", PermissionRead)
+	return core.requireStaffChange(ctx, session, "pin", staffID, "")
 }
 
 // --- pictures inside rich text ---

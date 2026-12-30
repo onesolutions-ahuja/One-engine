@@ -57,6 +57,7 @@ import {applySmartBuilderPropertyParity} from './smart-builder-property-parity.j
 import {applySupportedRibbonProperties} from './smart-ribbon-supported-properties.js';
 import {applyquidtillLook} from './smart-till-look.js';
 import {applyQuidtillRename} from './quidtill-rename.js';
+import {TS_PUBLISHED_FILL} from './app-version-ddl.js';
 
 /** Recover original migration files from the immutable SQL baseline.
  * The old runner accepted any subset of known versions and ran missing files
@@ -200,7 +201,7 @@ export async function applySystemMigrations(db:SqlPersistence) {
   // The app's own standalone build, per tenant (see standaloneStore.ts).
   await client.query(STANDALONE_DDL);
   await client.query('ALTER TABLE md_app_standalone DROP COLUMN IF EXISTS landing');
-  // App versions: the first and the last 7 saves of each app and which one is published (idempotent).
+  // App versions: the first and the last 7 saves of each app, and those published (idempotent).
   await client.query(APP_VERSION_DDL);
   // PublishGO packages in SQL: converted package + assets per version, last 10 kept (idempotent).
   await client.query(GO_PACKAGE_DDL);
@@ -252,6 +253,8 @@ CREATE TABLE IF NOT EXISTS md_app_package_manifests (
     PRIMARY KEY(tenant_id,app_id))`);
   // Print templates the company made its own: no store update writes over them.
   await client.query(`ALTER TABLE md_app_store_copies ADD COLUMN IF NOT EXISTS own_templates text[] NOT NULL DEFAULT '{}'`);
+  // Which saved versions of an app were ever published as its TS app.
+  await client.query(TS_PUBLISHED_FILL);
   // App prerequisites (connectors / tenant callouts) detected at publish time.
   await client.query(`ALTER TABLE md_app_package_manifests
     ADD COLUMN IF NOT EXISTS prerequisites jsonb NOT NULL DEFAULT '[]'::jsonb`);

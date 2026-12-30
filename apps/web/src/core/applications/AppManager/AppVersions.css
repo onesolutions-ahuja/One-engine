@@ -36,3 +36,7 @@
 
 .app-versions-upload{display:flex;align-items:center;gap:10px;margin:0 0 10px}
 .app-versions-upload small{color:var(--md-muted,#64748b);font-size:12px}
+.app-versions-tabs{display:flex;gap:4px;margin:0 0 10px;border-bottom:1px solid #e5e7eb}
+.app-versions-tabs button{border:0;border-bottom:2px solid transparent;background:none;padding:8px 14px;font:inherit;font-size:13px;font-weight:600;color:#475569;cursor:pointer}
+.app-versions-tabs button[aria-selected=true]{border-bottom-color:#2453d6;color:#2453d6}
+.app-versions-tabs button span{margin-left:4px;font-weight:400;color:#64748b}

@@ -313,7 +313,7 @@ test('nasty tenant data warns+strips, never blocks: missing asset, duplicate id/
   assert.ok(warnings.some(w=>pattern.test(w)),pattern+' in '+warnings.join('; '));
 });
 
-test('each publish is a new version folder, the last 10 are kept, nothing goes to SQL',async()=>{
+test('each publish is a new version folder, the last 7 are kept, nothing goes to SQL',async()=>{
  const h=harness();
  let reply=await published(h);
  assert.equal(reply.body?.version,3,'first version is the published app version');
@@ -329,8 +329,8 @@ test('each publish is a new version folder, the last 10 are kept, nothing goes t
 
  for(let i=0;i<11;i++)reply=await published(h);
  assert.equal(reply.body?.version,14);
- assert.deepEqual(await h.folder().versions(),[5,6,7,8,9,10,11,12,13,14]);
- assert.deepEqual((h.db.reports[0]!.report.build as {pruned:number[]}).pruned,[4]);
+ assert.deepEqual(await h.folder().versions(),[8,9,10,11,12,13,14]);
+ assert.deepEqual((h.db.reports[0]!.report.build as {pruned:number[]}).pruned,[7]);
 
  const latest=await h.latest();
  assert.equal(latest.status,200);

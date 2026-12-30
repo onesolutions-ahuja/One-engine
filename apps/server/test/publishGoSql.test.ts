@@ -383,7 +383,7 @@ test('PublishGO reads an app from PostgreSQL and publishes it to its folder (rea
    +' VALUES($1,$2,626,$3,$4,1,1000)',[tenant,appApi,'nasty_page','Desktop'])
    .catch(()=>undefined);
 
-  // Ten old versions: the next publish must prune back to the last 10.
+  // Ten old versions: the next publish must prune back to the last 7.
   const publishRoot=mkdtempSync(join(tmpdir(),'publish-go-sql-'));
   process.env.GO_PUBLISH_ROOT=publishRoot;
   // The live UI is built with the web app; its place here holds only a first page.
@@ -467,8 +467,19 @@ test('PublishGO reads an app from PostgreSQL and publishes it to its folder (rea
   assert.ok(latest.body.assets.length>=1);
 
   // Folder contents + retention; the database holds no app.
-  assert.equal(readdirSync(versions).length,10,'keep-last-10 prune');
-  assert.deepEqual(stored.build.pruned,[600]);
+  assert.equal(readdirSync(versions).length,7,'keep-last-7 prune');
+  assert.deepEqual(stored.build.pruned,[600,601,602,603]);
+  // The GO tab: the new version knows its saved version, and its pages can be put back in the builder.
+  const goList=await http('GET',`/metadata/apps/${appApi}/go-versions`,token);
+  assert.equal(goList.status,200,JSON.stringify(goList.body));
+  assert.deepEqual(goList.body.versions.map((row:any)=>[row.version,row.running,row.appVersion,row.canEdit]),
+   [[626,true,626,true],...[609,608,607,606,605,604].map(version=>[version,false,null,false])]);
+  assert.equal(goList.body.versions[0].builtBy,'owner@example.test');
+  assert.ok(goList.body.versions[0].pageList.some((page:any)=>page.apiName==='nasty_page'));
+  assert.equal((await http('GET',`/metadata/apps/${appApi}/go-versions`,deniedToken)).status,403);
+  assert.equal((await http('POST',`/metadata/apps/${appApi}/go-versions/609/restore`,deniedToken,{})).status,403);
+  assert.equal((await http('POST',`/metadata/apps/${appApi}/go-versions/609/restore`,token,{})).status,422,'an unfinished version never runs');
+  assert.equal((await http('POST',`/metadata/apps/${appApi}/go-versions/626/restore`,token,{})).status,200);
   assert.match(inVersion('web/index.html').toString(),/<base href="\/">/);
   assert.ok(inVersion(latest.body.assets[0].path).length>0);
   for(const table of ['md_go_published_packages','md_go_package_assets','md_go_published_files'])
@@ -503,7 +514,7 @@ test('PublishGO reads an app from PostgreSQL and publishes it to its folder (rea
   assert.equal(blocked.status,422,JSON.stringify(blocked.body).slice(0,1000));
   assert.ok((blocked.body.blocked as string[]).length>=1);
   assert.equal(blocked.body.blockedCount,(blocked.body.blocked as string[]).length);
-  assert.equal(readdirSync(versions).length,10,'a blocked publish leaves nothing');
+  assert.equal(readdirSync(versions).length,7,'a blocked publish leaves nothing');
   const stillLatest=await http('GET',`/metadata/apps/${appApi}/go-package/latest`,token);
   assert.equal(stillLatest.body.version,626);
 

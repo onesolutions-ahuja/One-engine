@@ -14,13 +14,14 @@ import {assertPrintTemplateUnused} from './print-template-lock.js';
 import type {PoolClient} from 'pg';
 import {existsSync} from 'node:fs';
 import {prunePageVersions} from './page-property-storage.js';
-import {goPublishRoot,runningGoSources} from './go-publish-folder.js';
+import {goPublishRoot,goSources} from './go-publish-folder.js';
 import {exportInventoryCsv,inventoryDefinitions,type InventoryPage} from './page-inventory-csv.js';
 
 /**
  * App versions: every Save of an app (from Page Builder) records which saved revision of each
- * page layout the app had, plus the broken links found then. Only the last 7 are kept (and
- * always the first and the published one), and page copies no kept version uses are deleted. Publishing a version makes exactly those page revisions live; a
+ * page layout the app had, plus the broken links found then. The last 7 are kept, and always the
+ * first, the live one, the last 7 published with Publish and those the listed GO versions were made
+ * from; page copies no kept version uses are deleted. Publishing a version makes exactly those page revisions live; a
  * version with broken links cannot be published. Page revisions themselves are the existing
  * immutable md_page_layout_versions rows, so a version stores references, not copies.
  */
@@ -38,7 +39,9 @@ const actorOf=(req:Request&{actor?:Actor}):Actor=>{
  return req.actor;
 };
 
-export type AppVersionRow={version:number;published:boolean;errorCount:number;errors:string[];pages:number;
+export type AppVersionRow={version:number;published:boolean;
+ /** Made live with Publish at some time (the TS app); a save, or one used for Publish GO only, was not. */
+ tsPublished:boolean;errorCount:number;errors:string[];pages:number;
  /** The version's pages: menu pages in menu order first, then popups. */
  pageList:{apiName:string;menu:boolean}[];homePage:string;
  createdAt:string;createdBy:string;modifiedAt:string;modifiedBy:string};
@@ -57,9 +60,9 @@ export function errorLines(input:unknown):string[]{
 }
 
 export async function listAppVersions(db:SqlPersistence,tenant:string,app:string):Promise<AppVersionRow[]>{
- const {rows}=await db.query<{version:number;published:boolean;error_count:number;error_text:string;home_page:string;
+ const {rows}=await db.query<{version:number;published:boolean;ts_published:boolean|null;error_count:number;error_text:string;home_page:string;
   created_at:Date;modified_at:Date;created_email:string|null;modified_email:string|null}>(`
-  SELECT v.version,v.published,v.error_count,v.error_text,v.home_page,
+  SELECT v.version,v.published,v.ts_published,v.error_count,v.error_text,v.home_page,
    v.created_at,v.modified_at,c.email AS created_email,m.email AS modified_email
   FROM md_app_versions v
   LEFT JOIN md_users c ON c.tenant_id=v.tenant_id AND c.id=v.created_by
@@ -73,14 +76,14 @@ export async function listAppVersions(db:SqlPersistence,tenant:string,app:string
   .map(row=>({apiName:row.page_api,menu:row.menu_position!==null}));
  return rows.map(row=>{
   const pageList=listOf(row.version);
-  return {version:row.version,published:row.published,errorCount:row.error_count,
+  return {version:row.version,published:row.published,tsPublished:row.ts_published===true,errorCount:row.error_count,
    errors:row.error_text?row.error_text.split('\n'):[],pages:pageList.length,pageList,homePage:row.home_page??'',
    createdAt:new Date(row.created_at).toISOString(),createdBy:row.created_email??'',
    modifiedAt:new Date(row.modified_at).toISOString(),modifiedBy:row.modified_email??''};
  });
 }
 
-/** The app versions the running GO app was made from; null when that cannot be said for certain. */
+/** The app versions the listed GO versions were made from; null when the running one's cannot be said for certain. */
 export async function goVersionsInUse(client:Pick<PoolClient,'query'>,tenant:string,app:string):Promise<number[]|null>{
  const root=goPublishRoot();
  if(!root||!existsSync(root)){
@@ -89,23 +92,25 @@ export async function goVersionsInUse(client:Pick<PoolClient,'query'>,tenant:str
   return rowCount?null:[];
  }
  try{
-  const running=await runningGoSources(root,tenant),own=app.toLowerCase();
+  const running=await goSources(root,tenant),own=app.toLowerCase();
   // A GO app published under a name the app no longer has counts for every app of the tenant.
   const names=new Set((await client.query<{app:string}>('SELECT DISTINCT lower(app_api) AS app FROM md_app_versions WHERE tenant_id=$1',[tenant])).rows.map(row=>row.app));
-  const mine=[...running].filter(([name])=>name===own||!names.has(name)).map(([,version])=>version);
-  return mine.includes(null)?null:mine as number[];
+  const mine=[...running].filter(([name])=>name===own||!names.has(name)).map(([,versions])=>versions);
+  return mine.includes(null)?null:[...new Set((mine as number[][]).flat())];
  }catch(error){
   console.error('The running GO app could not be read; no version of '+app+' is deleted',error);
   return null;
  }
 }
-/** Keep the newest versions (and always the first, the published one and the one the running GO app was
- * made from; all of them when that is not known), then wipe for good the pages deleted
+/** Keep the newest versions (and always the first, the live one, the newest published with Publish and those the
+ * listed GO versions were made from; all of them when that is not known), then wipe for good the pages deleted
  * in App Studio that no kept version of any app still uses. */
 export async function pruneAppVersions(client:PoolClient,tenant:string,app:string):Promise<void>{
  const inGo=await goVersionsInUse(client,tenant,app);
  if(inGo)await client.query(`DELETE FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2 AND published=false
   AND version NOT IN (SELECT version FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2
+   ORDER BY version DESC LIMIT $3)
+  AND version NOT IN (SELECT version FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2 AND ts_published
    ORDER BY version DESC LIMIT $3)
   AND version>(SELECT min(version) FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2)
   AND NOT version=ANY($4::integer[])`,[tenant,app,APP_VERSIONS_KEPT,inGo]);
@@ -239,7 +244,7 @@ export async function restoreAppVersion(db:SqlPersistence,pages:PageRuntime,tena
  return {menu,popups,home,missing};
 }
 
-/** Delete one saved version. The published (Live) version and the running GO app's are never deleted. */
+/** Delete one saved version. The published (Live) version and those a listed GO version was made from are never deleted. */
 export async function deleteAppVersion(db:SqlPersistence,tenant:string,app:string,version:number):Promise<void>{
  await db.transaction(async client=>{
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['md_app_versions:'+tenant+':'+app]);
@@ -248,7 +253,7 @@ export async function deleteAppVersion(db:SqlPersistence,tenant:string,app:strin
   if(!found.rowCount)throw new Error('App version not found');
   if(found.rows[0].published)throw new Error('The live version cannot be deleted. Publish another version first.');
   const inGo=await goVersionsInUse(client,tenant,app);
-  if(!inGo||inGo.includes(version))throw new Error(inGo?'The running GO app was made from this version. Publish GO another version first.'
+  if(!inGo||inGo.includes(version))throw new Error(inGo?'A GO version was made from this version, so its pages are kept for that.'
    :'The GO app is being published or cannot be read. Try again later.');
   await client.query('DELETE FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2 AND version=$3',[tenant,app,version]);
   await purgeDeletedPages(client,tenant);
@@ -326,9 +331,10 @@ export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tena
  }
  await db.transaction(async client=>{
   await client.query(`UPDATE md_app_versions SET published=(version=$3),
+   ts_published=ts_published IS TRUE OR (version=$3 AND $5::boolean),
    modified_by=CASE WHEN version=$3 OR published THEN $4::uuid ELSE modified_by END,
    modified_at=CASE WHEN version=$3 OR published THEN now() ELSE modified_at END
-   WHERE tenant_id=$1 AND app_api=$2`,[tenant,app,version,actor]);
+   WHERE tenant_id=$1 AND app_api=$2`,[tenant,app,version,actor,!fromStore]);
   await pruneAppVersions(client,tenant,app);
  });
   if(fromStore)return {standalone:{version:null,issues:[],error:null}};

@@ -188,7 +188,7 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
     WHERE tenant_id=(SELECT id FROM md_tenants WHERE slug='shopgo') AND version=2`)).rows;
    assert.ok(used.length>=3);
    for(const row of used)await ok(shop,'GET','/metadata/pages/'+row.page_api+'/layouts/'+row.layout_variant+'/versions/'+row.page_version);
-   assert.match(JSON.stringify((await call(shop,'DELETE','/metadata/apps/shoptill/versions/2')).body),/running GO app was made from this version/);
+   assert.match(JSON.stringify((await call(shop,'DELETE','/metadata/apps/shoptill/versions/2')).body),/GO version was made from this version/);
   }
 
   // Hide: gone from the store for others, kept where installed. Show brings it back.

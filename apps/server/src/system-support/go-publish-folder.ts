@@ -15,7 +15,7 @@ import {dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
  * A version is made in versions/.building-<n> and renamed when it is complete, so the Go server
  * never sees half an app and a failed build leaves nothing behind.
  */
-export const GO_KEEP_VERSIONS=10;
+export const GO_KEEP_VERSIONS=7;
 const SAFE_ID=/^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const BUILDING=/^\.building-(\d+)$/;
 /** A build that never finished (the server stopped) is cleared after this. */
@@ -27,10 +27,12 @@ export function goPublishRoot(env:NodeJS.ProcessEnv=process.env):string|null{
  return isAbsolute(configured)?configured:resolve(configured);
 }
 
-export type GoCurrent={version:number;appApi:string;tenantId:string;appId:string;appVersion:number|null;builtAt:string;builtBy?:string};
+export type GoCurrent={version:number;appApi:string;tenantId:string;appId:string;appVersion:number|null;builtAt:string;builtBy?:string;
+ /** Set when an earlier version was put back. */
+ restoredAt?:string;restoredBy?:string};
 
 /** What a version was made from; versions published before this was recorded have none. */
-export type GoSource={appVersion:number|null;pages:Array<{page:string;layout:string;version:number}>};
+export type GoSource={appVersion:number|null;pages:Array<{page:string;layout:string;version:number}>;builtBy?:string};
 export const GO_SOURCE_FILE='source.json';
 
 export class GoAppFolder{
@@ -91,15 +93,56 @@ export class GoAppFolder{
  building(version:number,...path:string[]):string{return join(this.buildingDir(version),...path);}
  async discard(version:number):Promise<void>{await rm(this.buildingDir(version),{recursive:true,force:true});}
 
- /** The version is complete: it gets its place, goes live, and only the newest 10 stay. */
+ /** The version is complete: it gets its place, goes live, and only the newest 7 stay. */
  async finish(version:number,current:GoCurrent):Promise<number[]>{
   await rename(this.buildingDir(version),this.versionDir(version));
-  const pointer=join(this.dir,'current.json');
-  await writeFile(pointer+'.tmp',JSON.stringify(current));
-  await rename(pointer+'.tmp',pointer);
+  await this.run(current);
   const old=(await this.versions()).slice(0,-GO_KEEP_VERSIONS).filter(item=>item!==version);
   for(const item of old)await rm(this.versionDir(item),{recursive:true,force:true});
   return old;
+ }
+ /** From now on the Go server runs this version. */
+ private async run(next:GoCurrent):Promise<void>{
+  // The version it takes the place of may be known by current.json alone: that is written down first.
+  const last=await this.current();
+  if(last&&last.version!==next.version)try{
+   const file=join(this.versionDir(last.version),GO_SOURCE_FILE),source=existsSync(file)?null:await this.source(last.version,last);
+   if(source)await writeFile(file,JSON.stringify(source));
+  }catch(error){console.error('The source of GO version '+last.version+' could not be kept',error);}
+  const pointer=join(this.dir,'current.json');
+  await writeFile(pointer+'.tmp',JSON.stringify(next));
+  await rename(pointer+'.tmp',pointer);
+ }
+ /** The versions people can go back to, newest first: the newest 7, and the running one if it is older. */
+ async listed(current:GoCurrent):Promise<number[]>{
+  const all=(await this.versions()).reverse();
+  return all.filter((version,index)=>index<GO_KEEP_VERSIONS||version===current.version);
+ }
+ /** What a version was made from, or null when that cannot be said for certain. Never guesses. */
+ async source(version:number,current:GoCurrent):Promise<GoSource|null>{
+  const source=await json<GoSource>(join(this.versionDir(version),GO_SOURCE_FILE));
+  if(source||version!==current.version||!Number.isInteger(current.appVersion))return source;
+  // An older version: current.json names its source, unless it was edited to an earlier version since.
+  const finished=await this.finishedAt(version);
+  return finished&&Math.abs(Date.parse(current.builtAt)-finished.getTime())<60_000
+   ?{appVersion:current.appVersion,pages:[],...(current.builtBy?{builtBy:current.builtBy}:{})}:null;
+ }
+ async finishedAt(version:number):Promise<Date|null>{
+  return stat(join(this.versionDir(version),'live.json')).then(info=>info.mtime,missing);
+ }
+ /** Make a version that is still here the running one again. Nothing is converted. */
+ async restore(version:number,userId:string):Promise<GoCurrent>{
+  const current=await this.current();
+  if(!current||!(await this.listed(current)).includes(version))throw new Error('GO version not found');
+  if(current.version===version)return current;
+  for(const name of ['manifest.json','ui.json','functions.json','data.json','permissions.json','live.json','web/index.html'])
+   if(!existsSync(join(this.versionDir(version),name)))throw new Error('GO version '+version+' is not complete and cannot be restored');
+  const source=await this.source(version,current),finished=await this.finishedAt(version);
+  const next:GoCurrent={version,appApi:current.appApi,tenantId:current.tenantId,appId:current.appId,
+   appVersion:source?.appVersion??null,builtAt:(finished??new Date()).toISOString(),
+   ...(source?.builtBy?{builtBy:source.builtBy}:{}),restoredAt:new Date().toISOString(),restoredBy:userId};
+  await this.run(next);
+  return next;
  }
  pathOf(root:string,version:number):string{return relative(root,this.versionDir(version));}
 }
@@ -120,33 +163,32 @@ const json=async<T>(path:string)=>{
  const text=await readFile(path,'utf8').catch(missing);
  return text===null?null:JSON.parse(text) as T;
 };
+export const isGoPublishing=(tenantId:string,appApi:string)=>publishing.has(tenantId+'|'+appApi.toLowerCase());
 /**
- * The app versions the running GO apps of a tenant were made from, by app name. `null` for an app:
- * it cannot be said for certain (its files cannot be read, it is being published right now, or it was
- * published before versions named their source and put back by hand since). Never guesses.
+ * The app versions the listed GO versions of a tenant's apps were made from, by app name. `null` for
+ * an app: that of the running one cannot be said for certain (its files cannot be read, it is being
+ * published right now, or it was published before versions named their source and put back since).
  */
-export async function runningGoSources(root:string,tenantId:string):Promise<Map<string,number|null>>{
- const found=new Map<string,number|null>();
+export async function goSources(root:string,tenantId:string):Promise<Map<string,number[]|null>>{
+ const found=new Map<string,number[]|null>();
  for(const key of publishing.keys())if(key.startsWith(tenantId+'|'))found.set(key.slice(tenantId.length+1),null);
  if(!SAFE_ID.test(tenantId))return found;
  const dir=join(root,'tenants',tenantId,'apps');
  for(const appId of (await readdir(dir).catch(missing)??[]).filter(name=>SAFE_ID.test(name))){
-  const at=join(dir,appId),current=await json<GoCurrent>(join(at,'current.json'));
+  const folder=new GoAppFolder(root,tenantId,appId),current=await json<GoCurrent>(join(folder.dir,'current.json'));
   if(!current)continue;
-  const app=String(current.appApi).toLowerCase(),version=join(at,'versions',String(current.version));
-  let building=false;
-  for(const name of await readdir(join(at,'versions')))if(BUILDING.test(name)){
-   const age=Date.now()-await stat(join(at,'versions',name)).then(info=>info.mtimeMs,()=>0);
-   building||=age<ABANDONED_MS;
+  const app=String(current.appApi).toLowerCase(),made:number[]=[];
+  let known=found.get(app)!==null;
+  for(const name of await readdir(join(folder.dir,'versions')))if(BUILDING.test(name)){
+   const age=Date.now()-await stat(join(folder.dir,'versions',name)).then(info=>info.mtimeMs,()=>0);
+   if(age<ABANDONED_MS)known=false;
   }
-  const source=await json<GoSource>(join(version,GO_SOURCE_FILE));
-  let made:number|null=source?.appVersion??null;
-  // An older version: current.json names its source, unless it was edited to an earlier version since.
-  if(!source&&Number.isInteger(current.appVersion)){
-   const finished=await stat(join(version,'live.json')).then(info=>info.mtimeMs,missing);
-   if(finished!==null&&Math.abs(Date.parse(current.builtAt)-finished)<60_000)made=current.appVersion;
+  for(const version of new Set([current.version,...await folder.listed(current)])){
+   const from=(await folder.source(version,current))?.appVersion;
+   if(Number.isInteger(from))made.push(from as number);
+   else if(version===current.version)known=false;
   }
-  found.set(app,building||found.get(app)===null||!Number.isInteger(made)?null:made);
+  found.set(app,known?[...new Set([...found.get(app)??[],...made])]:null);
  }
  return found;
 }

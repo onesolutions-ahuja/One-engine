@@ -73,6 +73,7 @@ var (
 	listNumber      = regexp.MustCompile(`^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$`)
 	listLogicToken  = regexp.MustCompile(`(?i)\d+|AND|OR|\(|\)`)
 	searchWord      = regexp.MustCompile(`[\p{L}\p{N}]+`)
+	searchOperators = regexp.MustCompile(`(?i)(^|[\s"])-|(^|[\s"])or([\s"]|$)`)
 	listPeriods     = func() map[string][2]string {
 		today := "(now() AT TIME ZONE 'UTC')::date"
 		start := func(unit string) string { return "date_trunc('" + unit + "', now() AT TIME ZONE 'UTC')::date" }
@@ -598,6 +599,44 @@ func (native *nativeObject) typedExpression(field, cast string) string {
 	return `(CASE WHEN lower(` + text + `) IN ('true','false','t','f') THEN (` + text + `)::boolean END)`
 }
 
+// recordSearch searches the records' own text fields through their text indexes, as the main
+// server does (native-object-query.ts, recordSearchSql).
+func (native *nativeObject) recordSearch(searched [][2]string, search string, prefix bool, query string, builder *sqlBuilder) (matches, score string) {
+	found, words := searchWord.FindAllString(search, -1), []string{}
+	if len(found) == 0 {
+		return query + " IS NULL", "NULL::real"
+	}
+	if prefix || !searchOperators.MatchString(search) {
+		for _, word := range found[:min(len(found), 12)] {
+			words = append(words, builder.bind("%"+word+"%")+"::text")
+		}
+	}
+	matched, scores := []string{}, []string{}
+	for _, field := range searched {
+		meta, known := native.fields[field[0]]
+		if !known || len(field[1]) != 1 || !strings.Contains("ABCD", field[1]) {
+			continue
+		}
+		text := fmt.Sprintf(`(nr.extras->>'%s')`, field[0])
+		if meta.columnName != "" {
+			if text = fmt.Sprintf(`nr.%q`, meta.columnName); meta.sqlType != "text" {
+				text += "::text"
+			}
+		}
+		parts := []string{}
+		for _, word := range words {
+			parts = append(parts, text+" ILIKE "+word)
+		}
+		match := "(" + strings.Join(append(parts, "to_tsvector('simple', "+text+") @@ "+query), " AND ") + ")"
+		matched = append(matched, match)
+		scores = append(scores, "CASE WHEN "+match+" THEN ts_rank_cd(setweight(to_tsvector('simple', "+text+"), '"+field[1]+"'), "+query+") END")
+	}
+	if len(matched) == 0 {
+		return query + " IS NULL", "NULL::real"
+	}
+	return "(" + strings.Join(matched, " OR ") + ")", "GREATEST(" + strings.Join(scores, ", ") + ")"
+}
+
 // listFields are the object's own fields as SQL.
 func (core *engineCore) listFields(ctx context.Context, session Session, native *nativeObject, rules *objectRules) (map[string]*listField, error) {
 	fields := map[string]*listField{}
@@ -777,17 +816,11 @@ func (core *engineCore) listRecords(ctx context.Context, session Session, object
 	join := ""
 	if search != "" {
 		found, err := core.querierFor(ctx).query(ctx, `
-SELECT s.field_api FROM md_search_layout_fields s
+SELECT s.field_api, s.weight FROM md_search_layout_fields s
 LEFT JOIN md_object_manager_settings o ON o.tenant_id = s.tenant_id AND o.object_api = s.object_api
 WHERE s.tenant_id = $1 AND s.object_api = $2 AND COALESCE(o.allow_search, true) ORDER BY s.field_api`, session.tenantID, object)
 		if err != nil {
 			return nil, err
-		}
-		searched := []string{}
-		for _, row := range found {
-			if name := rowString(row, "field_api"); rules.fields[name] != nil && readable[name] {
-				searched = append(searched, name)
-			}
 		}
 		function, term := "websearch_to_tsquery", search
 		if question.prefix {
@@ -797,12 +830,16 @@ WHERE s.tenant_id = $1 AND s.object_api = $2 AND COALESCE(o.allow_search, true) 
 			}
 			function, term = "to_tsquery", strings.Join(words[:min(len(words), 12)], " & ")
 		}
-		names, words := builder.bind(searched), builder.bind(term)
-		matching := `FROM md_record_search_values qv WHERE qv.tenant_id = r.tenant_id AND qv.record_id = r.id AND qv.object_api = r.object_api
-    AND qv.field_api = ANY(` + names + `::text[]) AND qv.search_vector @@ ` + function + `('simple', ` + words + `)`
-		where = append(where, "EXISTS (SELECT 1 "+matching+")")
+		searched := [][2]string{}
+		for _, row := range found {
+			if name := rowString(row, "field_api"); rules.fields[name] != nil && readable[name] {
+				searched = append(searched, [2]string{name, rowString(row, "weight")})
+			}
+		}
+		matches, score := native.recordSearch(searched, search, question.prefix, function+"('simple', "+builder.bind(term)+"::text)", builder)
+		where = append(where, matches)
 		if sortBy == nil {
-			join = `CROSS JOIN LATERAL (SELECT max(ts_rank_cd(setweight(qv.search_vector, qv.weight::"char"), ` + function + `('simple', ` + words + `))) AS score ` + matching + `) search_rank`
+			join = "CROSS JOIN LATERAL (SELECT " + score + " AS score) search_rank"
 			sortValue, order, direction, sortKind = "search_rank.score", "search_rank.score", "desc", "numeric"
 		}
 	}

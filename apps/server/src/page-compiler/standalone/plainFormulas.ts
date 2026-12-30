@@ -235,7 +235,7 @@ export const PLAIN_DATA_STEPS:Readonly<Record<string,string>>=DATA_STEPS;
 export const PLAIN_INLINE:ReadonlySet<string>=new Set(['IF','AND','OR','NOT','BLANKVALUE',
  'NULLVALUE','IFERROR']);
 /** Formulas with their own case in expression()/steps() instead of a plain helper. */
-export const PLAIN_SPECIAL:ReadonlySet<string>=new Set(['SUM','TENANT','CONNECTED','VERIFYPIN',
+export const PLAIN_SPECIAL:ReadonlySet<string>=new Set(['SUM','TENANT','CONNECTED','VERIFYPIN','PINSTATUS',
  'ACTIONS','GETRECORD','CREATERECORD','UPDATERECORD','DELETERECORD','FOREACH','LET','WHILE',
  'LOOP','REPEAT','EXITLOOP','EXITSUB','SCREEN','CLOSESCREEN','INFOSCREEN','CONFIRMSCREEN',
  'LOCKSCREEN','LOCATION','AS']);
@@ -399,6 +399,12 @@ export function expression(node:Expression,scope:Scope):string{
       scope.flags.data=true;
       const check=scope.server?'db.verifyPin':'verifyPin';
       return '(await '+check+'('+node.args.map(arg=>expression(arg,scope)).reverse().join(', ')+'))';
+     }
+     case 'PINSTATUS':{
+      if(!scope.action)fail('PINSTATUS is asked of the server: use it in an action, not a displayed value');
+      if(node.args.length<1||node.args.length>2)fail('PINSTATUS needs a person, and what to answer');
+      scope.flags.data=true;
+      return '(await '+(scope.server?'db.pinStatus':'pinStatus')+'('+node.args.map(arg=>expression(arg,scope)).join(', ')+'))';
      }
    }
    if(!entry)fail(node.name+' is not in the formula dictionary');

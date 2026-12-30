@@ -82,7 +82,7 @@ const VALUE_CASES:Record<string,Array<[string,unknown]>>={
  ADDMONTHS:[['=ADDMONTHS("2026-01-31", 1)','2026-02-28']],GEOLOCATION:[['=GEOLOCATION(1, 2)',{latitude:1,longitude:2}]],
  DISTANCE:[['=ROUND(DISTANCE(GEOLOCATION(0, 0), GEOLOCATION(0, 1), "km"), 0)',111]],
  COLLECTION:[['=COLLECTION("Tabs", "a", @P.Name, "b")',{name:'Tabs',items:['a','b']}]],
- SUM:[['=SUM(COLLECTION("N", 1, 2))',3]],CONNECTED:[],VERIFYPIN:[]
+ SUM:[['=SUM(COLLECTION("N", 1, 2))',3]],CONNECTED:[],VERIFYPIN:[],PINSTATUS:[]
 };
 const AGGREGATES=new Set(['COUNTIFS','SUMIFS','AVERAGEIFS','MINIFS','MAXIFS']);
 
@@ -95,6 +95,7 @@ test('every dictionary formula has a behaviour row (a new formula without one fa
  // Page/session formulas convert to their `$` calls.
  assert.match(compileDisplayFormula('=CONNECTED("whatsapp")').js,/\$\.connected\("whatsapp"\)/);
  assert.match(compileActionFormula('=IF(VERIFYPIN("1234"), CLOSESCREEN(), "")').js,/\$\.verifyPin\("1234"\)/);
+ assert.match(compileActionFormula('=IF(PINSTATUS("s1", "TriesLeft") > 0, CLOSESCREEN(), "")').js,/\$\.pinStatus\("s1", "TriesLeft"\)/);
  for(const name of AGGREGATES)assert.match(compileDisplayFormula('='+name+'(P, '+(name==='COUNTIFS'?'':'N, ')+'Name, "x")').js,/\$\.(count|sum|average|min|max)\("P"/);
 });
 

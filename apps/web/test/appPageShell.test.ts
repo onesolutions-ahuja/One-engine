@@ -108,7 +108,7 @@ test('server: runtime metadata route and refresh option use the same permissions
  assert.match(server,/await rbac\.require\(tenantId,userId,'App:'\+appId,'read'\)/);
  assert.match(server,/rbac\.allowed\(tenantId,userId,'ObjectDefinition','read'\)/);
  assert.match(server,/rbac\.allowed\(tenantId,userId,'PageDefinition','read'\)/);
- assert.match(server,/appRuntimeMetadata\(session\.tenant_id,session\.user_id,req\.query\.app\)/);
+ assert.match(server,/appRuntimeMetadata\(actor\.tenant_id,actor\.user_id,req\.query\.app\)/);
  assert.match(server,/components:\[\],\s*standalonePresentation:/);
 });
 

@@ -540,6 +540,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   }
   connected(name:unknown){return isConnected(identity()?.connections as never,name);}
   verifyPin():never{return notHeld('VERIFYPIN is checked on the server');}
+  pinStatus():never{return notHeld('PINSTATUS is asked of the server');}
   /** Rows of `object` matching `criteria`, from a held set that has ALL of them. */
   rows(object:string,where:unknown):Row[]{
    touch(object);

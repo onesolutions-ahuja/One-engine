@@ -475,7 +475,7 @@ func cmpError(err, otherwise error) error {
 // tellPIN (till): told with the save. Only the hash leaves the till, never the PIN.
 func (till *tillSync) tellPIN(ctx context.Context, tx querier, session Session, staff, hash, before string) error {
 	till.ahead.mark("pin")
-	return till.keepNews(ctx, tx, tillNews{Kind: "pin", User: session.userID, Staff: staff, Record: staff, At: time.Now(), Hash: hash, Before: before})
+	return till.keepNews(ctx, tx, tillNews{Kind: "pin", User: session.userID, Worker: session.staffID, Staff: staff, Record: staff, At: time.Now(), Hash: hash, Before: before})
 }
 
 // tillPinIn (platform): a PIN changed on a till. It counts when nobody
@@ -495,7 +495,21 @@ func (core *engineCore) tillPinIn(ctx context.Context, link tillLink, news tillN
 		if !deviceIDPattern.MatchString(news.Staff) {
 			return uiInvalid("Unknown staff member")
 		}
+		// Who worked on the till, when it is somebody of that user: their rights count.
+		if deviceIDPattern.MatchString(news.Worker) {
+			worker, err := core.staffPerson(ctx, session, news.Worker)
+			if err != nil {
+				return err
+			}
+			if worker == nil || worker.status != "ok" || worker.parent != session.userID {
+				return &Error{Code: CodePermissionDenied, Message: "This staff member cannot change a PIN"}
+			}
+			session.staffID = news.Worker
+		}
 		if err := core.services.Permissions.RequireRecord(ctx, session, staffMember, news.Staff, PermissionEdit); err != nil {
+			return err
+		}
+		if err := core.guardStaffPIN(ctx, session, news.Staff); err != nil {
 			return err
 		}
 		table, key, column, id = "md_staff_pins", "staff_member_id", "pin_hash", news.Staff

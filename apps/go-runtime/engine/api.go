@@ -165,13 +165,6 @@ func (session Session) TenantID() string { return session.tenantID }
 func (session Session) UserID() string   { return session.userID }
 func (session Session) StaffID() string  { return session.staffID }
 
-// withoutStaff is the session with the sign-in's own rights: checking
-// a PIN reads a Staff Member whoever is on the till now.
-func (session Session) withoutStaff() Session {
-	session.staffID, session.staffName = "", ""
-	return session
-}
-
 func (session Session) StaffName() string { return session.staffName }
 func (session Session) FamilyID() string  { return session.familyID }
 
@@ -287,7 +280,7 @@ type SessionService interface {
 	RefreshPlatformSession(ctx context.Context, refreshToken string) (Session, TokenPair, error)
 
 	// SignInPerson switches the signed-in person, for SIGNIN.
-	// Staff sign-in (StaffMember of the actor, PIN) returns the
+	// Staff sign-in (a StaffMember of the shop, PIN) returns the
 	// same session with staff identity set and an empty TokenPair:
 	// the token does not change. User sign-in (PIN or password)
 	// returns the new session and its tokens. PIN lockout copies

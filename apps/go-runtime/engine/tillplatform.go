@@ -157,6 +157,8 @@ type tillNews struct {
 	Hash   string `json:"hash,omitempty"`
 	// Record: told after this record of the till was sent.
 	Record string `json:"record,omitempty"`
+	// Worker: the staff member who changed the PIN.
+	Worker string `json:"worker,omitempty"`
 }
 
 var tillHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -326,12 +328,12 @@ WHERE tenant_id = $1 AND family_id = $2 AND revoked_at IS NULL AND expires_at > 
 	if err != nil {
 		return err
 	}
-	staff, err := core.services.Records.Get(ctx, session, "StaffMember", news.Staff)
+	staff, err := core.staffPerson(ctx, session, news.Staff)
 	if err != nil {
 		return err
 	}
-	if active, set := staff["Active"].(bool); set && !active || recordIDText(staff["User"]) != session.userID {
-		return &Error{Code: CodePermissionDenied, Message: "This staff member does not work under this sign-in"}
+	if staff == nil || staff.status != "ok" {
+		return &Error{Code: CodePermissionDenied, Message: "This staff member cannot sign in"}
 	}
 	_, err = core.database.exec(ctx, `
 INSERT INTO md_session_staff (tenant_id, family_id, staff_member_id, staff_name, signed_in_at)
@@ -339,7 +341,7 @@ VALUES ($1, $2, $3, $4, LEAST($5::timestamptz, now()))
 ON CONFLICT (tenant_id, family_id) DO UPDATE SET staff_member_id = EXCLUDED.staff_member_id,
   staff_name = EXCLUDED.staff_name, signed_in_at = EXCLUDED.signed_in_at
 WHERE md_session_staff.signed_in_at <= EXCLUDED.signed_in_at`,
-		link.tenantID, news.Family, news.Staff, toText(staff["Name"]), news.At)
+		link.tenantID, news.Family, news.Staff, staff.name, news.At)
 	return err
 }
 

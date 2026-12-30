@@ -7,12 +7,12 @@ import {registerRevolutCheckoutRoutes} from './revolut-checkout-service.js';
 import {FlowRecordQuery} from '../system-files/flow-record-query.js';
 import {registerMcpRoutes} from './mcp-routes.js';
 import {registerAccessKeyRoutes,isAccessKey,personalAccessKeyActor} from './access-key-routes.js';
-import {TillPinService,StaffPinService} from './till-pin-service.js';
+import {TillPinService,StaffPinService,isGuestSession,pinMessage,pinStatusValue} from './till-pin-service.js';
 import {TillDeviceService,TILL_DEVICE_EXPIRED} from './till-device-service.js';
 import {ScreenPairingService,SCREEN_GONE,UserActionError} from './screen-pairing-service.js';
 import {duplicateMultiPageTabId} from './multipage-tab-ids.js';
 import {GuestAccessService,GUEST_LINK_GONE,GUEST_ACCESS_OFF} from './guest-access-service.js';
-import {withAuditContext,auditContext,setAuditActor,setAuditSession,setAuditStaff,withoutStaffRights} from './audit-context.js';
+import {withAuditContext,auditContext,setAuditActor,setAuditSession,setAuditStaff} from './audit-context.js';
 import {ConnectedAppService} from './connected-app-service.js';
 import {SecurityMonitorService} from './security-monitor-service.js';
 import {normalizedLoginIp} from './session-policy-service.js';
@@ -484,6 +484,10 @@ export function createSystemServer(db:SqlPersistence) {
       setAuditActor(req.actor.tenant_id,req.actor.user_id);
       setAuditSession((req.actor as {family_id?:string}).family_id??'');
       setAuditStaff(req.actor.tenant_id,req.actor.user_id,(req.actor as {staff_permission_set?:string|null}).staff_permission_set,(req.actor as {staff_id?:string|null}).staff_id);
+      // Keys and app consents outlive the PIN and carry the user's full rights: email sign-in only.
+      if((req.actor as {staff_id?:string|null}).staff_id&&req.method==='POST'&&(path==='/api/me/access-keys'||path==='/api/oauth/consent')){
+        res.status(403).json({error:'Sign in with your email to do this, not with a staff PIN'});return;
+      }
       const event=await securityMonitor.enforce({actor:req.actor,correlationId:auditContext()!.correlationId,eventType:path.startsWith('/api/metadata/')?'metadata':'api',path,method:req.method,ip:normalizedLoginIp(req.ip)});
       res.once('finish',()=>{void securityMonitor.complete(req.actor!.tenant_id,event.id,res.statusCode,Date.now()-started).catch(()=>console.error('Security monitoring completion failed'));});
       if(event.blocked){res.status(403).json({error:'Blocked by transaction security policy'});return;}
@@ -638,16 +642,18 @@ export function createSystemServer(db:SqlPersistence) {
       const session=await auth.refresh(token,{ip:req.ip});
       res.setHeader('Set-Cookie',`${cookie}=${session.refreshToken}; ${cookieOptions(req)}`);
       if(req.query.landing==='1')res.setHeader('Cache-Control','no-store');
-      const actor={tenant_id:session.tenant_id,user_id:session.user_id};
+      // A Staff Member at work here: this answer is for their own user and rights, like every other.
+      const actor=await auth.authenticate(session.accessToken,{ip:req.ip});
+      setAuditStaff(actor.tenant_id,actor.user_id,actor.staff_permission_set,actor.staff_id);
       const [landingAppApi,bootPage,landing,appRuntime]=await Promise.all([
-        landingFor(req,session.tenant_id,session.user_id),
+        landingFor(req,actor.tenant_id,actor.user_id),
         req.query.page?bootPageAnswer(actor,req.query.page):undefined,
-        req.query.landing==='1'?landingBootstrap(session.tenant_id,session.user_id):undefined,
+        req.query.landing==='1'?landingBootstrap(actor.tenant_id,actor.user_id):undefined,
         // A published app page opens with its app's runtime metadata in this same answer.
         typeof req.query.app==='string'
-          ?appRuntimeMetadata(session.tenant_id,session.user_id,req.query.app).catch(()=>undefined):undefined]);
+          ?appRuntimeMetadata(actor.tenant_id,actor.user_id,req.query.app).catch(()=>undefined):undefined]);
       if(bootPage||landing||appRuntime)res.setHeader('Cache-Control','no-store');
-      res.json({access_token:session.accessToken,expires_in:session.expiresIn,userId:session.user_id,landingAppApi,
+      res.json({access_token:session.accessToken,expires_in:session.expiresIn,userId:actor.user_id,landingAppApi,
         ...(bootPage?{page:bootPage}:{}),...(landing??{}),...(appRuntime?{appRuntime}:{})});
     } catch {res.status(401).json({error:'Invalid refresh session'});}
   }));
@@ -841,16 +847,19 @@ export function createSystemServer(db:SqlPersistence) {
   registerCloudPrntPublicRoutes(app,db);
   // Compiled page scripts: the script fetch carries a one-time ticket instead of a bearer token.
   const pageScriptDeps={db,rbac,records,pages,definitions,namedCredentials,scripts:new PageScriptService(),screens,guests,
-    verifyPin:async(actor:{tenant_id:string;user_id:string},pin:unknown,userId?:unknown)=>{
+    pinStatus:async(actor:{tenant_id:string;user_id:string;family_id?:string},person:unknown,what?:unknown)=>{
+      const known=typeof person==='string'&&/^[0-9a-f-]{36}$/i.test(person)
+        &&!await isGuestSession(db,actor.tenant_id,actor.family_id??auditContext()?.sessionFamily);
+      return pinStatusValue(known?await new StaffPinService(db).status(actor.tenant_id,person):{reason:''},what);
+    },
+    verifyPin:async(actor:{tenant_id:string;user_id:string;family_id?:string},pin:unknown,userId?:unknown)=>{
       const id=typeof userId==='string'&&/^[0-9a-f-]{36}$/i.test(userId)?userId:actor.user_id;
-      // VERIFYPIN(StaffMemberId, PIN): a Staff Member of this email user (e.g. clock in / out).
+      // VERIFYPIN(StaffMemberId, PIN): a Staff Member of this shop, whichever login is on the device
+      // (clock in / out, a manager's approval).
       const user=await db.query('SELECT 1 FROM md_users WHERE tenant_id=$1 AND id=$2',[actor.tenant_id,id]);
       if(!user.rowCount){
-        let staff:Record<string,unknown>|null=null;
-        try{staff=await withoutStaffRights(()=>records.get(actor.tenant_id,actor.user_id,'StaffMember',id)) as Record<string,unknown>;}catch{staff=null;}
-        const owner=staff?String((staff.User as {id?:unknown}|undefined)?.id??staff.User??''):'';
-        if(!staff||staff.Active===false||owner!==actor.user_id)return false;
-        return await new StaffPinService(db).verify(actor.tenant_id,id,pin,actor.user_id)==='ok';
+        if(await isGuestSession(db,actor.tenant_id,actor.family_id??auditContext()?.sessionFamily))return false;
+        return await new StaffPinService(db).check(actor.tenant_id,id,pin,actor.user_id)==='ok';
       }
       return tillPins.verify(actor.tenant_id,id,pin,actor.user_id);
     }};
@@ -2527,6 +2536,12 @@ export function createSystemServer(db:SqlPersistence) {
     res.setHeader('Cache-Control','private, no-store');
     res.json({valid});
   }));
+  // PINSTATUS(StaffMemberId, "Message"): why a PIN does not work, for the shop's own screens.
+  app.post('/api/action-formulas/pin-status',route(async(req,res)=>{
+    const {userId,what}=req.body??{};
+    res.setHeader('Cache-Control','private, no-store');
+    res.json({value:await pageScriptDeps.pinStatus(req.actor!,userId,what)});
+  }));
   // GUESTLINK(App, RecordId, AS(x)) of an exported page code: the same link Une's own page
   // runtime makes for the record's guest (App Manager > Guest access). Security manage.
   app.post('/api/action-formulas/guest-link',route(async(req,res)=>{
@@ -2761,7 +2776,7 @@ export function createSystemServer(db:SqlPersistence) {
   app.post('/api/me/staff-signin',route(async(req,res)=>{
     const actor=req.actor!;
     res.setHeader('Cache-Control','no-store');
-    if(req.get('x-une-guest')==='1'){res.status(403).json({error:'Guest screens cannot sign staff in'});return;}
+    if(req.get('x-une-guest')==='1'||await isGuestSession(db,actor.tenant_id,(actor as {family_id?:string}).family_id)){res.status(403).json({error:'Guest screens cannot sign staff in'});return;}
     const userId=req.body?.userId,secret=req.body?.secret;
     if(typeof userId!=='string'||!/^[0-9a-f-]{36}$/i.test(userId)||typeof secret!=='string'||!secret||secret.length>200){
       res.status(401).json({error:'Wrong PIN or password'});return;
@@ -2771,21 +2786,28 @@ export function createSystemServer(db:SqlPersistence) {
       [actor.tenant_id,userId]);
     const person=rows[0];
     if(!person){
-      // A Staff Member of this email user: the device stays signed in as the user; the staff member
-      // is marked as working on this session family (@ThisTenant.User.StaffName / StaffId).
-      let staff:Record<string,unknown>|null=null;
-      try{staff=await withoutStaffRights(()=>records.get(actor.tenant_id,actor.user_id,'StaffMember',userId)) as Record<string,unknown>;}catch{staff=null;}
-      const owner=staff?String((staff.User as {id?:unknown}|undefined)?.id??staff.User??''):'';
-      if(!staff||staff.Active===false||owner!==actor.user_id||!/^\d{4,8}$/.test(secret)){res.status(401).json({error:'Wrong PIN or password'});return;}
-      const checked=await new StaffPinService(db).verify(actor.tenant_id,userId,secret,actor.user_id);
-      if(checked==='locked'){res.status(423).json({error:'Locked'});return;}
-      if(checked!=='ok'){res.status(401).json({error:'Wrong PIN or password'});return;}
-      const family=await auth.sessionFamily(actor.tenant_id,actor.user_id,(req.get('authorization')??'').slice(7));
+      // A Staff Member of this shop: the device keeps its sign-in (whichever login that is) and the
+      // staff member is marked as working on this session family (@ThisTenant.User.StaffName /
+      // StaffId). From the next request on they work as their own user (authentication.ts).
+      const pins=new StaffPinService(db);
+      const checked=/^\d{4,8}$/.test(secret)?await pins.check(actor.tenant_id,userId,secret,actor.user_id):'wrong';
+      if(checked!=='ok'){
+        const state=await pins.status(actor.tenant_id,userId),why=state.reason?state:{};
+        if(checked==='locked')res.status(423).json({error:'Locked',...why});
+        else if(checked==='no_role'||checked==='no_parent')res.status(403).json({error:pinMessage(state),...why});
+        else res.status(401).json({error:'Wrong PIN or password',...why});
+        return;
+      }
+      const staff=(await pins.person(actor.tenant_id,userId))!;
+      const family=await auth.sessionFamily(actor.tenant_id,(req.get('authorization')??'').slice(7));
       if(!family){res.status(401).json({error:'Invalid session'});return;}
+      if(!staff.permission_set&&await pins.needsTwoSteps(actor.tenant_id,family,staff.parent!)){
+        res.status(403).json({error:'This person needs to sign in with email (two-step check)'});return;
+      }
       await db.query(`INSERT INTO md_session_staff(tenant_id,family_id,staff_member_id,staff_name) VALUES($1,$2,$3,$4)
         ON CONFLICT(tenant_id,family_id) DO UPDATE SET staff_member_id=EXCLUDED.staff_member_id,staff_name=EXCLUDED.staff_name,signed_in_at=now()`,
-        [actor.tenant_id,family,userId,String(staff.Name??'')]);
-      res.json({staff:{id:userId,name:String(staff.Name??'')}});return;
+        [actor.tenant_id,family,userId,staff.name??'']);
+      res.json({staff:{id:userId,name:staff.name??'',userId:staff.parent}});return;
     }
     const failKey=actor.tenant_id+':'+userId,now=Date.now();
     let session:{accessToken:string;refreshToken:string;expiresIn:number;familyId:string};
@@ -2816,7 +2838,7 @@ export function createSystemServer(db:SqlPersistence) {
       throw error;
     }
     // The same device goes on as this person: its till stays.
-    const before=await auth.sessionFamily(actor.tenant_id,actor.user_id,(req.get('authorization')??'').slice(7));
+    const before=await auth.sessionFamily(actor.tenant_id,(req.get('authorization')??'').slice(7));
     if(before)await joinLoginGroup(db,actor.tenant_id,session.familyId,before);
     res.setHeader('Set-Cookie',`${tokenCookie}=${session.refreshToken}; ${cookieOptions(req)}`);
     res.json({access_token:session.accessToken,expires_in:session.expiresIn});

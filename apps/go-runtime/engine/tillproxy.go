@@ -468,7 +468,7 @@ func (till *tillSync) keepSignIn(ctx context.Context, address *url.URL, body []b
 // the platform is copied first.
 func (till *tillSync) sessionOf(ctx context.Context, token string) (who, staff string, live bool) {
 	look := func() ([]map[string]any, error) {
-		return till.database.query(context.WithoutCancel(ctx), `SELECT s.user_id::text AS who, w.staff_member_id::text AS staff,
+		return till.database.query(context.WithoutCancel(ctx), `SELECT md_staff_user(s.tenant_id, s.user_id, w.staff_member_id)::text AS who, w.staff_member_id::text AS staff,
   s.expires_at > now() AND s.revoked_at IS NULL AS live
 FROM md_sessions s LEFT JOIN md_session_staff w ON w.tenant_id = s.tenant_id AND w.family_id = s.family_id
 WHERE s.token_hash = $1`, tokenFingerprint(token))

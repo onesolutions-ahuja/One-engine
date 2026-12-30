@@ -133,7 +133,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    Sale:[field('Name','Text(80)'),field('Total','Currency(12,2)'),field('At','Date/Time'),field('Code','Text(20)',{unique:true})],
    SaleLine:[field('Sale','Lookup(Sale)',{relatedObject:'Sale'}),field('Product','Lookup(Product)',{relatedObject:'Product'}),field('Qty','Number(8,0)')],
    NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('Active','Checkbox'),field('DeviceId','Text(128)'),field('Address','Text(80)')],
-   StaffMember:[field('Pin','Text(8)'),field('PinSet','Checkbox'),field('Name','Text(80)'),field('User','Text(80)'),field('Active','Checkbox'),field('PermissionSet','Text(80)')]};
+   StaffMember:[field('Pin','Text(8)'),field('PinSet','Checkbox'),field('Name','Text(80)'),field('User','Text(80)'),field('Role','Text(40)'),field('Active','Checkbox'),field('PermissionSet','Text(80)')]};
   for(const [name,fields] of Object.entries(objects)){await definitions.create(tenant,name,name,fields as never);await activateNativeObject(db,tenant,name);}
   await definitions.create(other,'Product','Product',objects.Product as never);await activateNativeObject(db,other,'Product');
   const make=(object:string,values:Any)=>records.create(tenant,owner.id,object,values as never);
@@ -577,7 +577,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
   });
   const sha=(text:string)=>createHash('sha256').update(text).digest('hex');
   await t.test('a PIN sign-in made on the till is known on the platform, also when it was made with no internet',async()=>{
-   const ann=await make('StaffMember',{Name:'Ann',User:owner.id,Active:true});
+   const ann=await make('StaffMember',{Name:'Ann',User:owner.id,Role:'Admin',Active:true});
    await new StaffPinService(db).set(tenant,ann,'7315');
    await until('the staff member and the PIN are on the till',async()=>Number((await shop.pool.query('SELECT count(*) AS n FROM md_staff_pins WHERE staff_member_id=$1',[ann])).rows[0].n)===1);
    const access=randomBytes(32).toString('base64url'),refresh=randomBytes(32).toString('base64url'),family=randomUUID();
@@ -592,6 +592,18 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    assert.equal((await shop.call('POST','/me/staff-signin',{userId:ann,secret:'0000'},access)).status,401);
    assert.equal((await shop.call('POST','/me/staff-signin',{userId:ann,secret:'7315'},access)).body.staff?.name,'Ann');
    assert.equal((await me(access)).body.user.staffName,'Ann');
+   // The same PIN on another login of the shop: Ann works as her own user there, not as the cashier.
+   const second=randomBytes(32).toString('base64url'),secondFamily=randomUUID();
+   await db.query("INSERT INTO md_sessions(tenant_id,user_id,token_hash,expires_at,mfa_verified,family_id) VALUES($1,$2,$3,now()+interval '15 minutes',true,$4)",[tenant,cashier.id,sha(second),secondFamily]);
+   await db.query("INSERT INTO md_refresh_sessions(tenant_id,user_id,token_hash,expires_at,absolute_expires_at,mfa_verified,family_id) VALUES($1,$2,$3,now()+interval '7 days',now()+interval '7 days',true,$4)",[tenant,cashier.id,sha(randomUUID()),secondFamily]);
+   await me(second);
+   const staffList=async()=>(await shop.call('GET','/records/StaffMember?limit=1',undefined,second)).status;
+   assert.notEqual(await staffList(),200,'a cashier login may not read staff');
+   const other=await shop.call('POST','/me/staff-signin',{userId:ann,secret:'7315'},second);
+   assert.deepEqual(other.body.staff,{id:ann,name:'Ann',userId:owner.id});
+   assert.equal(await staffList(),200);
+   await until('the platform hears who works on the other login',async()=>(await db.query('SELECT 1 FROM md_session_staff WHERE family_id=$1 AND staff_member_id=$2',[secondFamily,ann])).rows.length===1);
+   assert.deepEqual((await shop.call('POST','/me/staff-signin',{userId:ann,secret:'0000'},second)).body,{error:'Wrong PIN or password',reason:'wrong',triesLeft:4,lockedMinutes:0});
    // A person's own PIN, with no internet: their sign-in works here now, and there when the line is back.
    online=false;
    const response=await fetch(shop.base+'/api/go/ui/me/staff-signin',{method:'POST',headers:{authorization:'Bearer '+access,'content-type':'application/json'},body:JSON.stringify({userId:owner.id,secret:'4821'})});
@@ -632,7 +644,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    await until('it ends on the till',async()=>(await renew('md_refresh='+refresh)).status===401);
    // Somebody never seen on this till enters a PIN with no internet: the till says itself who they are,
    // with the sign-in's rights narrowed to what their own Permission Set allows.
-   const bea=await make('StaffMember',{Name:'Bea',User:owner.id,Active:true});
+   const bea=await make('StaffMember',{Name:'Bea',User:owner.id,Role:'Admin',Active:true});
    await new StaffPinService(db).set(tenant,bea,'2468');
    const set=String((await db.query("INSERT INTO md_permission_sets(tenant_id,api_name) VALUES($1,'Bea_Set') RETURNING id",[tenant])).rows[0]!.id);
    for(const [resource,action] of [['CustomPermission:Till_Void','read'],['Product','read'],['Product.Name','read']])
@@ -766,7 +778,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
    const flows=[await waiting(first),await waiting(second)];
    await reports.save(tenant,'quidtill','Old',{label:'Old',kind:'table',blocks:[{object:'Product',columns:[{field:'Name'}],filters:[{field:'Name',operator:'ne',value:'x'}]}]},owner.id);
    await reports.save(tenant,'quidtill','Both',{label:'Both',kind:'table',blocks:[{object:'Product',columns:[{field:'Name'}]}]},owner.id);
-   const cleo=await make('StaffMember',{Name:'Cleo',User:owner.id,Active:true});
+   const cleo=await make('StaffMember',{Name:'Cleo',User:owner.id,Role:'Admin',Active:true});
    await new StaffPinService(db).set(tenant,cleo,'1357');
    await new TillPinService(db).set(tenant,owner.id,'4821');
    const web=createHttp((request,answer)=>{
@@ -809,7 +821,7 @@ test('a till works from its own database and syncs with the platform',{skip:!url
     // PINs: a Staff Member's (an old one and a new one's first), and the person's own with the PIN they have.
     const signs=async(who:string,secret:string)=>(await shop.call('POST','/me/staff-signin',{userId:who,secret})).status;
     assert.equal((await shop.call('PATCH','/records/StaffMember/'+cleo,{Pin:'8642'})).status<300,true);
-    const made=await shop.call('POST','/records/StaffMember',{Name:'Dora',User:owner.id,Active:true,Pin:'2580'});
+    const made=await shop.call('POST','/records/StaffMember',{Name:'Dora',User:owner.id,Role:'Admin',Active:true,Pin:'2580'});
     dora=String(made.body.record?.Id??made.body.id);
     assert.deepEqual([await signs(cleo,'1357'),await signs(cleo,'8642'),await signs(dora,'2580')],[401,200,200]);
     // Reset on the till, then a new one: both are told to the platform in order.

@@ -116,7 +116,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     field('Active','Checkbox'),field('Made','Date'),field('Sold','Date/Time')],
    Basket:[field('Name','Text(80)'),field('Total','Currency(12,2)'),field('Open','Checkbox'),field('SessionKey','Text(80)')],
    BasketLine:[field('Name','Text(80)'),field('Basket','Lookup(Basket)',{relatedObject:'Basket'}),field('Qty','Number(8,0)'),field('Price','Currency(12,2)')],
-   StaffMember:[field('Name','Text(80)'),field('User','Lookup(User)',{relatedObject:'User'}),field('Active','Checkbox'),field('Pin','Text(8)'),field('PinSet','Checkbox'),
+   StaffMember:[field('Name','Text(80)'),field('User','Lookup(User)',{relatedObject:'User'}),field('Active','Checkbox'),field('Role','Text(40)'),field('Pin','Text(8)'),field('PinSet','Checkbox'),
     field('PermissionSet','Lookup(PermissionSet)',{relatedObject:'PermissionSet'})],
    Kinds:[field('Name','Text(12)',{required:true,unique:true}),field('Note','Long Text Area'),field('Rich','Rich Text Area'),field('Mail','Email'),field('Phone','Phone'),
     field('Site','URL'),field('Colour','Picklist',{picklistValues:['Red','Green']}),field('Free','Picklist',{picklistValues:['A'],picklistRestricted:false}),
@@ -741,8 +741,11 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    // ---- SIGNIN ----
    const cook=await person('cook@example.test',[['App:'+APP,'read'],['Item','read']]);
    await new TillPinService(db).set(tenant,cook,'2468');
-   const staffId=String(await records.create(tenant,owner,'StaffMember',{Name:'Sam',User:owner,Active:true} as never));
+   const staffId=String(await records.create(tenant,owner,'StaffMember',{Name:'Sam',User:owner,Role:'Admin',Active:true} as never));
    await new StaffPinService(db).set(tenant,staffId,'1357');
+   const noRole=String(await records.create(tenant,owner,'StaffMember',{Name:'Nora',User:owner,Active:true} as never));
+   await new StaffPinService(db).set(tenant,noRole,'1357');
+   const cookToken=String((await ask(mainBase,'POST','/api/me/staff-signin',{userId:cook,secret:'2468'})).body.access_token);
    for(const [server,[base,prefix]] of servers.entries()){
     const signIn=(userId:unknown,secret:unknown)=>ask(base,'POST',prefix+'/me/staff-signin',{userId,secret});
     for(const [who,secret] of [[cook,'1111'],[cook,'no such password'],['nobody','2468'],[ids.Tea,'2468'],[staffId,'0000'],[staffId,'word'],[cook,'']])
@@ -755,6 +758,14 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     const staff=await signIn(staffId,'1357');
     note(server,'staff',staff,{...staff.body,kept:(await db.query('SELECT staff_name FROM md_session_staff WHERE tenant_id=$1',[tenant])).rows});
     await db.query('DELETE FROM md_session_staff WHERE tenant_id=$1',[tenant]);
+    // Another login of the shop, and a person who may not sign in.
+    const onCook=(id:string,secret:string)=>ask(base,'POST',prefix+'/me/staff-signin',{userId:id,secret},cookToken);
+    for(const [id,secret] of [[staffId,'0000'],[staffId,'1357'],[noRole,'1357']] as const)note(server,'other login '+secret,await onCook(id,secret));
+    assert.equal((await ask(mainBase,'GET','/api/auth/me',undefined,cookToken)).body.user.id,owner,'works as their own user');
+    note(server,'a right of the owner',{status:(await ask(base,'GET',prefix+'/records/StaffMember?limit=1',undefined,cookToken)).status,body:null});
+    await db.query('DELETE FROM md_session_staff WHERE tenant_id=$1',[tenant]);
+    for(const values of [{Pin:'9999'},{PinSet:false},{Role:'Admin',User:cook}])
+     note(server,'a cook changes '+JSON.stringify(values),await ask(base,'PATCH',prefix+'/records/StaffMember/'+staffId,values,cookToken));
     for(let wrong=0;wrong<6;wrong++)note(server,'locks',await signIn(cook,'1111'));
     for(let wrong=0;wrong<6;wrong++)note(server,'locks',await signIn(staffId,'1111'));
     await db.query('UPDATE md_users SET till_pin_failures=0,till_pin_locked_until=NULL WHERE tenant_id=$1',[tenant]);
@@ -910,7 +921,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     const made=(await db.query<{id:string}>("SELECT id FROM md_users WHERE email='new@example.test'")).rows[0]?.id;
     await send('person away','DELETE','/records/User/'+made);
     // staff
-    for(const values of [{Name:'Ann',User:owner,Active:true,Pin:'2468'},{Name:'Bob',User:owner,Active:true,Pin:'12'},{Name:'Cid',User:owner,Active:true,Pin:''},{Name:'Dan',User:owner,Active:true,PermissionSet:viewerSet},{Name:'Eve',PermissionSet:ids.Tea}])await send('staff '+clear(values),'POST','/records/StaffMember',values);
+    for(const values of [{Name:'Ann',User:owner,Role:'Admin',Active:true,Pin:'2468'},{Name:'Bob',User:owner,Active:true,Pin:'12'},{Name:'Cid',User:owner,Active:true,Pin:''},{Name:'Dan',User:owner,Active:true,PermissionSet:viewerSet},{Name:'Eve',PermissionSet:ids.Tea}])await send('staff '+clear(values),'POST','/records/StaffMember',values);
     const ann=(await ask(mainBase,'GET','/api/records/StaffMember?filters='+encodeURIComponent('[{"field":"Name","operator":"eq","value":"Ann"}]'))).body.records[0].Id;
     names.set(ann,'ann');
     for(const values of [{Pin:'1357'},{Pin:'x'},{PermissionSet:viewerSet},{PermissionSet:null}])await send('staff '+clear(values),'PATCH','/records/StaffMember/'+ann,values);

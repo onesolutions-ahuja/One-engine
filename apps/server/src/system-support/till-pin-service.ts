@@ -5,6 +5,37 @@ import type {SqlPersistence} from '../system-files/sql-persistence.js';
 const scrypt=promisify(scryptCallback);
 const validPin=(pin:unknown):pin is string=>typeof pin==='string'&&/^[0-9]{4,8}$/.test(pin);
 
+/** Why a PIN does not (or does) work: PINSTATUS(id) and the answer of SIGNIN. */
+export type PinStatus={reason:'ok'|'wrong'|'locked'|'nopin'|'inactive'|'noparent'|'norole'|'';triesLeft?:number;lockedMinutes?:number};
+type PinRow={name:string;status:string|null;has_pin:boolean;failures:number|null;locked_seconds:number|null};
+/** The words a till shows. Go says the same (pinstatus.go). */
+export function pinMessage(status:PinStatus):string{
+ const count=(n:number,word:string)=>n+' '+word+(n===1?'':'s');
+ const forWord:Record<PinStatus['reason'],string>={ok:'','':'',
+  wrong:'Wrong PIN. '+count(status.triesLeft??0,'try').replace('trys','tries')+' left',
+  locked:'Locked for '+count(status.lockedMinutes??0,'minute')+'. An admin can set a new PIN to unlock it',
+  nopin:'No PIN yet',inactive:'This person is not active',
+  noparent:'This person has no user to work under. Ask an admin to choose one',
+  norole:'This person has no role. Ask an admin to choose one'};
+ return forWord[status.reason];
+}
+/** PINSTATUS(id, "Reason" | "Message" | "TriesLeft" | "LockedMinutes"). */
+export function pinStatusValue(status:PinStatus,what:unknown):string|number{
+ switch(String(what??'').trim().toLowerCase()){
+  case '':case 'reason':return status.reason;
+  case 'message':return pinMessage(status);
+  case 'triesleft':return status.triesLeft??0;
+  case 'lockedminutes':return status.lockedMinutes??0;
+  default:throw Error('PINSTATUS answers "Reason", "Message", "TriesLeft" or "LockedMinutes"');
+ }
+}
+
+/** A guest's screen (a QR link): asked of the server's own list, not of what the browser says. */
+export async function isGuestSession(db:Pick<SqlPersistence,'query'>,tenantId:string,family:string|null|undefined):Promise<boolean>{
+ return Boolean(family)&&Boolean((await db.query(
+  'SELECT 1 FROM md_guest_links WHERE tenant_id=$1 AND $2::uuid=ANY(session_families) LIMIT 1',[tenantId,family])).rowCount);
+}
+
 /**
  * Staff Member PINs (staff share their email user's login and permissions). Set by saving
  * StaffMember.Pin (the record never keeps it); checked by SIGNIN(StaffMemberId, PIN).
@@ -12,6 +43,45 @@ const validPin=(pin:unknown):pin is string=>typeof pin==='string'&&/^[0-9]{4,8}$
  */
 export class StaffPinService {
  constructor(private readonly db:Pick<SqlPersistence,'query'|'transaction'>){}
+ /** One Staff Member of this company, whoever is signed in: the user they work for and whether
+  * they may sign in (md_staff_signin). Null: not one of this company. */
+ async person(tenantId:string,staffId:string){
+  const {rows}=await this.db.query<{name:string|null;parent:string|null;permission_set:string|null;is_admin:boolean;
+   status:'ok'|'inactive'|'no_parent'|'no_role'}>('SELECT * FROM md_staff_signin($1,$2::uuid)',[tenantId,staffId]);
+  return rows[0]??null;
+ }
+ /** A full-rights (Admin) staff member under another person's login: when their own user is
+  * protected by a two-step check, a PIN alone does not open it (as for SIGNIN with a user). */
+ async needsTwoSteps(tenantId:string,family:string,parent:string):Promise<boolean>{
+  return Boolean((await this.db.query(`SELECT 1 FROM md_tenant_mfa_policies m WHERE m.tenant_id=$1 AND m.mode<>'Off'
+   AND (EXISTS(SELECT 1 FROM md_user_mfa_secrets x WHERE x.tenant_id=$1 AND x.user_id=$3)
+    OR EXISTS(SELECT 1 FROM md_webauthn_credentials w WHERE w.tenant_id=$1 AND w.user_id=$3))
+   AND NOT EXISTS(SELECT 1 FROM md_sessions s WHERE s.tenant_id=$1 AND s.family_id=$2 AND s.revoked_at IS NULL
+    AND (s.user_id=$3 OR s.mfa_verified))`,[tenantId,family,parent])).rowCount);
+ }
+ /** The state of a Staff Member's or a user's PIN; reason '' = not a person of this company. */
+ async status(tenantId:string,id:string):Promise<PinStatus>{
+  const {rows}=await this.db.query<PinRow>(`SELECT s.status,p.pin_hash IS NOT NULL AS has_pin,p.failures,
+    EXTRACT(EPOCH FROM p.locked_until-now())::float8 AS locked_seconds
+    FROM md_staff_signin($1,$2::uuid) s LEFT JOIN md_staff_pins p ON p.tenant_id=$1 AND p.staff_member_id=$2::uuid
+   UNION ALL SELECT 'ok',till_pin_hash IS NOT NULL,till_pin_failures,EXTRACT(EPOCH FROM till_pin_locked_until-now())::float8
+    FROM md_users WHERE tenant_id=$1 AND id=$2::uuid AND enabled=true`,[tenantId,id]);
+  const row=rows[0];
+  if(!row)return {reason:''};
+  if(row.status!=='ok')return {reason:row.status!.replace('_','') as PinStatus['reason']};
+  if(!row.has_pin)return {reason:'nopin'};
+  const seconds=Number(row.locked_seconds??0),failures=Number(row.failures??0);
+  if(seconds>0)return {reason:'locked',triesLeft:0,lockedMinutes:Math.ceil(seconds/60)};
+  // After a lock one more wrong try locks again: the counter is only cleared by the right PIN.
+  return {reason:failures?'wrong':'ok',triesLeft:Math.max(1,5-failures),lockedMinutes:0};
+ }
+ /** VERIFYPIN(StaffMemberId, PIN) and SIGNIN: any login of the shop, never a guest's screen. */
+ async check(tenantId:string,staffId:string,pin:unknown,actorUserId:string)
+  :Promise<'ok'|'wrong'|'locked'|'inactive'|'no_parent'|'no_role'|'unknown'>{
+  const person=await this.person(tenantId,staffId);
+  if(!person)return 'unknown';
+  return person.status==='ok'?this.verify(tenantId,staffId,pin,actorUserId):person.status;
+ }
  /** Reset: the old PIN no longer works; the person makes a new one at their next sign-in. */
  async clear(tenantId:string,staffId:string,client:Pick<PoolClient,'query'>|Pick<SqlPersistence,'query'>=this.db){
   await (client as Pick<PoolClient,'query'>).query('DELETE FROM md_staff_pins WHERE tenant_id=$1 AND staff_member_id=$2',[tenantId,staffId]);

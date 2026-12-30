@@ -697,6 +697,14 @@
     "ribbon_binding"
    ]
   },
+  "PINSTATUS": {
+   "min": 1,
+   "max": 2,
+   "category": "data",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
   "CONNECTED": {
    "min": 1,
    "max": 1,

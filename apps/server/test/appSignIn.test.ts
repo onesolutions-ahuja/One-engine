@@ -50,6 +50,8 @@ test('app sign-in: issue, expiry, refresh, revoke, landing (PostgreSQL)',{skip:!
    await client.query(readBaselineMigration(name));
   await client.query('CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid,family_id uuid,staff_member_id uuid,staff_name text)');
   await client.query('CREATE OR REPLACE FUNCTION md_staff_permission_set(uuid,uuid) RETURNS uuid LANGUAGE sql AS $$ SELECT NULL::uuid $$');
+  await client.query('CREATE OR REPLACE FUNCTION md_staff_user(uuid,uuid,uuid) RETURNS uuid LANGUAGE sql AS $$ SELECT $2 $$');
+  await client.query("CREATE OR REPLACE FUNCTION md_staff_signin(uuid,uuid) RETURNS TABLE(status text) LANGUAGE sql AS $$ SELECT 'ok'::text $$");
   // The real upgrade DDL, twice: it must be safe to run again.
   await client.query(APP_SIGN_IN_DDL);await client.query(APP_SIGN_IN_DDL);
   await client.query(TILL_LOGIN_DDL);await client.query(TILL_LOGIN_DDL);

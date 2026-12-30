@@ -145,10 +145,12 @@ WITH active AS (
     AND r.revoked_at IS NULL AND r.expires_at > now()
   RETURNING r.id
 )
-SELECT a.tenant_id, a.user_id, a.family_id, a.app_api, a.expires_at, a.last_seen_at,
+SELECT a.tenant_id, md_staff_user(a.tenant_id, a.user_id, st.staff_member_id) AS user_id, a.family_id, a.app_api, a.expires_at, a.last_seen_at,
        st.staff_member_id AS staff_id, st.staff_name
 FROM active a
-LEFT JOIN md_session_staff st ON st.tenant_id = a.tenant_id AND st.family_id = a.family_id`,
+LEFT JOIN md_session_staff st ON st.tenant_id = a.tenant_id AND st.family_id = a.family_id
+WHERE st.staff_member_id IS NULL
+  OR md_login_boundary_allowed(a.tenant_id, md_staff_user(a.tenant_id, a.user_id, st.staff_member_id), $2::inet)`,
 		tokenFingerprint(accessToken), clientIP(ctx), "", "")
 	if err != nil {
 		return Session{}, err

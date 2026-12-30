@@ -127,6 +127,31 @@ export function nativeValueSql(meta:NativeFieldsMetadata,fieldApi:string,alias='
  return sql;
 }
 
+/** Search the records' own text fields: every word in one field, best field first. The words are looked
+ * up with the fields' text indexes (written here exactly as the index is), so no second copy of the
+ * text is kept. A search with -not or "or" is answered by the text search alone.
+ * The Go server builds the same SQL (uilists.go, recordSearch). */
+export function recordSearchSql(meta:NativeFieldsMetadata,fields:ReadonlyArray<{api:string;weight:string}>,
+ search:string,prefix:boolean,query:string,bind:(value:string)=>string):{matches:string;score:string}{
+ const found=search.match(/[\p{L}\p{N}]+/gu)??[];
+ const nothing={matches:query+' IS NULL',score:'NULL::real'};
+ if(!found.length)return nothing;
+ const every=prefix||!/(^|[\s"])-|(^|[\s"])or([\s"]|$)/i.test(search);
+ const words=every?found.slice(0,12).map(word=>bind('%'+word+'%')+'::text'):[];
+ const matches:string[]=[],scores:string[]=[];
+ for(const {api,weight} of fields){
+  const field=meta.fields.get(api);
+  if(!field)continue;
+  validateNativeField(api,field);
+  if(!/^[A-D]$/.test(weight))throw Error('Invalid search weight');
+  const text=field.column?'nr."'+field.column+'"'+(field.sqlType==='text'?'':'::text'):"(nr.extras->>'"+api+"')";
+  const match='('+[...words.map(word=>text+' ILIKE '+word),"to_tsvector('simple',"+text+') @@ '+query].join(' AND ')+')';
+  matches.push(match);
+  scores.push('CASE WHEN '+match+" THEN ts_rank_cd(setweight(to_tsvector('simple',"+text+"),'"+weight+"'),"+query+') END');
+ }
+ return matches.length?{matches:'('+matches.join(' OR ')+')',score:'GREATEST('+scores.join(',')+')'}:nothing;
+}
+
 /** The field's value as the SQL type its data type compares as (Date/Time -> timestamptz).
  * A field whose native storage kept it as text (made before its type was set) is cast
  * with a guard, so `DeviceOnlineAt < now` works and a bad value reads as NULL. */

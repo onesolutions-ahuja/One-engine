@@ -20,15 +20,14 @@ CREATE TABLE IF NOT EXISTS md_native_fields(
  PRIMARY KEY(tenant_id,object_api,field_api),
  FOREIGN KEY(tenant_id,object_api) REFERENCES md_native_objects(tenant_id,object_api));
 
--- Keep the search index in sync with the native row, including direct native writes.
+-- Keep the exact-match index in sync with the native row, including direct native writes.
+-- (Search reads the row's own text indexes; no second copy of the text is kept.)
 CREATE OR REPLACE FUNCTION md_native_search_values_sync() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE obj text; field record; raw_value text; stored jsonb;
 BEGIN
  SELECT object_api INTO obj FROM md_native_objects
   WHERE tenant_id=NEW.tenant_id AND table_name=TG_TABLE_NAME;
  IF obj IS NULL THEN RETURN NEW; END IF;
- DELETE FROM md_record_search_values
-  WHERE tenant_id=NEW.tenant_id AND record_id=NEW.id AND object_api=obj;
  DELETE FROM md_field_exact_index_entries
   WHERE tenant_id=NEW.tenant_id AND record_id=NEW.id AND object_api=obj;
  IF NEW.is_deleted THEN RETURN NEW; END IF;
@@ -36,15 +35,12 @@ BEGIN
  FOR field IN
   SELECT n.field_api,n.column_name FROM md_native_fields n
    WHERE n.tenant_id=NEW.tenant_id AND n.object_api=obj
-    AND (EXISTS(SELECT 1 FROM md_search_layout_fields sl
-      WHERE sl.tenant_id=n.tenant_id AND sl.object_api=n.object_api AND sl.field_api=n.field_api)
-      OR EXISTS(SELECT 1 FROM md_field_exact_indexes ex
+    AND (EXISTS(SELECT 1 FROM md_field_exact_indexes ex
        WHERE ex.tenant_id=n.tenant_id AND ex.object_api=n.object_api AND ex.field_api=n.field_api AND ex.enabled))
  LOOP
   IF field.field_api=ANY(NEW.present_fields) THEN
    raw_value:=CASE WHEN field.column_name IS NULL THEN NEW.extras->>field.field_api
     ELSE stored->>field.column_name END;
-   PERFORM md_refresh_record_search_value(NEW.tenant_id,NEW.id,obj,field.field_api,raw_value);
    PERFORM md_sync_field_exact_entry(NEW.tenant_id,obj,field.field_api,NEW.id,raw_value,false);
   END IF;
  END LOOP;

@@ -100,34 +100,17 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
  ),false)
 $$;
 
--- Search-layout weight changes rebuild from native fields, not the retired table.
+-- Search reads each record's own text indexes, so the second copy of the text is emptied and
+-- no longer written. The empty table stays: an older release can still start after a rollback.
 CREATE OR REPLACE FUNCTION md_search_layout_fields_sync()
 RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE tab text; col text; expr text; item record;
 BEGIN
- IF TG_OP='DELETE' THEN
-  DELETE FROM md_record_search_values
-   WHERE tenant_id=OLD.tenant_id AND object_api=OLD.object_api AND field_api=OLD.field_api;
-  RETURN OLD;
- END IF;
- SELECT n.table_name,f.column_name INTO tab,col
- FROM md_native_objects n JOIN md_native_fields f ON f.tenant_id=n.tenant_id
-   AND f.object_api=n.object_api
- WHERE n.tenant_id=NEW.tenant_id AND n.object_api=NEW.object_api
-   AND f.field_api=NEW.field_api;
- IF tab IS NULL THEN RETURN NEW; END IF;
- expr:=CASE WHEN col IS NULL THEN 'nr.extras->>$2'
-   ELSE format('nr.%I::text',col) END;
- FOR item IN EXECUTE format(
-   'SELECT nr.id,%s AS value FROM %I nr WHERE nr.tenant_id=$1
-     AND NOT nr.is_deleted AND $2=ANY(nr.present_fields)',expr,tab)
-   USING NEW.tenant_id,NEW.field_api
- LOOP
-  PERFORM md_refresh_record_search_value(
-   NEW.tenant_id,item.id,NEW.object_api,NEW.field_api,item.value);
- END LOOP;
- RETURN NEW;
+ RETURN COALESCE(NEW,OLD);
 END $$;
+DO $search_copy$
+BEGIN
+ IF EXISTS(SELECT 1 FROM md_record_search_values LIMIT 1) THEN TRUNCATE md_record_search_values; END IF;
+END $search_copy$;
 
 -- Exact-index enable/rebuild remains functional after dropping the old table.
 CREATE OR REPLACE FUNCTION md_rebuild_field_exact_index_trigger()

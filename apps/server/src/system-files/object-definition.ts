@@ -1167,8 +1167,6 @@ export class ObjectDefinitionService {
         ${column?' OR '+column+' IS NOT NULL':''})`,[tenantId,fieldApi]);
     await client.query('DELETE FROM md_native_fields WHERE tenant_id=$1 AND object_api=$2 AND field_api=$3',
       [tenantId,objectApi,fieldApi]);
-    await client.query('DELETE FROM md_record_search_values WHERE tenant_id=$1 AND object_api=$2 AND field_api=$3',
-      [tenantId,objectApi,fieldApi]);
     if(column){
       const shared=await client.query(`SELECT 1 FROM md_native_fields f
         JOIN md_native_objects o ON o.tenant_id=f.tenant_id AND o.object_api=f.object_api

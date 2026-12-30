@@ -12,7 +12,7 @@ export {withRecordReadScope} from '../system-support/record-read-scope.js';
 import type {RecordStoredValue} from './record-value-write.js';
 import {writeNativeValues,writeNativeValuesMany} from './native-values.js';
 import {activateNativeObject} from '../system-support/native-object-storage.js';
-import {nativeRecordJoin,nativeValueSql,nativeTypedValueSql,nativeTableSql,loadNativeFields,readNativeValueRows,type NativeFieldsMetadata,type NativeQueryField} from './native-object-query.js';
+import {nativeRecordJoin,nativeValueSql,nativeTypedValueSql,nativeTableSql,recordSearchSql,loadNativeFields,readNativeValueRows,type NativeFieldsMetadata,type NativeQueryField} from './native-object-query.js';
 import {decidedRecordAccess,fastRecordAccess,relatedRecordAccess} from '../system-support/record-access-fast.js';
 import {validateAndMatchRecord} from '../business-rule-engine/RuleExecutionCoordinator.js';
 import {requiresUniqueValue} from '../business-rule-engine/UniqueConstraintManager.js';
@@ -1825,19 +1825,18 @@ export class RecordEngine {
         [tenantId,parentObject,options.relatedId]);
       if(!parent.rowCount)throw new Error('Related parent record not found');
     }
-    const searchFields:string[]=[];
-    let searchFieldParameter:string|undefined;
-    let searchTermParameter:string|undefined;
+    const searchFields:Array<{api:string;weight:string}>=[];
+    let searchScore='';
     if(search){
-      const {rows:configuredSearchFields}=await this.db.query<{field_api:string}>(`
-        SELECT search_fields.field_api FROM md_search_layout_fields search_fields
+      const {rows:configuredSearchFields}=await this.db.query<{field_api:string;weight:string}>(`
+        SELECT search_fields.field_api,search_fields.weight FROM md_search_layout_fields search_fields
         LEFT JOIN md_object_manager_settings settings
           ON settings.tenant_id=search_fields.tenant_id AND settings.object_api=search_fields.object_api
         WHERE search_fields.tenant_id=$1 AND search_fields.object_api=$2
           AND COALESCE(settings.allow_search,true) ORDER BY search_fields.field_api`,
       [tenantId,objectApi]);
-      for(const {field_api:fieldApi} of configuredSearchFields)
-        if(byApi.has(fieldApi)&&await canRead(fieldApi))searchFields.push(fieldApi);
+      for(const {field_api:fieldApi,weight} of configuredSearchFields)
+        if(byApi.has(fieldApi)&&nativeMeta.fields.has(fieldApi)&&await canRead(fieldApi))searchFields.push({api:fieldApi,weight});
     }
     const predicates:string[]=[];
     const conditionParams:unknown[]=[];
@@ -1921,16 +1920,10 @@ export class RecordEngine {
       AND md_access_member($1,$3,r.owner_queue_id)`);
     else if(options.scope!==undefined&&options.scope!=='all')throw new Error('Invalid list view scope');
     if(search){
-      conditionParams.push(searchFields);
-      const fieldsParam='$'+(3+conditionParams.length);
-      conditionParams.push(searchTerm);
-      const searchParam='$'+(3+conditionParams.length);
-      searchFieldParameter=fieldsParam;
-      searchTermParameter=searchParam;
-      predicates.push(`EXISTS(SELECT 1 FROM md_record_search_values qv
-        WHERE qv.tenant_id=r.tenant_id AND qv.record_id=r.id AND qv.object_api=r.object_api
-          AND qv.field_api=ANY(${fieldsParam}::text[])
-          AND qv.search_vector @@ ${searchFunction}('simple',${searchParam}))`);
+      const bindSearch=(value:string)=>{conditionParams.push(value);return '$'+(3+conditionParams.length);};
+      const found=recordSearchSql(nativeMeta,searchFields,search,options.prefixSearch===true,searchFunction+"('simple',"+bindSearch(searchTerm)+'::text)',bindSearch);
+      predicates.push(found.matches);
+      searchScore=found.score;
     }
     const where=predicates.length?' AND '+predicates.join(' AND '):'';
     let pageCursorPredicate:string|undefined;
@@ -1942,18 +1935,8 @@ export class RecordEngine {
     let sortJoin='';
     let cursorValueType=search?'numeric':'timestamptz';
     let cursorExpression=search?'search_rank.score':'r.created_at';
-    if(search&&!sortField&&searchFieldParameter&&searchTermParameter){
-      params.push(searchFields,searchTerm);
-      const rankFieldsParam=`$${params.length-1}`;
-      const rankTermParam=`$${params.length}`;
-      sortJoin=`CROSS JOIN LATERAL (
-        SELECT max(ts_rank_cd(setweight(qv.search_vector,qv.weight::"char"),
-          ${searchFunction}('simple',${rankTermParam}))) AS score
-        FROM md_record_search_values qv
-        WHERE qv.tenant_id=r.tenant_id AND qv.record_id=r.id AND qv.object_api=r.object_api
-          AND qv.field_api=ANY(${rankFieldsParam}::text[])
-          AND qv.search_vector @@ ${searchFunction}('simple',${rankTermParam})
-      ) search_rank`;
+    if(search&&!sortField){
+      sortJoin=`CROSS JOIN LATERAL (SELECT ${searchScore} AS score) search_rank`;
       orderBy='search_rank.score DESC,r.id ASC';
       resultOrder='r.sort_value DESC,r.id ASC,v.field_api';
     }

@@ -2,9 +2,12 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Staff Member PINs. The platform login proves the shop, the PIN proves the
@@ -22,11 +25,50 @@ func (core *engineCore) staffPerson(ctx context.Context, session Session, staffI
 	rows, err := core.querierFor(ctx).query(ctx, `
 SELECT name, parent::text AS parent, permission_set::text AS permission_set, status FROM md_staff_signin($1, $2::uuid)`,
 		session.tenantID, staffID)
+	if functionMissing(err) {
+		return core.staffPersonBefore(ctx, session, staffID)
+	}
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
 	return &staffPerson{name: rowString(rows[0], "name"), parent: rowString(rows[0], "parent"),
 		permissionSet: rowString(rows[0], "permission_set"), status: rowString(rows[0], "status")}, nil
+}
+
+// functionMissing: this program is newer than its database (a till updated
+// before the platform sent the new functions): the rules from before apply.
+func functionMissing(err error) bool {
+	var database *pgconn.PgError
+	return errors.As(err, &database) && database.Code == "42883"
+}
+
+// staffPersonBefore: only the signed-in user's own active staff.
+func (core *engineCore) staffPersonBefore(ctx context.Context, session Session, staffID string) (*staffPerson, error) {
+	rows, err := core.querierFor(ctx).query(ctx, `
+SELECT md_record_field($1, r.id, 'Name') AS name, md_staff_permission_set($1, r.id)::text AS permission_set
+FROM md_records r WHERE r.tenant_id = $1 AND r.id = $2::uuid AND r.object_api = 'StaffMember' AND NOT r.is_deleted
+  AND md_record_field($1, r.id, 'User') = $3 AND COALESCE(md_record_field($1, r.id, 'Active'), 'true') <> 'false'`,
+		session.tenantID, staffID, session.userID)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &staffPerson{name: rowString(rows[0], "name"), parent: session.userID,
+		permissionSet: rowString(rows[0], "permission_set"), status: "ok"}, nil
+}
+
+// staffUser is the user a sign-in works as while a Staff Member is on it, and
+// whether that user may sign in from this address.
+func staffUser(ctx context.Context, database querier, tenantID, login, staffID string, address any) (string, bool, error) {
+	rows, err := database.query(ctx, `
+SELECT w.person::text AS person, md_login_boundary_allowed($1, w.person, $4::inet) AS allowed
+FROM (SELECT md_staff_user($1, $2::uuid, $3::uuid) AS person) w`, tenantID, login, staffID, address)
+	if functionMissing(err) {
+		return login, true, nil
+	}
+	if err != nil || len(rows) == 0 {
+		return login, false, err
+	}
+	return rowString(rows[0], "person"), rowBool(rows[0], "allowed"), nil
 }
 
 // guestScreen: a guest's screen (a QR link) by the server's own list, not by
@@ -66,7 +108,7 @@ func (core *engineCore) requireStaffChange(ctx context.Context, session Session,
 	rows, err := core.querierFor(ctx).query(ctx,
 		`SELECT md_staff_change($1, $2::uuid, $3::uuid, $4::uuid, $5, $6) AS answer`,
 		session.tenantID, session.userID, none(session.staffID), none(target), kind, none(newUser))
-	if err != nil {
+	if err != nil && !functionMissing(err) {
 		return err
 	}
 	answer := ""

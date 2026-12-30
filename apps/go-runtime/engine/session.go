@@ -145,12 +145,10 @@ WITH active AS (
     AND r.revoked_at IS NULL AND r.expires_at > now()
   RETURNING r.id
 )
-SELECT a.tenant_id, md_staff_user(a.tenant_id, a.user_id, st.staff_member_id) AS user_id, a.family_id, a.app_api, a.expires_at, a.last_seen_at,
+SELECT a.tenant_id, a.user_id, a.family_id, a.app_api, a.expires_at, a.last_seen_at,
        st.staff_member_id AS staff_id, st.staff_name
 FROM active a
-LEFT JOIN md_session_staff st ON st.tenant_id = a.tenant_id AND st.family_id = a.family_id
-WHERE st.staff_member_id IS NULL
-  OR md_login_boundary_allowed(a.tenant_id, md_staff_user(a.tenant_id, a.user_id, st.staff_member_id), $2::inet)`,
+LEFT JOIN md_session_staff st ON st.tenant_id = a.tenant_id AND st.family_id = a.family_id`,
 		tokenFingerprint(accessToken), clientIP(ctx), "", "")
 	if err != nil {
 		return Session{}, err
@@ -163,6 +161,17 @@ WHERE st.staff_member_id IS NULL
 		tenantID: rowString(row, "tenant_id"), userID: rowString(row, "user_id"),
 		familyID: rowString(row, "family_id"), appAPI: rowString(row, "app_api"),
 		staffID: rowString(row, "staff_id"), staffName: rowString(row, "staff_name"),
+	}
+	if session.staffID != "" {
+		// They work as their own user, whoever is signed in under it.
+		user, allowed, err := staffUser(ctx, service.core.database, session.tenantID, session.userID, session.staffID, clientIP(ctx))
+		if err != nil {
+			return Session{}, err
+		}
+		if !allowed {
+			return Session{}, ErrSessionInvalid
+		}
+		session.userID = user
 	}
 	if expiresAt, ok := row["expires_at"].(time.Time); ok {
 		session.expiresAt = expiresAt

@@ -468,8 +468,8 @@ func (till *tillSync) keepSignIn(ctx context.Context, address *url.URL, body []b
 // the platform is copied first.
 func (till *tillSync) sessionOf(ctx context.Context, token string) (who, staff string, live bool) {
 	look := func() ([]map[string]any, error) {
-		return till.database.query(context.WithoutCancel(ctx), `SELECT md_staff_user(s.tenant_id, s.user_id, w.staff_member_id)::text AS who, w.staff_member_id::text AS staff,
-  s.expires_at > now() AND s.revoked_at IS NULL AS live
+		return till.database.query(context.WithoutCancel(ctx), `SELECT s.user_id::text AS who, w.staff_member_id::text AS staff,
+  s.expires_at > now() AND s.revoked_at IS NULL AS live, s.tenant_id::text AS tenant
 FROM md_sessions s LEFT JOIN md_session_staff w ON w.tenant_id = s.tenant_id AND w.family_id = s.family_id
 WHERE s.token_hash = $1`, tokenFingerprint(token))
 	}
@@ -480,7 +480,13 @@ WHERE s.token_hash = $1`, tokenFingerprint(token))
 	if err != nil || len(rows) == 0 {
 		return "?" + tokenFingerprint(token), "", false
 	}
-	return rowString(rows[0], "who"), rowString(rows[0], "staff"), rowBool(rows[0], "live")
+	who, staff = rowString(rows[0], "who"), rowString(rows[0], "staff")
+	if staff != "" {
+		if user, _, err := staffUser(context.WithoutCancel(ctx), till.database, rowString(rows[0], "tenant"), who, staff, nil); err == nil {
+			who = user
+		}
+	}
+	return who, staff, rowBool(rows[0], "live")
 }
 
 // keptAs: kept answers are each person's own; "who am I" also each staff member's.

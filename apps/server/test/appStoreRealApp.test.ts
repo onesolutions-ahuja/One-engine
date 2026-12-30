@@ -186,6 +186,11 @@ test('the real till app is published, installed, updated and published to GO (Po
   await computed(shopB,true);
   assert.match((await ok(shopB,'GET','/tenant/brand')).logo,/own\.png$/);
   await pictured('shopb');
+  // The server's start does it too, once: a role chosen later stays.
+  const {correctOwnerRoles}=await import('../src/app-seeders/owner-staff.js');
+  assert.equal(await correctOwnerRoles(db),1);
+  assert.deepEqual(await staff(shopA),[['Till Owner','Admin']]);
+  assert.equal(await correctOwnerRoles(db),0);
   await install('shopa');
   await computed(shopA,true);
   assert.deepEqual(await staff(shopA),[['Till Owner','Admin']]);

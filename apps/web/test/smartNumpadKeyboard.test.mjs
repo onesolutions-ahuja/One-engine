@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {numpadKeyAction,selectNumpad,selectedNumpad,onNumpadSelection,registerAlwaysNumpad,takesKeys} from '../src/component-libraries/smart_numpad/numpadKeyboard.mjs';
+import {numpadKeyAction,selectNumpad,selectedNumpad,onNumpadSelection,registerAlwaysNumpad,registerNumpad,takesKeys} from '../src/component-libraries/smart_numpad/numpadKeyboard.mjs';
 
 test('keyboard keys map to numpad keys',()=>{
  assert.equal(numpadKeyAction('7','integer'),'7');
@@ -32,4 +32,15 @@ test('Keyboard without tap: the first live always-numpad takes keys until anothe
  assert.equal(takesKeys('c'), true);
  selectNumpad(null); offA(); offB();
  assert.equal(takesKeys('b'), false);
+});
+
+test('a tapped numpad that is now behind a popup no longer takes keys: the one in the popup does',()=>{
+ let locked=false;
+ const off=[registerNumpad('login',()=>!locked),registerAlwaysNumpad('login',()=>!locked),
+  registerNumpad('lock',()=>locked),registerAlwaysNumpad('lock',()=>locked)];
+ selectNumpad('login');
+ assert.deepEqual([takesKeys('login'),takesKeys('lock')],[true,false]);
+ locked=true;
+ assert.deepEqual([takesKeys('login'),takesKeys('lock')],[false,true]);
+ selectNumpad(null);off.forEach(stop=>stop());
 });

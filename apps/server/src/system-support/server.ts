@@ -28,6 +28,7 @@ import {loadFlowCapabilityCatalog} from '../system-files/flow-capability-catalog
 import {finishFlowOrchestrationDecision} from '../system-files/flow-orchestration-runtime.js';
 import {seedConnectorAppCatalog} from '../app-seeders/connector-apps.js';
 import {backfillAppAssets} from './app-package-assets.js';
+import {correctOwnerRoles} from '../app-seeders/owner-staff.js';
 import {renameQuidtillPrintTemplates} from '../app-seeders/quidtill-print-templates.js';
 import {clearOldMainAccount,deleteRemovedTenantApps} from '../app-seeders/removed-tenant-apps.js';
 import {retireRemovedApps,deleteRetiredChatterMetadata} from '../app-seeders/retired-apps.js';
@@ -3842,6 +3843,8 @@ export async function startSystemServer() {
     await retireRemovedApps(db); // Discontinue catalog listings without removing tenant records.
     await backfillAppAssets(db).then(count=>{if(count)console.info('App pictures stored:',count);})
       .catch(error=>console.error('App pictures not stored',error));
+    await correctOwnerRoles(db).then(count=>{if(count)console.info('Owner staff role corrected in shops:',count);})
+      .catch(error=>console.error('Owner staff role not corrected',error));
     // Never stops the start: a failure is logged and the apps stay as they are.
     await deleteRemovedTenantApps(db).then(({removed,kept})=>{
       if(removed.length||kept.length)console.log('Removed tenant apps:',removed.join(', ')||'none','- kept:',kept.join(', ')||'none');

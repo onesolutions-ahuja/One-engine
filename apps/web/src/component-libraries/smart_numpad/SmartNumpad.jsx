@@ -1,6 +1,6 @@
 import {smartShapeAppearance} from "../smart/shared/SmartShapeAppearance.js";
 import {applyNumpadKey,normalizeNumpadValue,numpadSettings} from "./numpadValue.mjs";
-import {numpadKeyAction,onNumpadSelection,registerAlwaysNumpad,takesKeys,typingElsewhere} from "./numpadKeyboard.mjs";
+import {behindPopup,numpadKeyAction,onNumpadSelection,registerAlwaysNumpad,registerNumpad,takesKeys,typingElsewhere} from "./numpadKeyboard.mjs";
 let numpadIds=0;
 const BackspaceIcon=()=><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/></svg>;
 const size=(value,defaultValue,min=0,max=2000)=>{
@@ -8,6 +8,9 @@ const size=(value,defaultValue,min=0,max=2000)=>{
  return Number.isFinite(n)?Math.max(min,Math.min(max,n)):defaultValue;
 };
 const shadow=value=>value==="large"?"0 8px 20px #0003":value==="medium"?"0 3px 9px #0003":"none";
+/** The browser draws the dots itself, so a PIN box is no password box: Chrome filled its saved
+ * password into those, and the PIN typed after it was "Wrong PIN". */
+const pinDots=()=>typeof CSS!=="undefined"&&typeof CSS.supports==="function"&&CSS.supports("-webkit-text-security","disc");
 const labels=["7","8","9","4","5","6","1","2","3","C","0","backspace"];
 // PIN mode: phone / card machine order (1-2-3 on top).
 const pinLabels=["1","2","3","4","5","6","7","8","9","C","0","backspace"];
@@ -63,14 +66,19 @@ export default function SmartNumpad({p,fire,sourceValue,buttonLabels,given}){
   if(key==="enter"){if(p.actionFlows?.click)fire("click",valueRef.current);return;}
   press(key);
  };
- // Keyboard without tap: this numpad takes keys while no other numpad is tapped.
+ // Keyboard without tap: this numpad takes keys while no other numpad is tapped. A PIN keypad in
+ // a popup box (the till's lock) always does: the ones behind it are out of reach.
  React.useEffect(()=>{
-  if(p.builderPreview||p.previewOnly||p.numpadKeyboardAlways!==true)return;
-  return registerAlwaysNumpad(numpadId,()=>{
+  if(p.builderPreview||p.previewOnly)return;
+  const isLive=()=>{
    const root=rootRef.current;
-   return !!root&&root.isConnected&&!root.closest("[inert]")&&root.getClientRects().length>0;
-  });
- },[numpadId,p.builderPreview,p.previewOnly,p.numpadKeyboardAlways]);
+   return !!root&&root.isConnected&&!root.closest("[inert]")&&root.getClientRects().length>0&&!behindPopup(root);
+  };
+  const forget=registerNumpad(numpadId,isLive);
+  const stop=p.numpadKeyboardAlways===true||settings.mode==="pin"&&rootRef.current?.closest(".layer-popup-popup")
+   ?registerAlwaysNumpad(numpadId,isLive):null;
+  return ()=>{forget();stop?.();};
+ },[numpadId,p.builderPreview,p.previewOnly,p.numpadKeyboardAlways,settings.mode]);
  React.useEffect(()=>{
   if(p.builderPreview||p.previewOnly)return;
   const onKey=event=>{
@@ -171,11 +179,12 @@ export default function SmartNumpad({p,fire,sourceValue,buttonLabels,given}){
   aria-label="Numeric keypad" data-numpad-id={numpadId}>
   <div data-design-area={p.builderPreview?"Header":undefined} className="smart-numpad-input-wrap" style={{position:"relative"}}>
    {p.numpadPrefix&&!isPin&&<span className="smart-numpad-prefix" aria-hidden="true">{p.numpadPrefix}</span>}
-   <input ref={inputRef} type={isPin?"password":"text"}
-    className="smart-numpad-input" style={headerStyle}
+   <input ref={inputRef} type={isPin&&!pinDots()?"password":"text"}
+    className="smart-numpad-input" style={isPin&&value?{...headerStyle,WebkitTextSecurity:"disc"}:headerStyle}
     data-md-bind={p.builderPreview?"textSource":undefined}
     data-md-bind-titles={p.builderPreview?"Initial input value":undefined}
-    inputMode={settings.mode==="decimal"?"decimal":"numeric"} autoComplete="off"
+    inputMode={settings.mode==="decimal"?"decimal":"numeric"} autoComplete={isPin?"one-time-code":"off"}
+    data-1p-ignore={isPin?"true":undefined} data-lpignore={isPin?"true":undefined} data-bwignore={isPin?"true":undefined}
     aria-label={isPin?"PIN input":"Numpad input"}
     placeholder={String(p.numpadPlaceholder||(settings.mode==="date"?"DD/MM/YYYY":"Enter number"))}
     value={value}

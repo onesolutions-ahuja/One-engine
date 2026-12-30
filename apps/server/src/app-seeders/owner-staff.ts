@@ -1,6 +1,7 @@
 import type {PoolClient} from 'pg';
 import {loadNativeFields,readNativeValueRows} from '../system-files/native-object-query.js';
 import {writeNativeValues} from '../system-files/native-values.js';
+import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RecordStoredValue} from '../system-files/record-value-write.js';
 
 export const ownerStaffReceipt=(tenantId:string)=>'owner-staff-v1:'+tenantId;
@@ -54,4 +55,14 @@ export async function seedOwnerStaff(client:PoolClient,tenantId:string,userId:st
  await client.query(`INSERT INTO md_system_migrations(version,checksum) VALUES($1,'tenant'),($2,'tenant') ON CONFLICT(version) DO NOTHING`,
   [receipt,ownerRoleReceipt(tenantId)]);
  return 'seeded';
+}
+
+/** At the server's start: shops made before get the right role too, without installing again. */
+export async function correctOwnerRoles(db:Pick<SqlPersistence,'query'|'transaction'>):Promise<number>{
+ const {rows}=await db.query<{id:string}>(`SELECT t.id FROM md_tenants t
+  WHERE EXISTS(SELECT 1 FROM md_system_migrations WHERE version='owner-staff-v1:'||t.id)
+   AND NOT EXISTS(SELECT 1 FROM md_system_migrations WHERE version='owner-staff-role-v2:'||t.id)
+   AND EXISTS(SELECT 1 FROM md_native_objects n WHERE n.tenant_id=t.id AND n.object_api='StaffMember')`);
+ for(const {id} of rows)await db.transaction(client=>correctOwnerRole(client,id));
+ return rows.length;
 }

@@ -7,13 +7,23 @@ const notify=()=>listeners.forEach(fn=>fn(selected));
 export const selectedNumpad=()=>selected;
 export function selectNumpad(id){if(selected!==id){selected=id;notify();}}
 export function onNumpadSelection(fn){listeners.add(fn);return ()=>listeners.delete(fn);}
+// A keypad the person cannot reach (another tab, or behind an open popup such as "Till locked")
+// never takes keys, also not when it was tapped before the popup opened.
+const reachable=new Map();
+export function registerNumpad(id,isLive){reachable.set(id,isLive);return ()=>reachable.delete(id);}
+const canTake=id=>!reachable.has(id)||reachable.get(id)();
+/** Behind a popup box that is open over the page (SmartRuntime.jsx, layerPopup). */
+export function behindPopup(root){
+ const open=[...document.querySelectorAll(".layer-popup-popup")].filter(popup=>popup.getClientRects().length);
+ return open.length>0&&!open.some(popup=>popup.contains(root));
+}
 // "Keyboard without tap" numpads, in the order they appeared. With no numpad tapped, the first
 // one still on screen takes the keys (a tapped numpad always wins).
 const always=new Map();
 export function registerAlwaysNumpad(id,isLive){always.set(id,isLive);return ()=>always.delete(id);}
 /** Should numpad `id` take this key press? */
 export function takesKeys(id){
- if(selected!==null)return selected===id;
+ if(selected!==null&&canTake(selected))return selected===id;
  for(const [other,isLive] of always)if(isLive())return other===id;
  return false;
 }

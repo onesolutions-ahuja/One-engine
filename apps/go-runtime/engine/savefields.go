@@ -888,10 +888,15 @@ func (core *engineCore) clearStaffPIN(ctx context.Context, session Session, staf
 	if err != nil || len(rows) == 0 || core.till == nil {
 		return err
 	}
-	return core.till.tellPIN(ctx, core.querierFor(ctx), session, staffID, "", rowString(rows[0], "pin_hash"))
+	return core.till.tellPIN(ctx, core.querierFor(ctx), session, staffID, "", rowString(rows[0], "pin_hash"), false)
 }
 
 func (core *engineCore) setStaffPIN(ctx context.Context, session Session, staffID, pin string) error {
+	return core.keepStaffPIN(ctx, session, staffID, pin, false)
+}
+
+// own: changed by the person, with the PIN they had.
+func (core *engineCore) keepStaffPIN(ctx context.Context, session Session, staffID, pin string, own bool) error {
 	if !pinPattern.MatchString(pin) {
 		return uiInvalid("PIN must contain 4 to 8 digits")
 	}
@@ -914,15 +919,38 @@ INSERT INTO md_staff_pins (tenant_id, staff_member_id, pin_hash, failures, locke
 ON CONFLICT (tenant_id, staff_member_id) DO UPDATE SET pin_hash = EXCLUDED.pin_hash, failures = 0, locked_until = NULL`,
 		session.tenantID, staffID, hash)
 	if err == nil && core.till != nil {
-		err = core.till.tellPIN(ctx, core.querierFor(ctx), session, staffID, hash, before)
+		err = core.till.tellPIN(ctx, core.querierFor(ctx), session, staffID, hash, before, own)
 	}
 	return err
 }
 
-// guardStaffPIN: one's own PIN and a first one are anybody's; another's is
-// changed by an Admin of the till, or whoever may Manage Users.
+// guardStaffPIN: a PIN is set, changed and reset by an Admin of the till or a
+// platform user who may Manage Users; the shop's first Admin makes their own.
+// One at a time in a company: of two people making that first PIN at once, one
+// is first. One's own PIN is changed with CHANGEPIN.
 func (core *engineCore) guardStaffPIN(ctx context.Context, session Session, staffID string) error {
+	if !core.postgres() {
+		return nil
+	}
+	if _, err := core.querierFor(ctx).exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, session.tenantID+":staff-pins"); err != nil {
+		return err
+	}
 	return core.requireStaffChange(ctx, session, "pin", staffID, "")
+}
+
+// needStaffPIN: a new person at work needs a PIN by the end of the action that
+// adds them (the PIN may be its next step).
+func (core *engineCore) needStaffPIN(ctx context.Context, session Session, staffID string) error {
+	return beforeCommit(core.querierFor(ctx), func(ctx context.Context, tx querier) error {
+		rows, err := tx.query(ctx, `
+SELECT 1 AS found FROM md_records r WHERE r.tenant_id = $1 AND r.id = $2 AND NOT r.is_deleted
+  AND COALESCE(md_record_field($1, r.id, 'Active'), 'true') <> 'false'
+  AND NOT EXISTS (SELECT 1 FROM md_staff_pins p WHERE p.tenant_id = $1 AND p.staff_member_id = r.id)`, session.tenantID, staffID)
+		if err == nil && len(rows) > 0 {
+			err = uiInvalid("New staff need a PIN: enter one (4 to 8 digits), or save them as not active")
+		}
+		return err
+	})
 }
 
 // --- pictures inside rich text ---

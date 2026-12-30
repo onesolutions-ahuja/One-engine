@@ -159,6 +159,9 @@ type tillNews struct {
 	Record string `json:"record,omitempty"`
 	// Worker: the staff member who changed the PIN.
 	Worker string `json:"worker,omitempty"`
+	// Own: they changed their own, with the PIN they had. App: an app's sign-in.
+	Own bool   `json:"own,omitempty"`
+	App string `json:"app,omitempty"`
 }
 
 var tillHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)

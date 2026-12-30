@@ -94,6 +94,15 @@ export class SqlPersistence {
     if(active)return active.query<T>(sql,[...params]);
     return timeSqlTrip(this.pool.query<T>(sql, [...params]));
   }
+  /** Checks the open transaction makes just before it commits (one per key): what must be true at the
+   * end of a whole action, not after its first step. A refusal undoes the action. */
+  private readonly atCommit=new WeakMap<PoolClient,Map<string,(client:PoolClient)=>Promise<void>>>();
+  beforeCommit(key:string,check:(client:PoolClient)=>Promise<void>):void{
+    const active=this.activeTransaction.getStore();
+    if(!active)throw new Error('beforeCommit needs an open transaction');
+    const checks=this.atCommit.get(active)??new Map<string,(client:PoolClient)=>Promise<void>>();
+    checks.set(key,check);this.atCommit.set(active,checks);
+  }
   inTransaction():boolean{return Boolean(this.activeTransaction.getStore());}
   async transaction<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
     const active=this.activeTransaction.getStore();
@@ -135,6 +144,7 @@ export class SqlPersistence {
       if(context)await setSqlAuditContext(client,context);
       return await this.activeTransaction.run(client,async()=>{
         const value=await run(client);
+        for(const check of this.atCommit.get(client)?.values()??[])await check(client);
         await client.query('COMMIT');
         return value;
       });
@@ -146,6 +156,7 @@ export class SqlPersistence {
     }finally{
       (client as unknown as {query:unknown}).query=query;
       client.removeListener('error',onLost);
+      this.atCommit.delete(client);
       // A lost connection is destroyed, never handed to the next request.
       client.release(lost);
     }

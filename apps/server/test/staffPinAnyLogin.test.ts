@@ -40,9 +40,11 @@ test('a staff PIN works under any login of the shop (PostgreSQL)',{skip:!url,tim
    for(const name of ['StaffMember','Product'])await activateNativeObject(db,tenants[slug].tenant_id,name);
   }
   const tenant=String(tenants.shop.tenant_id);
-  const app=(await db.query<{id:string}>("INSERT INTO md_apps(api_name,label,enabled,tenant_owner_id) VALUES('shopapp','Shop',true,$1) RETURNING id",[tenant])).rows[0]!.id;
-  await db.query('INSERT INTO md_app_entitlements(tenant_id,app_id,active) VALUES($1,$2,true)',[tenant,app]);
-  await db.query('INSERT INTO md_app_installations(tenant_id,app_id) VALUES($1,$2)',[tenant,app]);
+  const app=(await db.query<{id:string}>("INSERT INTO md_apps(api_name,label,enabled,tenant_owner_id) VALUES('shopapp','Shop',true,NULL) RETURNING id")).rows[0]!.id;
+  for(const company of [tenant,tenants.other.tenant_id]){
+   await db.query('INSERT INTO md_app_entitlements(tenant_id,app_id,active) VALUES($1,$2,true)',[company,app]);
+   await db.query('INSERT INTO md_app_installations(tenant_id,app_id) VALUES($1,$2)',[company,app]);
+  }
   const user=async(email:string,rules:Array<[string,string]>,company=tenant)=>{
    const id=(await db.query<{id:string}>('INSERT INTO md_users(tenant_id,email,password_hash,display_name) VALUES($1,$2,$3,$2) RETURNING id',[company,email,await auth.hashPassword(password)])).rows[0]!.id;
    const set=(await db.query<{id:string}>('INSERT INTO md_permission_sets(tenant_id,api_name) VALUES($1,$2) RETURNING id',[company,'U_'+email.split('@')[0]])).rows[0]!.id;
@@ -167,9 +169,16 @@ test('a staff PIN works under any login of the shop (PostgreSQL)',{skip:!url,tim
    refused(await update(plainB,cat,{Pin:'9999'}),'a manager');
    refused(await update(plainB,adam,{Pin:'9999'}),'a manager, the Admin');
    refused(await update(plainB,max,{Role:'Admin',PermissionSet:null}),'a manager, for himself');
-   ok(await update(plainB,max,{Pin:'2323'}));
+   refused(await update(plainB,max,{Pin:'2323'}),'a manager, his own PIN');
+   refused(await update(plainB,max,{PinSet:false}),'or its reset');
+   const maxSet=await setId('TillManager');
+   await db.query("INSERT INTO md_permission_rules(tenant_id,permission_set_id,resource,action,effect) VALUES($1,$2,'SystemPermission:ManageUsers','read','allow')",[tenant,maxSet]);
+   refused(await update(plainB,max,{Pin:'2323'}),'also when his set may manage users');
+   await db.query("DELETE FROM md_permission_rules WHERE tenant_id=$1 AND permission_set_id=$2 AND resource='SystemPermission:ManageUsers'",[tenant,maxSet]);
+   assert.equal((await pin(plainB,max,'2222')).status,200,'the PIN is the old one');
    // Till Admin: any staff's PIN, under whichever login.
    ok(await pin(plainB,adam,'3333'));
+   ok(await update(plainB,adam,{Pin:'3535'}));ok(await update(plainB,adam,{Pin:'3333'}));
    ok(await update(plainB,cat,{Pin:'1414'}));ok(await update(plainB,bea,{Pin:'4545'}));
    assert.deepEqual([await status(plainB,cat),await verify(plainB,bea,'4545')],['ok',true]);
    // B's Admin is not a way into A's user.
@@ -181,7 +190,7 @@ test('a staff PIN works under any login of the shop (PostgreSQL)',{skip:!url,tim
    refused(await update(plainB,boss,{User:a}),'or himself');
    refused(await update(plainB,cat,{Role:'Admin'}),"or gives A's staff everything");
    refused(await http(plainB,'POST','/records/StaffMember',{Name:'Me',Active:true,User:a,Role:'Admin'}),'or makes one');
-   ok(await http(plainB,'POST','/records/StaffMember',{Name:'New',Active:true,User:b,Role:'Cashier'}));
+   ok(await http(plainB,'POST','/records/StaffMember',{Name:'New',Active:true,User:b,Role:'Cashier',Pin:'4747'}));
    assert.equal((await pin(plainB,adam,'9999')).status,401);
    // A developer or OneEngine user: no till, just the right to manage users.
    const developer=String((await login('shop@example.test')).body.access_token);
@@ -189,15 +198,81 @@ test('a staff PIN works under any login of the shop (PostgreSQL)',{skip:!url,tim
    ok(await update(developer,adam,{Pin:'3333'}));
   });
 
-  await t.test('first PIN: one\'s own at the till; an Admin\'s only under their own user',async()=>{
-   const plainB=String((await login('b@shop.test')).body.access_token);
-   const fresh=await staff('Fresh',{User:a,Role:'Cashier'}),owner=await staff('Owner',{User:a,Role:'Admin'});
-   assert.equal(await status(plainB,fresh),'nopin');
-   ok(await update(plainB,fresh,{Pin:'6161'}));ok(await pin(plainB,fresh,'6161'));
-   refused(await update(plainB,fresh.replace(fresh,max),{Pin:'6161'}),'a second one is a change');
-   refused(await update(String((await login('b@shop.test')).body.access_token),owner,{Pin:'6262'}),"the Owner's first PIN under another login");
-   ok(await update(String((await login('a@shop.test')).body.access_token),owner,{Pin:'6262'}));
-   assert.equal((await pin(plainB,owner,'6262')).status,200);
+  const cookieOf=(answer:{cookies:string[]},name:string)=>answer.cookies.find(item=>item.startsWith(name+'='))!.split(';')[0]!;
+  const onApp=async(email:string,slug='shop')=>String(ok(await http('','POST','/auth/app/session',{app:'shopapp'},{cookie:cookieOf(await login(email,slug),'md_refresh')})).body.access_token);
+  const change=async(token:string,old:string,next:string,what?:string)=>(await http(token,'POST','/action-formulas/change-pin',{old,pin:next,what})).body.value;
+
+  await t.test('CHANGEPIN: one\'s own PIN, with the PIN one has',async()=>{
+   const till=await onApp('b@shop.test');
+   assert.equal(await change(till,'1414','1515'),'nostaff');
+   ok(await pin(till,cat,'1414'));
+   assert.deepEqual([await change(till,'1414','12'),await change(till,'1414','x','Message')],['badpin','The new PIN must have 4 to 8 digits']);
+   assert.deepEqual([await change(till,'0000','1515'),await status(till,cat,'TriesLeft')],['wrong',4]);
+   assert.equal(await change(till,'0000','1515','Message'),'Wrong PIN. 3 tries left');
+   assert.equal(await change(till,'1414','1515','Message'),'PIN changed');
+   assert.deepEqual([await verify(onB,cat,'1414'),await verify(onB,cat,'1515'),await verify(onB,max,'2222')],[false,true,true]);
+   for(let i=0;i<5;i++)await change(till,'0000','1616');
+   assert.deepEqual([await change(till,'1515','1616'),(await pin(onB,cat,'1515')).status],['locked',423],'the same lock as a sign-in');
+   refused(await update(till,cat,{Pin:'1616'}),'not on the record');
+   ok(await update(String((await login('shop@example.test')).body.access_token),cat,{Pin:'1414'}));
+   // A published page's step answers the same.
+   const {withAuditContext}=await import('../src/system-support/audit-context.js');
+   const steps=serverSteps(new RecordEngine(db,new RbacEngine(db)),{tenant_id:tenant,user_id:a} as never);
+   await withAuditContext({staffMember:cat},async()=>assert.deepEqual([await steps.changePin!('9999','1717'),await steps.changePin!('1414','1717'),await steps.changePin!('1717','1414')],['wrong','ok','ok']));
+  });
+
+  await t.test('a first PIN is an Admin\'s or a platform user\'s to set, not the till\'s',async()=>{
+   const developer=String((await login('shop@example.test')).body.access_token);
+   const engine=new RecordEngine(db,new RbacEngine(db));
+   const [fresh,owner]=(await engine.importRecords(tenant,a,'StaffMember',[{Name:'Fresh',User:a,Role:'Cashier',Active:true},{Name:'Owner',User:a,Role:'Admin',Active:true}])).ids as [string,string];
+   // The till under the login that may do everything, with nobody at work on it.
+   const till=await onApp('a@shop.test');
+   for(const id of [fresh,owner]){
+    assert.deepEqual([await status(till,id),await status(till,id,'Message'),await status(till,id,'CanSetPin')],['nopin','No PIN yet. Ask your admin to set it',false]);
+    refused(await update(till,id,{Pin:'6161'}),'nobody at work');
+   }
+   refused(await http(till,'POST','/records/StaffMember',{Name:'Me',Active:true,User:a,Role:'Admin',Pin:'6161'}),'nor a new Admin');
+   ok(await pin(till,max,'2222'));
+   refused(await update(till,fresh,{Pin:'6161'}),'a manager');
+   ok(await pin(till,adam,'3333'));
+   assert.equal(await status(till,fresh,'CanSetPin'),true);
+   ok(await update(till,fresh,{Pin:'6161'}));assert.equal((await pin(till,fresh,'6161')).status,200);
+   refused(await update(till,owner,{Pin:'6262'}),'a cashier at work');
+   ok(await update(developer,owner,{Pin:'6262'}));assert.equal((await pin(till,owner,'6262')).status,200);
+  });
+
+  await t.test('new staff need a PIN by the end of the action',async()=>{
+   ok(await pin(onA,adam,'3333'));
+   const bare={Name:'Bare',User:a,Role:'Cashier',Active:true};
+   const alone=await http(onA,'POST','/records/StaffMember',bare);
+   assert.deepEqual([alone.status,/^New staff need a PIN/.test(alone.body.error)],[400,true],JSON.stringify(alone));
+   const batch=(values:Any)=>http(onA,'POST','/records-transaction',{writes:[{op:'create',object:'StaffMember',values:bare},{op:'update',object:'StaffMember',id:{$ref:0},values}]});
+   assert.equal((await batch({Name:'Bare 2'})).status,400);
+   assert.equal(Number((await db.query<Any>("SELECT count(*) AS n FROM md_records r WHERE tenant_id=$1 AND object_api='StaffMember' AND md_record_field($1,r.id,'Name') LIKE 'Bare%'",[tenant])).rows[0]!.n),0,'nothing is kept');
+   const made=ok(await batch({Pin:'8181'}));
+   assert.equal((await pin(onA,String(made.body.ids[0]),'8181')).status,200);
+   ok(await pin(onA,adam,'3333'));
+   ok(await http(onA,'POST','/records/StaffMember',{...bare,Active:false}));
+  });
+
+  await t.test('a new shop: its Admin makes the first PIN at the till, once',async()=>{
+   const other=String(tenants.other.tenant_id),{seedOwnerStaff}=await import('../src/app-seeders/owner-staff.js');
+   await db.query("DELETE FROM md_records WHERE tenant_id=$1 AND object_api='StaffMember'",[other]);
+   assert.equal(await db.transaction(client=>seedOwnerStaff(client,other,x)),'seeded');
+   const owner=(await db.query<{id:string}>("SELECT id FROM md_records WHERE tenant_id=$1 AND object_api='StaffMember'",[other])).rows[0]!.id;
+   const second=((await new RecordEngine(db,new RbacEngine(db)).importRecords(other,x,'StaffMember',[{Name:'Two',User:x,Role:'Admin',Active:true},{Name:'Cash',User:x,Role:'Cashier',Active:true}])).ids);
+   await user('low@other.test',[['App:shopapp','read'],['StaffMember','*'],['StaffMember.Pin','edit'],['StaffMember.PinSet','edit'],['StaffMember.Name','read']],other);
+   const low=await onApp('low@other.test','other'),one=await onApp('x@other.test','other'),two=await onApp('x@other.test','other');
+   assert.deepEqual([await status(low,owner,'CanSetPin'),await status(one,second[1]!,'CanSetPin'),await status(one,owner,'CanSetPin')],[false,false,true]);
+   refused(await update(low,owner,{Pin:'1212'}),'a login that may not manage users');
+   refused(await update(one,second[1]!,{Pin:'1212'}),'a cashier first');
+   // Two at once: one is first, the other is told to ask.
+   const both=await Promise.all([update(one,owner,{Pin:'1212'}),update(two,second[0]!,{Pin:'3434'})]);
+   assert.deepEqual(both.map(item=>item.status<300).sort(),[false,true],JSON.stringify(both));
+   assert.equal((await db.query('SELECT 1 FROM md_staff_pins WHERE tenant_id=$1',[other])).rowCount,1);
+   assert.deepEqual([await status(one,owner,'CanSetPin'),await status(two,second[0]!,'CanSetPin')],[false,false]);
+   const [first,code]=both[0]!.status<300?[owner,'1212']:[second[0]!,'3434'];
+   ok(await pin(one,first,code));ok(await update(one,second[1]!,{Pin:'5656'}));
   });
 
   await t.test('keys and consents are not for a PIN; a two-step user is not opened by one',async()=>{

@@ -109,8 +109,10 @@ export const FORMULA_DICTIONARY:Readonly<Record<string,FormulaEntry>>=Object.fre
   js:a=>'$.connected('+a[0]+')'},
  VERIFYPIN:{kind:'page',min:1,max:2,serverOnly:true,help:'VERIFYPIN([UserId,] Pin): checked on the server',
   js:(a,m)=>(m.async?'(await ':'(')+'$.verifyPin('+a.join(', ')+'))'},
- PINSTATUS:{kind:'page',min:1,max:2,serverOnly:true,help:'PINSTATUS(StaffMemberId [, "Message" | "TriesLeft" | "LockedMinutes"]): why a PIN does not work: ok, wrong, locked, nopin, norole, noparent or inactive',
+ PINSTATUS:{kind:'page',min:1,max:2,serverOnly:true,help:'PINSTATUS(StaffMemberId [, "Message" | "TriesLeft" | "LockedMinutes" | "CanSetPin"]): why a PIN does not work: ok, wrong, locked, nopin, norole, noparent or inactive',
   js:(a,m)=>(m.async?'(await ':'(')+'$.pinStatus('+a.join(', ')+'))'},
+ CHANGEPIN:{kind:'page',min:2,max:3,serverOnly:true,help:'CHANGEPIN(OldPin, NewPin [, "Message"]): the staff member signed in changes their own PIN; answers ok, wrong, locked, badpin, nopin or nostaff',
+  js:(a,m)=>(m.async?'(await ':'(')+'$.changePin('+a.join(', ')+'))'},
 
  /* ---------- Action steps: one button function + one server function ---------- */
  ACTIONS:action(1,64,'ACTIONS(step, step, ...): run steps in order'),

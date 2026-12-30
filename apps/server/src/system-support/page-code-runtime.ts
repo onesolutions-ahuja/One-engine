@@ -188,7 +188,8 @@ export class ServerScope{
   private readonly verify:((pin:unknown,userId?:unknown)=>Promise<boolean>)|null,
   private readonly services:{db?:SqlPersistence;rbac?:RbacEngine;namedCredentials?:NamedCredentialService;
    guests?:Pick<GuestAccessService,'link'>;pdf?:(template:unknown,recordId:unknown)=>Promise<unknown>;
-   pinStatus?:(actor:Actor,person:unknown,what?:unknown)=>Promise<string|number>}={}){}
+   pinStatus?:(actor:Actor,person:unknown,what?:unknown)=>Promise<string|number|boolean>;
+   changePin?:(actor:Actor,old:unknown,pin:unknown,what?:unknown)=>Promise<string|number>}={}){}
  /** AS(x) results an earlier part of the action made (the steps after a WAIT start with them). */
  carriedValues:Record<string,unknown>={};
  /** Values the server keeps for this page (page-session-values.ts): read instead of the device's. */
@@ -393,6 +394,10 @@ export class ServerScope{
  async pinStatus(person:unknown,what?:unknown){
   if(!this.services.pinStatus)throw Error('PINSTATUS is unavailable');
   return this.services.pinStatus(this.actor,person,what);
+ }
+ async changePin(old:unknown,pin:unknown,what?:unknown){
+  if(!this.services.changePin)throw Error('CHANGEPIN is unavailable');
+  return this.services.changePin(this.actor,old,pin,what);
  }
  private async rows(object:string,criteria:ReadonlyArray<readonly [string,unknown]>,max:number):Promise<{rows:Row[];complete:boolean}>{
   const filters=criteriaFilters(criteria);
@@ -889,7 +894,8 @@ async function loadSets(scope:ServerScope,code:ServerPageCode,deps:Deps,actor:Ac
 }
 
 type Deps={db:Sql;records:Records;verifyPin?:(actor:Actor,pin:unknown,userId?:unknown)=>Promise<boolean>;
- pinStatus?:(actor:Actor,person:unknown,what?:unknown)=>Promise<string|number>;
+ pinStatus?:(actor:Actor,person:unknown,what?:unknown)=>Promise<string|number|boolean>;
+ changePin?:(actor:Actor,old:unknown,pin:unknown,what?:unknown)=>Promise<string|number>;
  rbac?:RbacEngine;namedCredentials?:NamedCredentialService;guests?:Pick<GuestAccessService,'link'>;
  /** Background runs (the steps after a WAIT): CREATEPDF is drawn on the server. */
  pdf?:(actor:Actor,template:unknown,recordId:unknown)=>Promise<unknown>};
@@ -907,7 +913,7 @@ async function scopeFor(deps:Deps,actor:Actor,request:PageCodeRequest,needs:{ide
   needs.connections?loadConnectionSnapshot(deps.db,actor.tenant_id):Promise.resolve(null)]);
  const scope=new ServerScope(deps.records,actor,request,identity,connections as ConnectionSnapshot|null,
   deps.verifyPin?(pin,userId)=>deps.verifyPin!(actor,pin,userId):null,
-  {db:deps.db as SqlPersistence,rbac:deps.rbac,namedCredentials:deps.namedCredentials,guests:deps.guests,pinStatus:deps.pinStatus,
+  {db:deps.db as SqlPersistence,rbac:deps.rbac,namedCredentials:deps.namedCredentials,guests:deps.guests,pinStatus:deps.pinStatus,changePin:deps.changePin,
    ...(deps.pdf?{pdf:(template:unknown,recordId:unknown)=>deps.pdf!(actor,template,recordId)}:{})});
  if(needs.permissions?.length){
   if(!deps.rbac)throw Error('Permissions are unavailable for this action');

@@ -30,6 +30,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1751,8 +1752,66 @@ func TestPostgresIntegration(t *testing.T) {
 		// An Admin of one user is no way into another.
 		permission(update(admin, pgBossID, map[string]Value{"Pin": "9999"}))
 		permission(update(admin, pgHelperID, map[string]Value{"User": pgManager}))
-		if err := update(helper, pgHelperID, map[string]Value{"Role": "Cashier", "User": pgCashier, "Pin": "1414"}); err != nil {
-			t.Fatalf("the same values and one's own PIN: %v", err)
+		if err := update(helper, pgHelperID, map[string]Value{"Role": "Cashier", "User": pgCashier}); err != nil {
+			t.Fatalf("the same values are no change: %v", err)
+		}
+		// One's own PIN: with the PIN one has (CHANGEPIN), never on the record.
+		permission(update(helper, pgHelperID, map[string]Value{"Pin": "1414"}))
+		permission(update(helper, pgHelperID, map[string]Value{"PinSet": false}))
+		change := func(as Session, old, next string) string {
+			t.Helper()
+			state, err := fixture.server.core.changeOwnPIN(ctx, as, old, next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return state.reason
+		}
+		if got := []string{change(session, "1313", "1414"), change(helper, "1313", "12"), change(helper, "0000", "1414"), change(helper, "1313", "1414")}; !slices.Equal(got, []string{"nostaff", "badpin", "wrong", "ok"}) {
+			t.Fatalf("CHANGEPIN %v", got)
+		}
+		refused(signIn(pgHelperID, "1313"), "Wrong PIN")
+		if err := signIn(pgHelperID, "1414"); err != nil {
+			t.Fatal(err)
+		}
+		for range 5 {
+			_ = change(helper, "0000", "1515")
+		}
+		if got := change(helper, "1414", "1515"); got != "locked" {
+			t.Fatalf("five wrong tries lock CHANGEPIN too: %s", got)
+		}
+		// A first PIN, also after a reset, is an Admin's to set.
+		if err := update(admin, pgHelperID, map[string]Value{"PinSet": false}); err != nil {
+			t.Fatalf("an Admin resets: %v", err)
+		}
+		if state := status(session, pgHelperID); state.message() != "No PIN yet. Ask your admin to set it" {
+			t.Fatalf("status %+v", state)
+		}
+		permission(update(helper, pgHelperID, map[string]Value{"Pin": "1414"}))
+		permission(update(session, pgHelperID, map[string]Value{"Pin": "1414"}))
+		if err := update(admin, pgHelperID, map[string]Value{"Pin": "1414"}); err != nil {
+			t.Fatalf("an Admin sets a first PIN: %v", err)
+		}
+		if err := update(admin, pgStaffID, map[string]Value{"Pin": "4321"}); err != nil {
+			t.Fatalf("an Admin's own PIN: %v", err)
+		}
+		// New staff need a PIN by the end of the action that adds them.
+		person := map[string]Value{"Name": "Nell", "User": pgCashier, "Role": "Cashier", "Active": true}
+		_, err := services.Records.Create(ctx, admin, "StaffMember", person)
+		refused(err, "New staff need a PIN")
+		err = services.Transactions.InTransaction(ctx, admin, TransactionOptions{}, func(tx Services) error {
+			made, err := tx.Records.Create(ctx, admin, "StaffMember", person)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Records.Update(ctx, admin, "StaffMember", toText(made["Id"]), map[string]Value{"Pin": "1616"}, UpdateOptions{})
+			return err
+		})
+		if err != nil {
+			t.Fatalf("the PIN in the action's next step: %v", err)
+		}
+		person["Active"] = false
+		if _, err := services.Records.Create(ctx, admin, "StaffMember", person); err != nil {
+			t.Fatalf("not active, no PIN: %v", err)
 		}
 		if err := update(admin, pgHelperID, map[string]Value{"Active": false}); err != nil {
 			t.Fatal(err)
@@ -1761,6 +1820,32 @@ func TestPostgresIntegration(t *testing.T) {
 		if state := status(session, pgHelperID); state.reason != "inactive" {
 			t.Fatalf("status %+v", state)
 		}
+
+		// A new shop: nobody has a PIN. Its Admin makes the first one at the till, on a login that may
+		// manage users; of two at once, one is first.
+		fixture.exec(`DELETE FROM md_staff_pins WHERE tenant_id=$1`, pgTenant1)
+		permission(update(session, pgStaffID, map[string]Value{"Pin": "4321"}))
+		fixture.exec(`INSERT INTO md_permission_sets (tenant_id,api_name) VALUES ($1,'FirstPin')`, pgTenant1)
+		fixture.exec(`INSERT INTO md_permission_rules (tenant_id,permission_set_id,resource,action,effect)
+			SELECT $1,id,'SystemPermission:ManageUsers','read','allow' FROM md_permission_sets WHERE tenant_id=$1 AND api_name='FirstPin'`, pgTenant1)
+		fixture.exec(`INSERT INTO md_permission_assignments (tenant_id,user_id,permission_set_id)
+			SELECT $1,$2,id FROM md_permission_sets WHERE tenant_id=$1 AND api_name='FirstPin'`, pgTenant1, pgCashier)
+		fixture.server.core.forgetDecisions()
+		permission(update(session, pgNoRoleID, map[string]Value{"Pin": "4321"}))
+		answers := make(chan error, 2)
+		for _, id := range []string{pgStaffID, pgBossID} {
+			go func() { answers <- update(session, id, map[string]Value{"Pin": "4321"}) }()
+		}
+		first, second := <-answers, <-answers
+		if first != nil {
+			first, second = second, first
+		}
+		if first != nil {
+			t.Fatalf("nobody could make the first PIN: %v / %v", first, second)
+		}
+		permission(second)
+		fixture.exec(`DELETE FROM md_permission_assignments WHERE tenant_id=$1 AND permission_set_id IN (SELECT id FROM md_permission_sets WHERE tenant_id=$1 AND api_name='FirstPin')`, pgTenant1)
+		fixture.server.core.forgetDecisions()
 	})
 
 	t.Run("wait-createpdf", func(t *testing.T) {

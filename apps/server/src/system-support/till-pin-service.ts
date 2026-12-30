@@ -1,12 +1,13 @@
 import {randomBytes,scrypt as scryptCallback,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
 import type {PoolClient} from 'pg';
+import {auditContext} from './audit-context.js';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 const scrypt=promisify(scryptCallback);
 const validPin=(pin:unknown):pin is string=>typeof pin==='string'&&/^[0-9]{4,8}$/.test(pin);
 
-/** Why a PIN does not (or does) work: PINSTATUS(id) and the answer of SIGNIN. */
-export type PinStatus={reason:'ok'|'wrong'|'locked'|'nopin'|'inactive'|'noparent'|'norole'|'';triesLeft?:number;lockedMinutes?:number};
+/** Why a PIN does not (or does) work: PINSTATUS(id), CHANGEPIN(old, new) and the answer of SIGNIN. */
+export type PinStatus={reason:'ok'|'wrong'|'locked'|'nopin'|'inactive'|'noparent'|'norole'|'nostaff'|'badpin'|'';triesLeft?:number;lockedMinutes?:number};
 type PinRow={name:string;status:string|null;has_pin:boolean;failures:number|null;locked_seconds:number|null};
 /** The words a till shows. Go says the same (pinstatus.go). */
 export function pinMessage(status:PinStatus):string{
@@ -14,7 +15,8 @@ export function pinMessage(status:PinStatus):string{
  const forWord:Record<PinStatus['reason'],string>={ok:'','':'',
   wrong:'Wrong PIN. '+count(status.triesLeft??0,'try').replace('trys','tries')+' left',
   locked:'Locked for '+count(status.lockedMinutes??0,'minute')+'. An admin can set a new PIN to unlock it',
-  nopin:'No PIN yet',inactive:'This person is not active',
+  nopin:'No PIN yet. Ask your admin to set it',nostaff:'Sign in with your PIN first',
+  badpin:'The new PIN must have 4 to 8 digits',inactive:'This person is not active',
   noparent:'This person has no user to work under. Ask an admin to choose one',
   norole:'This person has no role. Ask an admin to choose one'};
  return forWord[status.reason];
@@ -26,8 +28,30 @@ export function pinStatusValue(status:PinStatus,what:unknown):string|number{
   case 'message':return pinMessage(status);
   case 'triesleft':return status.triesLeft??0;
   case 'lockedminutes':return status.lockedMinutes??0;
-  default:throw Error('PINSTATUS answers "Reason", "Message", "TriesLeft" or "LockedMinutes"');
+  default:throw Error('PINSTATUS answers "Reason", "Message", "TriesLeft" or "LockedMinutes" (PINSTATUS also "CanSetPin")');
  }
+}
+
+type PinAsker={tenant_id:string;user_id:string};
+const personId=/^[0-9a-f-]{36}$/i;
+/** PINSTATUS for one asker: blank for a guest's screen and for people of other companies. */
+export async function askPinStatus(db:Pick<SqlPersistence,'query'|'transaction'>,
+ records:{maySetStaffPin(tenantId:string,userId:string,id:string):Promise<boolean>},actor:PinAsker,person:unknown,what?:unknown)
+ :Promise<string|number|boolean>{
+ const id=String(person??'').trim();
+ const known=personId.test(id)&&!await isGuestSession(db,actor.tenant_id,auditContext()?.sessionFamily);
+ const service=new StaffPinService(db);
+ if(String(what??'').trim().toLowerCase()==='cansetpin')return known&&Boolean(await service.person(actor.tenant_id,id))
+  &&records.maySetStaffPin(actor.tenant_id,actor.user_id,id);
+ return pinStatusValue(known?await service.status(actor.tenant_id,id):{reason:''},what);
+}
+/** CHANGEPIN(OldPin, NewPin [, what]): the staff member at work changes their own PIN, nobody else's. */
+export async function changeOwnPin(db:Pick<SqlPersistence,'query'|'transaction'>,actor:PinAsker,old:unknown,next:unknown,what?:unknown)
+ :Promise<string|number>{
+ pinStatusValue({reason:''},what); // a wrong third value is said before anything is changed
+ const staff=auditContext()?.staffMember;
+ const status=staff?await new StaffPinService(db).change(actor.tenant_id,staff,old,next,actor.user_id):{reason:'nostaff' as const};
+ return status.reason==='ok'&&String(what??'').trim().toLowerCase()==='message'?'PIN changed':pinStatusValue(status,what);
 }
 
 /** A guest's screen (a QR link): asked of the server's own list, not of what the browser says. */
@@ -81,6 +105,19 @@ export class StaffPinService {
   const person=await this.person(tenantId,staffId);
   if(!person)return 'unknown';
   return person.status==='ok'?this.verify(tenantId,staffId,pin,actorUserId):person.status;
+ }
+ /** The person's own change: the PIN they have, checked and counted like any try, then the new one. */
+ async change(tenantId:string,staffId:string,old:unknown,next:unknown,actorUserId:string):Promise<PinStatus>{
+  const now=await this.status(tenantId,staffId);
+  if(!['ok','wrong'].includes(now.reason))return now;
+  if(!validPin(next))return {...now,reason:'badpin'};
+  return this.db.transaction(async client=>{
+   if(await this.verify(tenantId,staffId,old,actorUserId)!=='ok')return this.status(tenantId,staffId);
+   await this.set(tenantId,staffId,next,client);
+   await client.query(`INSERT INTO md_security_events(tenant_id,actor_user_id,action,details) VALUES($1,$2,'StaffPinChanged',$3::jsonb)`,
+    [tenantId,actorUserId,JSON.stringify({staffMemberId:staffId})]);
+   return {reason:'ok',triesLeft:5,lockedMinutes:0};
+  });
  }
  /** Reset: the old PIN no longer works; the person makes a new one at their next sign-in. */
  async clear(tenantId:string,staffId:string,client:Pick<PoolClient,'query'>|Pick<SqlPersistence,'query'>=this.db){

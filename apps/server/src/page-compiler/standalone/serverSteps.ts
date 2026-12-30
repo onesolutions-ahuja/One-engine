@@ -52,7 +52,7 @@
  */
 import type {RecordEngine} from '../../system-files/record-engine.js';
 import type {SqlPersistence} from '../../system-files/sql-persistence.js';
-import {TillPinService,StaffPinService,isGuestSession,pinStatusValue} from '../../system-support/till-pin-service.js';
+import {TillPinService,StaffPinService,isGuestSession,askPinStatus,changeOwnPin} from '../../system-support/till-pin-service.js';
 import {auditContext} from '../../system-support/audit-context.js';
 
 export type ServerStepActor={tenant_id:string;user_id:string};
@@ -101,6 +101,12 @@ export function serverSteps(records:RecordEngine,actor:ServerStepActor):ServerSt
   if(!await new StaffPinService(database()).person(actor.tenant_id,id))throw Error('That user is not part of this company');
   return {id,staff:true};
  };
+ const own=(client:Parameters<Parameters<SqlPersistence['transactionIsolated']>[0]>[0])=>
+  ({
+   query:(sql:string,params:readonly unknown[]=[])=>client.query(sql,params as never[]),
+   // The service runs its own savepoint: on this connection it IS the transaction.
+   transaction:(run:(c:unknown)=>Promise<unknown>)=>run(client),
+  } as unknown as SqlPersistence);
  return {
   /**
    * VERIFYPIN([user,] pin): TRUE when the PIN matches that person's stored hash.
@@ -115,21 +121,13 @@ export function serverSteps(records:RecordEngine,actor:ServerStepActor):ServerSt
     ?{id:actor.user_id}
     :await memberOf(user);
    if(who.staff&&await isGuestSession(database(),actor.tenant_id,auditContext()?.sessionFamily))return false;
-   const own=(client:Parameters<Parameters<SqlPersistence['transactionIsolated']>[0]>[0])=>
-    ({
-     query:(sql:string,params:readonly unknown[]=[])=>client.query(sql,params as never[]),
-     // The service runs its own savepoint: on this connection it IS the transaction.
-     transaction:(run:(c:unknown)=>Promise<unknown>)=>run(client),
-    } as unknown as SqlPersistence);
    return database().transactionIsolated(async client=>who.staff
     ?await new StaffPinService(own(client)).check(actor.tenant_id,who.id,pin,actor.user_id)==='ok'
     :new TillPinService(own(client)).verify(actor.tenant_id,who.id,pin,actor.user_id));
   },
   /** PINSTATUS(person [, what]): blank for a guest's screen and for people of other companies. */
-  async pinStatus(person,what){
-   const id=String(person??'').trim();
-   const known=uuid.test(id)&&!await isGuestSession(database(),actor.tenant_id,auditContext()?.sessionFamily);
-   return pinStatusValue(known?await new StaffPinService(database()).status(actor.tenant_id,id):{reason:''},what);
-  },
+  pinStatus:(person,what)=>askPinStatus(database(),records,actor,person,what),
+  /** CHANGEPIN(old, new [, what]): on its own connection, so a wrong try counts whatever happens next. */
+  changePin:(old,pin,what)=>database().transactionIsolated(client=>changeOwnPin(own(client),actor,old,pin,what)),
  };
 }

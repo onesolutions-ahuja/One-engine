@@ -97,8 +97,13 @@ func (service *recordService) Create(ctx context.Context, session Session, objec
 	err := service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
 		record, err := (&recordService{core: txCore}).createInternal(ctx, session, object, values)
 		created = record
+		if err == nil && object == staffMember && txCore.postgres() {
+			err = txCore.needStaffPIN(ctx, session, toText(record["Id"]))
+		}
 		if err == nil && pin != "" {
-			err = txCore.setStaffPIN(ctx, session, toText(record["Id"]), pin)
+			if err = txCore.guardStaffPIN(ctx, session, toText(record["Id"])); err == nil {
+				err = txCore.setStaffPIN(ctx, session, toText(record["Id"]), pin)
+			}
 		}
 		if err == nil {
 			noteWrittenRecord(ctx, object, toText(record["Id"]), "create")

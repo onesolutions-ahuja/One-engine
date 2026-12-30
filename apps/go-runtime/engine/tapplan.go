@@ -406,7 +406,7 @@ func (scope *tapScope) known(node *exprNode) *exprNode {
 	case "call":
 		switch node.Name {
 		case "COUNTIFS", "SUMIFS", "AVERAGEIFS", "MINIFS", "MAXIFS", "TABLE", "COLLECTION",
-			"VERIFYPIN", "PINSTATUS", "CONNECTED", "RANDBETWEEN", "FLOW", "NOW", "TIMENOW":
+			"VERIFYPIN", "PINSTATUS", "CHANGEPIN", "CONNECTED", "RANDBETWEEN", "FLOW", "NOW", "TIMENOW":
 			return nil
 		}
 		copied := *node

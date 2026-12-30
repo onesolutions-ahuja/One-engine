@@ -86,6 +86,8 @@ export const PLAIN_SCOPES:Readonly<Record<string,PlainScope>>=Object.freeze({
   +'pageValue, runOnPage, deviceCommand, runFlow, waitFor',where:'data.ts'},
  verifyPin:{plain:'data.ts verifyPin(pin, user): the PIN is checked on the server',
   where:'data.ts'},
+ changePin:{plain:'data.ts changePin(old, new, what): the staff member at work changes their own PIN',
+  where:'data.ts'},
  pinStatus:{plain:'data.ts pinStatus(person, what): why a PIN does not work, asked of the server',
   where:'data.ts'},
  connected:{plain:'data.ts isConnected(name), from the connections read at sign-in',

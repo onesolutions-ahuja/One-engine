@@ -7,7 +7,7 @@ import {registerRevolutCheckoutRoutes} from './revolut-checkout-service.js';
 import {FlowRecordQuery} from '../system-files/flow-record-query.js';
 import {registerMcpRoutes} from './mcp-routes.js';
 import {registerAccessKeyRoutes,isAccessKey,personalAccessKeyActor} from './access-key-routes.js';
-import {TillPinService,StaffPinService,isGuestSession,pinMessage,pinStatusValue} from './till-pin-service.js';
+import {TillPinService,StaffPinService,isGuestSession,pinMessage,askPinStatus,changeOwnPin} from './till-pin-service.js';
 import {TillDeviceService,TILL_DEVICE_EXPIRED} from './till-device-service.js';
 import {ScreenPairingService,SCREEN_GONE,UserActionError} from './screen-pairing-service.js';
 import {duplicateMultiPageTabId} from './multipage-tab-ids.js';
@@ -483,7 +483,7 @@ export function createSystemServer(db:SqlPersistence) {
       const authStarted=performance.now();
       req.actor=await auth.authenticate(token,{ip:req.ip,path,method:req.method});
       setAuditActor(req.actor.tenant_id,req.actor.user_id);
-      setAuditSession((req.actor as {family_id?:string}).family_id??'');
+      setAuditSession((req.actor as {family_id?:string}).family_id??'',Boolean((req.actor as {app_api?:string|null}).app_api));
       setAuditStaff(req.actor.tenant_id,req.actor.user_id,(req.actor as {staff_permission_set?:string|null}).staff_permission_set,(req.actor as {staff_id?:string|null}).staff_id);
       // Keys and app consents outlive the PIN and carry the user's full rights: email sign-in only.
       if((req.actor as {staff_id?:string|null}).staff_id&&req.method==='POST'&&(path==='/api/me/access-keys'||path==='/api/oauth/consent')){
@@ -848,11 +848,8 @@ export function createSystemServer(db:SqlPersistence) {
   registerCloudPrntPublicRoutes(app,db);
   // Compiled page scripts: the script fetch carries a one-time ticket instead of a bearer token.
   const pageScriptDeps={db,rbac,records,pages,definitions,namedCredentials,scripts:new PageScriptService(),screens,guests,
-    pinStatus:async(actor:{tenant_id:string;user_id:string;family_id?:string},person:unknown,what?:unknown)=>{
-      const known=typeof person==='string'&&/^[0-9a-f-]{36}$/i.test(person)
-        &&!await isGuestSession(db,actor.tenant_id,actor.family_id??auditContext()?.sessionFamily);
-      return pinStatusValue(known?await new StaffPinService(db).status(actor.tenant_id,person):{reason:''},what);
-    },
+    pinStatus:(actor:{tenant_id:string;user_id:string},person:unknown,what?:unknown)=>askPinStatus(db,records,actor,person,what),
+    changePin:(actor:{tenant_id:string;user_id:string},old:unknown,next:unknown,what?:unknown)=>changeOwnPin(db,actor,old,next,what),
     verifyPin:async(actor:{tenant_id:string;user_id:string;family_id?:string},pin:unknown,userId?:unknown)=>{
       const id=typeof userId==='string'&&/^[0-9a-f-]{36}$/i.test(userId)?userId:actor.user_id;
       // VERIFYPIN(StaffMemberId, PIN): a Staff Member of this shop, whichever login is on the device
@@ -2543,6 +2540,12 @@ export function createSystemServer(db:SqlPersistence) {
     res.setHeader('Cache-Control','private, no-store');
     res.json({value:await pageScriptDeps.pinStatus(req.actor!,userId,what)});
   }));
+  // CHANGEPIN(OldPin, NewPin): the staff member at work, with the PIN they have.
+  app.post('/api/action-formulas/change-pin',route(async(req,res)=>{
+    const {old,pin,what}=req.body??{};
+    res.setHeader('Cache-Control','private, no-store');
+    res.json({value:await pageScriptDeps.changePin(req.actor!,old,pin,what)});
+  }));
   // GUESTLINK(App, RecordId, AS(x)) of an exported page code: the same link Une's own page
   // runtime makes for the record's guest (App Manager > Guest access). Security manage.
   app.post('/api/action-formulas/guest-link',route(async(req,res)=>{
@@ -3806,7 +3809,7 @@ export function createSystemServer(db:SqlPersistence) {
       ||err.message.startsWith('Field definition changed after migration')
       ||err.message.startsWith('Field type is used by'))
       res.status(409).json({error:err.message});
-    else if(/^(Field datatype|Field datatype conversion|Existing value|Numeric value|Only ISO|Migration to Rich Text|Required field migration|Roll-Up Summary|SUM roll-ups|MIN\/MAX roll-ups|Invalid roll-up|Formula |Invalid formula|Unsupported formula|PIN must|Invalid user id)/.test(err.message))
+    else if(/^(Field datatype|Field datatype conversion|Existing value|Numeric value|Only ISO|Migration to Rich Text|Required field migration|Roll-Up Summary|SUM roll-ups|MIN\/MAX roll-ups|Invalid roll-up|Formula |Invalid formula|Unsupported formula|PIN must|New staff need a PIN|Invalid user id)/.test(err.message))
       res.status(400).json({error:err.message});
     else if(err.message==='Page already exists'||err.message==='Page API name already exists (archived)'||err.message==='Field already exists'||err.message==='Object already exists'||err.message==='Page layout revision conflict'||err.message==='Page layout draft revision conflict'||err.message==='Page revision conflict'||err.message==='Record has changed since it was loaded')res.status(409).json({error:err.message});
     else if(err.message==='API Name already exists'||err.message==='API Name already exists for this language')res.status(409).json({error:err.message});

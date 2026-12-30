@@ -6,6 +6,7 @@ import type {ObjectDefinitionService} from '../system-files/object-definition.js
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import type {ExternalIdUpsert} from '../system-files/external-id-upsert.js';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
+import {asStaffImport} from './audit-context.js';
 import {resolveImportLookupValue} from '../relationship-engine/LookupResolver.js';
 import {readLoaderWorkbook,writeLoaderWorkbook,type LoaderTable} from './metadata-loader-xlsx.js';
 
@@ -237,7 +238,7 @@ export function registerDataLoaderRecordRoutes(app:Express,db:SqlPersistence,rec
    throw Error('Validate the exact workbook and confirm execution');
   const data=await prepare(actor,objectApi,bytes,externalField);
   const object=await meta(actor,objectApi);
-  for(const i of data.rows){
+  await asStaffImport(async()=>{for(const i of data.rows){
    if(i.status!=='Valid')continue;
    try{
     const values=i.action==='Delete'?{}:await typedValues(i.cells,object.fields,data.table.columns,false,data.resolveReference);
@@ -257,7 +258,7 @@ export function registerDataLoaderRecordRoutes(app:Express,db:SqlPersistence,rec
     }else i.result=await records.create(actor.tenant_id,actor.user_id,objectApi,values);
     i.status='Success';i.message='Executed';
    }catch(e){i.status='Error';i.message=e instanceof Error?e.message:String(e);}
-  }
+  }});
   res.set('Cache-Control','private, no-store');
   res.json({summary:summary(data.rows),rows:data.rows,report:report(data.table,data.rows)});
  }));

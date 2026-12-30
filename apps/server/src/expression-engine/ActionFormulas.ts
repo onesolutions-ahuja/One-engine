@@ -34,7 +34,7 @@ function recordCriteria(args:readonly Expression[],label:string):Map<string,Expr
 /** Record aggregates resolved through the Record API (RBAC and field security apply). */
 export const recordAggregateFunctions:ReadonlySet<string>=new Set(['COUNTIFS','SUMIFS','AVERAGEIFS','MINIFS','MAXIFS']);
 /** Functions that need a server round-trip before the synchronous evaluator runs. */
-export const serverFormulaFunctions:ReadonlySet<string>=new Set([...recordAggregateFunctions,'VERIFYPIN','PINSTATUS']);
+export const serverFormulaFunctions:ReadonlySet<string>=new Set([...recordAggregateFunctions,'VERIFYPIN','PINSTATUS','CHANGEPIN']);
 /** True when an expression uses a server-resolved function (aggregates, VERIFYPIN). */
 export function usesRecordCount(node:Expression|undefined):boolean{
  if(!node)return false;

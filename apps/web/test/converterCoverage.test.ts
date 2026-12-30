@@ -82,7 +82,7 @@ const VALUE_CASES:Record<string,Array<[string,unknown]>>={
  ADDMONTHS:[['=ADDMONTHS("2026-01-31", 1)','2026-02-28']],GEOLOCATION:[['=GEOLOCATION(1, 2)',{latitude:1,longitude:2}]],
  DISTANCE:[['=ROUND(DISTANCE(GEOLOCATION(0, 0), GEOLOCATION(0, 1), "km"), 0)',111]],
  COLLECTION:[['=COLLECTION("Tabs", "a", @P.Name, "b")',{name:'Tabs',items:['a','b']}]],
- SUM:[['=SUM(COLLECTION("N", 1, 2))',3]],CONNECTED:[],VERIFYPIN:[],PINSTATUS:[]
+ SUM:[['=SUM(COLLECTION("N", 1, 2))',3]],CONNECTED:[],VERIFYPIN:[],PINSTATUS:[],CHANGEPIN:[]
 };
 const AGGREGATES=new Set(['COUNTIFS','SUMIFS','AVERAGEIFS','MINIFS','MAXIFS']);
 

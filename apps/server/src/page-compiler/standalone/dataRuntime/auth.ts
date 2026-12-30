@@ -394,9 +394,18 @@ export async function verifyPin(pin: unknown, user?: unknown): Promise<boolean> 
 }
 
 /** PINSTATUS(person [, what]): why a PIN does not work, asked of the server. */
-export async function pinStatus(person: unknown, what?: unknown): Promise<string | number> {
+export async function pinStatus(person: unknown, what?: unknown): Promise<string | number | boolean> {
   const answer = (await send('POST', '/action-formulas/pin-status', {
     userId: String(person ?? ''), ...(what === undefined ? {} : { what: String(what ?? '') }),
+  })) as { value?: unknown } | undefined;
+  const value = answer?.value;
+  return typeof value === 'number' || typeof value === 'boolean' ? value : String(value ?? '');
+}
+
+/** CHANGEPIN(old, new [, what]): the staff member at work changes their own PIN. */
+export async function changePin(old: unknown, pin: unknown, what?: unknown): Promise<string | number> {
+  const answer = (await send('POST', '/action-formulas/change-pin', {
+    old: String(old ?? ''), pin: String(pin ?? ''), ...(what === undefined ? {} : { what: String(what ?? '') }),
   })) as { value?: unknown } | undefined;
   return typeof answer?.value === 'number' ? answer.value : String(answer?.value ?? '');
 }

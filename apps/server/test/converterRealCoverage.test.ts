@@ -271,6 +271,9 @@ function dataStubSource(): string {
     'export const verifyPin = async (pin: unknown): Promise<boolean> => {',
     '  record("verifyPin " + String(pin)); return true;',
     '};',
+    'export const changePin = async (old: unknown, pin: unknown): Promise<string> => {',
+    '  record("changePin " + String(old) + " " + String(pin)); return "ok";',
+    '};',
     'export const pinStatus = async (person: unknown): Promise<string> => {',
     '  record("pinStatus " + String(person)); return "ok";',
     '};',
@@ -454,6 +457,7 @@ function pageBuilderScope(ops: Recorder, pageState: Values): Record<string, unkn
       ops('aggregate max ' + object + ' ' + field + ' ' + q(criteria)); return aggregate('MAXIFS', object, field, criteria);
     },
     verifyPin: async (pin: unknown) => { ops('verifyPin ' + text(pin)); return true; },
+    changePin: async (old: unknown, pin: unknown) => { ops('changePin ' + text(old) + ' ' + text(pin)); return 'ok'; },
     pinStatus: async (person: unknown) => { ops('pinStatus ' + text(person)); return 'ok'; },
     connected: (name: string) => FIXTURE.connected.includes(String(name))
   };
@@ -714,6 +718,7 @@ function serverDb(ops: string[]): Row {
       ops.push('update ' + object + ' ' + q(id) + ' ' + q(values)); return {Id: id};
     },
     verifyPin: async (pin: unknown) => { ops.push('verifyPin ' + text(pin)); return true; },
+    changePin: async (old: unknown, pin: unknown) => { ops.push('changePin ' + text(old) + ' ' + text(pin)); return 'ok'; },
     pinStatus: async (person: unknown) => { ops.push('pinStatus ' + text(person)); return 'ok'; },
     remove: async (object: string, id: unknown) => { ops.push('remove ' + object + ' ' + q(id)); },
     updateWhere: async (object: string, where: Row, values: Row) => {

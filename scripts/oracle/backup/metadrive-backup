@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# MetaDrive backups. Two boxes: the 50 GB disk ($DISK) and the 20 GB Oracle bucket ($BUCKET).
+#   stream   (service)  every database change is copied to the disk as it happens
+#   tick     every 5 minutes: apps, mail and settings to the disk; new changes to the bucket
+#   nightly  once a night: a new full database copy on both, then the one before it goes
+#   status   what is stored and how old it is
+# Restore: RESTORE.md, also on the disk. Never prints passwords or client data.
+set -Eeuo pipefail
+umask 077
+[[ -r /etc/metadrive/backup.conf ]] && . /etc/metadrive/backup.conf
+DISK="${DISK:-/mnt/metadrive-backups}"
+BUCKET="${BUCKET:-one-engine-backups}"
+REGION="${REGION:-uk-london-1}"
+GO_ROOT="${GO_ROOT:-/opt/metadrive/go-publish}"
+MAIL="${MAIL:-/home/ubuntu/metadrive-mail-install/infra/mail/docker-mailserver}"
+SETTINGS="${SETTINGS:-/etc/metadrive /etc/nginx /etc/letsencrypt /etc/systemd/system /usr/local/sbin}"
+BUCKET_MAX="${BUCKET_MAX:-19500000000}"
+DISK_CHECK="${DISK_CHECK:-1}"
+SLOT=metadrive_backup
+PGBIN="${PGBIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)}"
+WAL="$DISK/changes" BASE="$DISK/database" STATE="$DISK/state"
+log() { echo "$(date -u +%FT%TZ) $*"; }
+pg() { runuser -u postgres -- "$@"; }
+bucket() { HOME=/root "${OCI:-/usr/local/bin/oci}" os object "$@" --auth instance_principal --region "$REGION" --bucket-name "$BUCKET"; }
+put() { bucket put --file "$1" --name "$2" --force --no-multipart >/dev/null 2>&1 || bucket put --file "$1" --name "$2" --force >/dev/null; }
+ready() {
+  # Never fill the server's own disk because the backup disk is missing.
+  [[ "$DISK_CHECK" == 0 ]] || mountpoint -q "$DISK" || { echo "Backup disk is not mounted" >&2; exit 1; }
+  install -d -m 0711 "$DISK"
+  install -d -o postgres -g postgres -m 0700 "$WAL" "$BASE"
+  install -d -m 0700 "$STATE" "$DISK/files"
+}
+one() { exec 9>"${LOCKDIR:-/run/lock}/metadrive-backup-$1.lock"; flock -w "$2" 9 || { log "$1 is already running"; exit 0; }; }
+
+stream() {
+  ready
+  pg "$PGBIN/pg_receivewal" -D "$WAL" --slot "$SLOT" --create-slot --if-not-exists
+  exec runuser -u postgres -- "$PGBIN/pg_receivewal" -D "$WAL" --slot "$SLOT" --synchronous --no-password
+}
+
+files() {
+  local f="$DISK/files" s
+  [[ -d "$GO_ROOT" ]] && { rsync -aH --delete "$GO_ROOT/" "$f/go-apps/" || [[ $? == 24 ]]; }
+  [[ -d "$MAIL" ]] && { rsync -a --delete --exclude data/mail-logs "$MAIL/" "$f/mail/" || [[ $? == 24 ]]; }
+  mkdir -p "$f/settings"
+  for s in $SETTINGS; do [[ -e "$s" ]] && rsync -aR --delete "$s" "$f/settings/"; done
+  return 0
+}
+
+# The 20 GB box: running GO version of each app and the one before it.
+apps_to_bucket() {
+  local app rel live prev list key old
+  for app in "$GO_ROOT"/tenants/*/apps/*/; do
+    [[ -s "$app/current.json" ]] || continue
+    rel="${app#"$GO_ROOT"/}"; rel="${rel%/}"
+    live="$(python3 -I -c 'import json,sys;print(int(json.load(open(sys.argv[1]))["version"]))' "$app/current.json")" || continue
+    prev="$(ls "$app/versions" | grep -E '^[0-9]+$' | sort -n | awk -v v="$live" '$1<v' | tail -1)"
+    key="$live-${prev:-none}"
+    old="$STATE/app-$(tr / _ <<<"$rel")"
+    [[ -f "$old" && "$(cat "$old")" == "$key" ]] && continue
+    list=("$rel/current.json" "$rel/versions/$live"); [[ -n "$prev" ]] && list+=("$rel/versions/$prev")
+    # The screen files are the same in every app of a release: tar stores repeated ones once per app.
+    tar -C "$GO_ROOT" -czf "$STATE/up.tgz" "${list[@]}"
+    put "$STATE/up.tgz" "apps/$(tr / _ <<<"$rel").tgz"
+    rm -f "$STATE/up.tgz"; echo "$key" > "$old"
+    log "App copied to the 20 GB box: $rel $key"
+  done
+}
+
+server_to_bucket() {
+  tar -C "$DISK/files" -czf "$STATE/server.tgz" settings $( [[ -d "$DISK/files/mail" ]] && echo mail )
+  local sum; sum="$(tar -C "$DISK/files" -cf - settings $( [[ -d "$DISK/files/mail" ]] && echo mail ) | sha256sum | cut -c1-64)"
+  if [[ ! -f "$STATE/server.sum" || "$(cat "$STATE/server.sum")" != "$sum" || "${1:-}" == force ]]; then
+    put "$STATE/server.tgz" "server/server.tgz"; echo "$sum" > "$STATE/server.sum"
+  fi
+  rm -f "$STATE/server.tgz"
+}
+
+# New database changes since the last tick, as one file. The unfinished piece goes along each time.
+changes_to_bucket() {
+  local base mark new stamp part
+  base="$(cat "$STATE/bucket-base" 2>/dev/null)" || return 0
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"; mark="$STATE/changes-mark"
+  touch "$STATE/mark-new"
+  # ctime, not mtime: a finished piece is only renamed, after its last write.
+  local since=(); [[ -f "$mark" ]] && since=(-cnewer "$mark")
+  mapfile -t new < <(cd "$WAL" && find . -type f -regextype posix-extended -regex '\./([0-9A-F]{24}|[0-9A-F]{8}\.history)' "${since[@]}" | sort)
+  if ((${#new[@]})); then
+    tar -C "$WAL" -czf "$STATE/up.tgz" "${new[@]}"
+    put "$STATE/up.tgz" "database/$base/changes/$stamp.tgz"
+  fi
+  mv -f "$STATE/mark-new" "$mark"
+  part="$(cd "$WAL" && ls -- *.partial 2>/dev/null | tail -1)" || true
+  if [[ -n "$part" ]]; then
+    tar -C "$WAL" -czf "$STATE/up.tgz" "$part" 2>/dev/null || [[ $? == 1 ]]
+    put "$STATE/up.tgz" "database/$base/changes/latest-partial.tgz"
+  fi
+  rm -f "$STATE/up.tgz"
+}
+
+tick() {
+  one tick 200; ready; files
+  date -u +%s > "$STATE/disk-ok"
+  if [[ "${NO_BUCKET:-0}" == 1 ]]; then return 0; fi
+  changes_to_bucket; apps_to_bucket
+  [[ "$(date +%M)" < 05 || ! -f "$STATE/server.sum" ]] && server_to_bucket
+  date -u +%s > "$STATE/bucket-ok"
+}
+
+nightly() {
+  one nightly 60; ready
+  local name dir size old first f used
+  name="$(date -u +%Y%m%dT%H%M%SZ)"; dir="$BASE/$name"
+  find "$BASE" -maxdepth 1 -name '.new-*' -exec rm -rf {} +
+  pg "$PGBIN/pg_basebackup" -D "$BASE/.new-$name" -Ft -z -Xfetch -c fast --no-password
+  gzip -t "$BASE/.new-$name/base.tar.gz"; test -s "$BASE/.new-$name/backup_manifest"
+  mv "$BASE/.new-$name" "$dir"
+  log "Full database copy on the 50 GB disk: $(du -sh "$dir" | cut -f1)"
+  # Only now, with the new copy complete, the older ones go. Changes are kept from the kept copy on.
+  for old in "$BASE"/*/; do [[ "$old" == "$dir/" ]] || rm -rf -- "$old"; done
+  first="$(tar -xzOf "$dir/base.tar.gz" backup_label | sed -nE 's/^START WAL LOCATION: .*\(file ([0-9A-F]{24})\)$/\1/p')"
+  if [[ -n "$first" ]]; then
+    for f in "$WAL"/*; do
+      f="${f##*/}"; [[ "$f" =~ ^[0-9A-F]{24}(\.partial)?$ && "${f:8:16}" < "${first:8:16}" ]] || continue; rm -f -- "$WAL/$f"
+    done
+  fi
+  [[ "${NO_BUCKET:-0}" == 1 ]] && return 0
+  exec 8>"${LOCKDIR:-/run/lock}/metadrive-backup-tick.lock"; flock -w 1200 8
+  old="$(cat "$STATE/bucket-base" 2>/dev/null || true)"
+  size="$(du -sb "$dir" | cut -f1)"
+  used="$(bucket list --all --query 'sum(data[].size)' --raw-output 2>/dev/null || echo 0)"; [[ "$used" =~ ^[0-9]+$ ]] || used=0
+  # Both do not fit next to each other: the old one leaves first (the 50 GB disk has the full copy).
+  if [[ -n "$old" ]] && ((used + size > BUCKET_MAX)); then bucket bulk-delete --prefix "database/$old/" --force >/dev/null; old=''; fi
+  for f in "$dir"/*; do put "$f" "database/$name/full/${f##*/}"; done
+  echo "$name" > "$STATE/bucket-base"; rm -f "$STATE/changes-mark"
+  changes_to_bucket
+  # Everything that is not of the new copy goes, only after the new copy is up.
+  bucket list --all --prefix database/ --query 'data[].name' --raw-output | python3 -I -c '
+import json,sys
+print("\n".join(sorted({n.split("/")[1] for n in json.load(sys.stdin) if n.count("/")>1} - {sys.argv[1]})))' "$name" |
+    while IFS= read -r old; do if [[ -n "$old" ]]; then bucket bulk-delete --prefix "database/$old/" --force >/dev/null; fi; done
+  log "Full database copy in the 20 GB box"
+}
+
+status() {
+  local now f; now="$(date -u +%s)"
+  for f in disk bucket; do
+    if [[ -f "$STATE/$f-ok" ]]; then echo "$f: last good copy $(( (now - $(cat "$STATE/$f-ok")) / 60 )) minutes ago"; else echo "$f: NO COPY YET"; fi
+  done
+  echo "database copies on the disk:"; ls -1 "$BASE"
+  pg psql -Atc "select 'change stream: '||case when active then 'running, '||pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(),restart_lsn))||' behind' else 'STOPPED' end from pg_replication_slots where slot_name='$SLOT'"
+  [[ "$DISK_CHECK" == 0 ]] || df -h "$DISK" | tail -1
+}
+case "${1:-}" in stream|tick|nightly|status) "$1";; *) echo "Usage: metadrive-backup {stream|tick|nightly|status}" >&2; exit 2;; esac

@@ -47,6 +47,7 @@ import {showMirroredTabs} from '../PageRuntime/multiPageScreens';
 import {listenPageMessages,mirroredPageApplier,sendPageValue,runOnPage,PAGE_RUN_EVENT,type PageValueMessage} from '../PageRuntime/pageRemote';
 import {isLiveConnected,subscribeLiveChanges} from './liveChanges';
 import {startPermissionRefresh} from '../PageRuntime/permissionRefresh';
+import {createLinkedRecords,createLinkedValues,followLinked,linkedReads,type LinkedNews,type LinkedRecords} from './linkedRecords';
 import {connectPageLive,drawOwnTap,newTapLedger,waitingFor,type TapLedger} from './pageLiveWiring';
 import {startMirrorLiveRefresh,timedReadDue,followMirroredSale,openedWithScreenSession,sellsBySession,mirrorSources,setFollowingSale} from './mirrorLiveRefresh';
 import {loadDeviceTill,lostDeviceTill,subscribeDeviceTill,mirrorDeviceKey,openerMirrorKey,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
@@ -86,6 +87,8 @@ type Runtime={compiled:CompiledPage;byId:ReadonlyMap<string,CompiledComponent>;s
  code:PageCodeRuntime|null;
  /** This screen's own taps still waiting for their answers (drawn in order, never stepping back). */
  ownTaps:TapLedger;
+ /** Records saved here or anywhere: rows that show a value of one of them read it again. */
+ linked:LinkedRecords;
  searchRecords(sourceId:string,query:string):Promise<Record<string,unknown>[]>;
  /** A chart's totals per bar by the database, over all rows its list matches. */
  groups(sourceId:string,request:GroupsRequest):Promise<GroupsAnswer>;
@@ -128,6 +131,18 @@ function keepPointedAt(runtime:Runtime,target:string,rows:readonly Record<string
   if(id)held.set(id,row);
  }
  for(const id of held.keys()){if(held.size<=POINTED_AT_LIMIT)break;held.delete(id);}
+}
+/** Saved since: the copy held here is not shown for a new row. */
+function dropPointedAt(runtime:Runtime,news:LinkedNews):void{
+ const all=pointedAt.get(runtime);
+ if(!all)return;
+ if(!news.changes){all.clear();return;}
+ for(const target of [...all.keys()]){
+  if(news.calculated.has(target.toLowerCase())){all.delete(target);continue;}
+  for(const change of news.changes)if(change.object.toLowerCase()===target.toLowerCase()){
+   if(!change.ids)all.delete(target);else for(const id of change.ids)all.get(target)?.delete(id);
+  }
+ }
 }
 /** Names and pictures of the rows a list showed, by component and row: a tab opened again draws
  * them in its first paint (they are read again behind it). */
@@ -310,7 +325,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     if(!source)throw Error('This chart has no Object data source');
     return sourceLoader.groups(source,store.get(),request);
    },
-   pageSessionKey,recordId,ownTaps:newTapLedger(),
+   pageSessionKey,recordId,ownTaps:newTapLedger(),linked:createLinkedRecords(objects,pageSessionKey),
    heldRecord:(componentId:string,object:string,id:string)=>rowsHeldFor([componentId],object,[['Id',id]])?.[0],
    sessionId:()=>sessionId,
    subscribeSession(listener){sessionListeners.add(listener);return ()=>{sessionListeners.delete(listener);};},
@@ -497,8 +512,10 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     runtime.resetSession(session);
     return true;
    }:undefined},undefined,undefined,runtime.ownTaps,pageGate);
+  const stopHeld=runtime.linked.watch(news=>dropPointedAt(runtime,news)),stopLinked=runtime.linked.start();
   return ()=>{
    runtime.data.stop();window.clearTimeout(clock);
+   stopHeld();stopLinked();
    stopLive();
    stopBrand();stopPermissionRefresh();stopTill();
    unsubscribeShown.forEach(stop=>stop());
@@ -666,21 +683,26 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  const lastMentionValues=useRef<Map<string,unknown>>(null!);
  lastMentionValues.current??=mentionValuesOf(runtime,component.id);
  const [tappedShown,setTappedShown]=useState(0);
+ // Read when the rows change, and again when a record they point at is saved (linkedRecords.ts).
+ const linkedValues=useMemo(()=>createLinkedValues({objects:runtime.objects,gate,values:lastMentionValues.current,limit:POINTED_AT_LIMIT,
+  getRecord:async(target,id)=>{
+   const result=await runtime.request<{record:Record<string,unknown>}>(
+    '/records/'+encodeURIComponent(target)+'/'+encodeURIComponent(id));
+   return result.record?.Id===id?result.record:undefined;
+  },
+  getRecords:async(target,ids,fresh)=>{
+   const rows=(await loadFlowScreenRecordPage(target,{limit:100,filters:[{field:'Id',operator:'in',value:[...ids]}],...(fresh?{forceRefresh:true}:{})})).records;
+   keepPointedAt(runtime,target,rows as Record<string,unknown>[]);
+   return rows;
+  },
+  recent:runtime.linked.recent,draw:setRowMentions,
+  failed:error=>{reportPageError('Row mentions did not load',error);setRowMentions(null);}}),[runtime,gate]);
+ useEffect(()=>linkedValues.start(runtime.linked.watch),[runtime,linkedValues]);
  useEffect(()=>{
   let active=true;
   if(!objectApiName||!source.records.length||
     !referencedMentionPaths(properties,runtime.objects,objectApiName).some(path=>path.steps.length))
    return()=>{active=false};
-  const getRecord=async(target:string,id:string)=>{
-   const result=await runtime.request<{record:Record<string,unknown>}>(
-    '/records/'+encodeURIComponent(target)+'/'+encodeURIComponent(id));
-   return result.record?.Id===id?result.record:undefined;
-  };
-  const getRecords=async(target:string,ids:readonly string[])=>{
-   const rows=(await loadFlowScreenRecordPage(target,{limit:100,filters:[{field:'Id',operator:'in',value:[...ids]}]})).records;
-   keepPointedAt(runtime,target,rows as Record<string,unknown>[]);
-   return rows;
-  };
   // Rows new on screen (a line just tapped, a tab opened again, another category) whose records
   // this page already holds: names and pictures show with them, not after the read below.
   const unknown=source.records.filter(row=>!lastMentionValues.current.has(String(row.Id)));
@@ -707,20 +729,11 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
      if(any)setTappedShown(count=>count+1);
     }).catch(()=>undefined);
   }
-  void Promise.all(Array.from({length:Math.ceil(source.records.length/100)},(_,i)=>
-   resolveCollectionMentionRows(runtime.objects,objectApiName,source.records.slice(i*100,(i+1)*100),
-    properties,getRecord,getRecords))).then(parts=>{
-    if(!active)return;
-    const rows=parts.flat();
-    const values=lastMentionValues.current;
-    if(values.size>POINTED_AT_LIMIT)values.clear();
-    for(const row of rows)values.set(String(row.Id??''),(row as {__mentionValues?:unknown}).__mentionValues);
-    setRowMentions({key:rowMentionKey,rows});
-   }).catch(error=>{reportPageError('Row mentions did not load',error);if(active)setRowMentions(null)});
-  return()=>{active=false};
+  const leave=linkedValues.show({key:rowMentionKey,root:objectApiName,rows:source.records,properties});
+  return()=>{active=false;leave();};
   // source.records is read through the key: rows changing only their own fields reuse the values.
   // eslint-disable-next-line react-hooks/exhaustive-deps
- },[rowMentionKey,runtime,properties,objectApiName]);
+ },[rowMentionKey,runtime,properties,objectApiName,linkedValues]);
  const displayRows=useMemo(()=>{
   const known=lastMentionValues.current;
   // Related values by row Id (one Map, not a search of every row for every row).
@@ -739,8 +752,21 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  // @Object.Field mentions: same authorised loader; it reads only when a record id is bound.
  const mentionRoot=runtime.compiled.targetObject||objectApiName;
  const boundRecordId=runtime.recordId||explicitMentionRecordId(properties);
+ const [linkedVersion,setLinkedVersion]=useState(0);
  const mentionContext=useRelationshipMentionContext(runtime.objects,mentionRoot,boundRecordId,
-  properties,runtime.request,source.version,(object,id)=>runtime.heldRecord(component.id,object,id));
+  properties,runtime.request,source.version+linkedVersion,(object,id)=>runtime.heldRecord(component.id,object,id));
+ // The record itself or one it points at was saved: read again behind what is shown.
+ const boundReads=useMemo(()=>boundRecordId?linkedReads(referencedMentionPaths(properties,runtime.objects,mentionRoot),mentionRoot):new Map<string,boolean>(),
+  [boundRecordId,properties,runtime.objects,mentionRoot]);
+ const boundNow=useRef({reads:boundReads,records:mentionContext.records,id:boundRecordId});
+ boundNow.current={reads:boundReads,records:mentionContext.records,id:boundRecordId};
+ useEffect(()=>followLinked({gate,reads:()=>boundNow.current.reads,
+  pointsAt:id=>{
+   const {records,id:own}=boundNow.current,shown=Object.values(records);
+   // Not read yet: it may be any.
+   return id===own||!shown.length||shown.some(record=>record?.Id===id);
+  },
+  read:()=>{setLinkedVersion(count=>count+1);return Promise.resolve(true);}}).start(runtime.linked.watch),[runtime,gate]);
  const resolved=useMemo(()=>{
   const bound=bindPageStateProperties(resolveMentionProperties(properties,mentionContext.records,mentionContext.fields,
    runtime.objects,mentionRoot),state);
@@ -1105,7 +1131,11 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
       void drawOwnTap({apiName:runtime.compiled.apiName,pageSessionKey:runtime.pageSessionKey,
        dataSources:runtime.compiled.dataSources,data:runtime.data},
        update,runtime.ownTaps,listObjects);
-      if(!update.optimistic)runtime.broadcastSaved({objectApiNames:[...new Set(update.changes.map(change=>change.objectApiName))]});
+      if(!update.optimistic){
+       const savedIds:Record<string,string[]>={};
+       for(const change of update.changes)(savedIds[change.objectApiName]??=[]).push(String(change.record.Id));
+       runtime.broadcastSaved({objectApiNames:Object.keys(savedIds),savedIds});
+      }
       // A page set this device up as a Till (a Named Device edit): @ThisPage.Till reads it now.
       if(!update.optimistic&&update.changes.some(change=>change.objectApiName==='NamedDevice'))
        void loadDeviceTill(runtime.request,true);

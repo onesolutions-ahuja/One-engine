@@ -47,11 +47,16 @@ export function useRelationshipMentionContext(
   propertiesRef.current = properties;
   const heldRef = useRef(held);
   heldRef.current = held;
+  const shownFor = useRef<readonly unknown[]>([]);
   useEffect(() => {
     let active = true;
     const properties = propertiesRef.current;
+    // The same record read again (it was saved): its values stay on screen until the new ones are here.
+    const about = [objects, root, recordId, propertiesKey, apiRequest];
+    const again = about.every((item, at) => item === shownFor.current[at]);
+    shownFor.current = about;
     // Functional reset keeps the same object when already empty, so no extra render.
-    setContext(previous => isEmptyMentionContext(previous) ? previous : EMPTY_MENTION_CONTEXT);
+    if (!again) setContext(previous => isEmptyMentionContext(previous) ? previous : EMPTY_MENTION_CONTEXT);
     if (!root || !recordId || recordId.length > 256 || !objects.some(object => object.apiName === root)) {
       return () => { active = false; };
     }
@@ -67,7 +72,11 @@ export function useRelationshipMentionContext(
     void getRecord(root, recordId)
       .then(record => loadMentionContext(objects, root, record, properties, getRecord))
       .then(value => { answered = true; if (active) setContext(value); })
-      .catch(() => { answered = true; if (active) setContext(EMPTY_MENTION_CONTEXT); });
+      .catch(error => {
+        answered = true;
+        // Read again without an answer (no network): what is shown stays. Deleted or not allowed: it goes.
+        if (active && (!again || [403, 404, 410].includes(Number((error as { status?: unknown })?.status)))) setContext(EMPTY_MENTION_CONTEXT);
+      });
     return () => { active = false; };
   }, [objects, root, recordId, propertiesKey, apiRequest, revision]);
   return context;

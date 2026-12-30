@@ -13,6 +13,8 @@ export type PageMutationDetail={
  objectApiNames?:readonly string[];
  /** Authorized saved fields only, never the untrusted submitted write body. */
  recordChanges?:readonly SavedRecordMutation[];
+ /** Which records were written, by Object, when `recordChanges` does not say. */
+ savedIds?:Readonly<Record<string,readonly string[]>>;
  /** Show-first prediction batch: rows are provisional until the real save. */
  optimistic?:string;
  /** Saved elsewhere (a live change): lists re-read from the server, never from the short read cache. */

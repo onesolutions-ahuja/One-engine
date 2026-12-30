@@ -862,7 +862,8 @@ export class RecordEngine {
   private async requireStaffChange(tenantId:string,userId:string,kind:'pin'|'rights',target:string|null,newUser:string|null,client?:PoolClient){
     const answer=(await (client??this.db).query<{answer:string}>('SELECT md_staff_change($1,$2::uuid,$3::uuid,$4::uuid,$5,$6) AS answer',
       [tenantId,userId,auditContext()?.staffMember??null,target,kind,newUser])).rows[0]?.answer;
-    if(answer==='no')throw new Error('You cannot change your own permission set (Permission denied)');
+    if(answer==='no')throw new Error(kind==='pin'?'Only an Admin can change a PIN (Permission denied)'
+      :'You cannot change your own permission set (Permission denied)');
     if(answer!=='yes')await this.rbac.require(tenantId,userId,'SystemPermission:ManageUsers','read');
   }
   /** Who a Staff Member works for and what they may do is a permission change: nobody widens their

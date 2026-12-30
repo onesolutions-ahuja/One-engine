@@ -97,8 +97,8 @@ test('a staff permission set narrows the sign-in everywhere (PostgreSQL)',{skip:
   refused(await http('POST','/records/StaffMember',{Name:'Me again',User:user,Active:true,Pin:'4444'}),'a new person');
   const refund=(await list('CustomPermission')).find(row=>row.Name==='Till_Refund')!;
   refused(await http('POST','/records/PermissionSetCustomPermission',{PermissionSet:cashierSet,CustomPermission:refund.Id}),'roles');
-  // Their own PIN, and the first PIN of someone who has none, are fine.
-  ok(await update('StaffMember',cashier,{Pin:'2323'}));
+  // Their own PIN is an Admin's to change too; the first PIN of someone who has none is fine.
+  refused(await update('StaffMember',cashier,{Pin:'2323'}),'their own PIN');
   ok(await update('StaffMember',newcomer,{Pin:'5555'}));
   refused(await update('StaffMember',supervisor,{PinSet:false}),"a reset of somebody else's PIN");
 
@@ -109,7 +109,7 @@ test('a staff permission set narrows the sign-in everywhere (PostgreSQL)',{skip:
   await db.query("DELETE FROM md_permission_rules WHERE tenant_id=$1 AND permission_set_id=$2 AND effect='deny'",[tenant,set]);
   assert.deepEqual(await has('Till_Refund'),[true]);
   // Switched off while working: not the sign-in's full rights.
-  await signIn(owner,'1111');ok(await update('StaffMember',supervisor,{Active:false}));
+  await signIn(owner,'1111');ok(await update('StaffMember',cashier,{Pin:'2323'}));ok(await update('StaffMember',supervisor,{Active:false}));
   await db.query('UPDATE md_session_staff SET staff_member_id=$2 WHERE tenant_id=$1',[tenant,supervisor]);
   assert.deepEqual(await has('Till_Refund','Till_Hold'),[false,false]);
   await signIn(owner,'1111');
@@ -119,6 +119,8 @@ test('a staff permission set narrows the sign-in everywhere (PostgreSQL)',{skip:
   const tries=async(id:string,pin:string)=>(await http('POST','/me/staff-signin',{userId:id,secret:pin})).status;
   ok(await update('StaffMember',cashier,{Name:'Cashier',PinSet:true}));
   assert.equal(await tries(cashier,'2323'),200,'an ordinary save keeps the PIN');
+  refused(await update('StaffMember',cashier,{PinSet:false}),'a reset of their own PIN');
+  await signIn(owner,'1111');
   ok(await update('StaffMember',cashier,{PinSet:false}));
   assert.deepEqual([await tries(cashier,'2323'),(await pinned(cashier)).PinSet],[401,false]);
   ok(await update('StaffMember',cashier,{Pin:'8080'}));

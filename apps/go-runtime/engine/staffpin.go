@@ -18,12 +18,13 @@ import (
 
 type staffPerson struct {
 	name, parent, permissionSet, status string
+	admin                               bool
 }
 
 // staffPerson is one Staff Member of the session's company, or nil.
 func (core *engineCore) staffPerson(ctx context.Context, session Session, staffID string) (*staffPerson, error) {
 	rows, err := core.querierFor(ctx).query(ctx, `
-SELECT name, parent::text AS parent, permission_set::text AS permission_set, status FROM md_staff_signin($1, $2::uuid)`,
+SELECT name, parent::text AS parent, permission_set::text AS permission_set, is_admin, status FROM md_staff_signin($1, $2::uuid)`,
 		session.tenantID, staffID)
 	if functionMissing(err) {
 		return core.staffPersonBefore(ctx, session, staffID)
@@ -32,7 +33,7 @@ SELECT name, parent::text AS parent, permission_set::text AS permission_set, sta
 		return nil, err
 	}
 	return &staffPerson{name: rowString(rows[0], "name"), parent: rowString(rows[0], "parent"),
-		permissionSet: rowString(rows[0], "permission_set"), status: rowString(rows[0], "status")}, nil
+		permissionSet: rowString(rows[0], "permission_set"), status: rowString(rows[0], "status"), admin: rowBool(rows[0], "is_admin")}, nil
 }
 
 // functionMissing: this program is newer than its database (a till updated
@@ -119,9 +120,29 @@ func (core *engineCore) requireStaffChange(ctx context.Context, session Session,
 	case "yes":
 		return nil
 	case "no":
+		if kind == "pin" {
+			return onlyAdminChangesPIN()
+		}
 		return &Error{Code: CodePermissionDenied, Message: "You cannot change your own permission set (Permission denied)"}
 	}
 	return core.services.Permissions.Require(ctx, session, "SystemPermission:ManageUsers", PermissionRead)
+}
+
+func onlyAdminChangesPIN() error {
+	return &Error{Code: CodePermissionDenied, Message: "Only an Admin can change a PIN (Permission denied)"}
+}
+
+// guardUserPIN: a user's own PIN is not for the staff who work on their
+// sign-in, unless they are an Admin.
+func (core *engineCore) guardUserPIN(ctx context.Context, session Session) error {
+	if session.staffID == "" {
+		return nil
+	}
+	staff, err := core.staffPerson(ctx, session, session.staffID)
+	if err == nil && (staff == nil || staff.status != "ok" || !staff.admin) {
+		err = onlyAdminChangesPIN()
+	}
+	return err
 }
 
 // guardStaffRights: who a Staff Member works for and what they may do is a

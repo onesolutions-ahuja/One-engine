@@ -919,8 +919,8 @@ ON CONFLICT (tenant_id, staff_member_id) DO UPDATE SET pin_hash = EXCLUDED.pin_h
 	return err
 }
 
-// guardStaffPIN: one's own PIN and a first one are anybody's; another's is
-// changed by an Admin of the till, or whoever may Manage Users.
+// guardStaffPIN: a first PIN is anybody's to make; one that exists, also one's
+// own, is changed by an Admin of the till or a platform user who may Manage Users.
 func (core *engineCore) guardStaffPIN(ctx context.Context, session Session, staffID string) error {
 	return core.requireStaffChange(ctx, session, "pin", staffID, "")
 }

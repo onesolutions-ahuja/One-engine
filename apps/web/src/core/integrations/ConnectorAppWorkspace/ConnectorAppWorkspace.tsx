@@ -12,6 +12,8 @@ export type ConnectorApp = {
   AppKey__c: string;
   /** The listing of a published app: its TS or its GO version. */
   Edition__c?: 'TS' | 'GO';
+  /** Made in this company: it is never uninstalled here. */
+  Own__c?: boolean;
   Description__c?: string;
   Category__c?: string;
   AppType__c?: 'Application' | 'ConnectorApp';

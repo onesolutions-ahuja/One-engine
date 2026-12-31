@@ -164,7 +164,7 @@ export default function AppExchange(props: Props) {
   };
 
   const uninstallFromCard = (app: ConnectorApp) => {
-    if (busy || !props.canInstall || !app.Installed__c) return;
+    if (busy || !props.canInstall || !app.Installed__c || app.Own__c) return;
     // Asked in the page's own box: a browser that blocks pop-up questions would do nothing at all.
     setError(''); setDone(null); setSelected(cardKey(app)); setConfirming(cardKey(app));
   };
@@ -240,11 +240,11 @@ export default function AppExchange(props: Props) {
                   <button type="button" className="btn btn-small btn-brand" aria-label={'Details for '+app.Name} disabled={busy} onClick={() => setSelected(cardKey(app))}>
                     {app.PackageVersion__c && app.PackageVersion__c > (app.InstalledPackageVersion__c ?? 0)
                       ? 'Update available' : 'Details'} <ArrowRight size={13}/></button>
-                  <button className="btn btn-small btn-danger" disabled={busy || !props.canInstall}
+                  {!app.Own__c && <button className="btn btn-small btn-danger" disabled={busy || !props.canInstall}
                     aria-label={'Uninstall ' + app.Name} title={!props.canInstall ? 'App installation permission required' : undefined}
                     onClick={() => uninstallFromCard(app)}>
                     Uninstall
-                  </button>
+                  </button>}
                 </div>
               : <button type="button" className="btn btn-brand btn-small" aria-label={'Details for '+app.Name} onClick={() => setSelected(cardKey(app))}>Details <Download size={13}/></button>}
           </div>
@@ -316,9 +316,9 @@ export default function AppExchange(props: Props) {
                   onClick={() => void action(details,'uninstall')}>Yes, uninstall</button></>
             : details.Installed__c
             ? <>
-                <button type="button" className="btn btn-danger" disabled={busy || !props.canInstall}
+                {!details.Own__c && <button type="button" className="btn btn-danger" disabled={busy || !props.canInstall}
                   title={!props.canInstall ? 'App installation permission required' : undefined}
-                  onClick={() => uninstallFromCard(details)}>Uninstall</button>
+                  onClick={() => uninstallFromCard(details)}>Uninstall</button>}
                 {details.PackageVersion__c && details.PackageVersion__c > (details.InstalledPackageVersion__c ?? 0) &&
                   <button className="btn btn-brand" disabled={busy || blocked || !props.canInstall || details.LicenceStatus__c !== 'ACTIVE'}
                     onClick={() => void action(details,'install')}>{busy ? 'Updating…' : 'Update package'}</button>}

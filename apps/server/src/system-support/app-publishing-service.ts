@@ -21,6 +21,7 @@ import {editedTemplates,appContents,goAppVersion,storeCopyEdited,writeStoreVersi
 import {publishAppVersion} from './app-version-service.js';
 import {editionInstalled,otherEdition,type StoreEdition} from './store-editions.js';
 import {findGoApp,goPublishRoot} from './go-publish-folder.js';
+import {UserActionError} from './screen-pairing-service.js';
 import {dropStandalone} from '../page-compiler/standalone/standaloneStore.js';
 import {detectAppPrerequisites,parsePrerequisites,connectorInstallNeeded,
  type AppPrerequisite,type ConnectorPrerequisite} from './app-prerequisites.js';
@@ -319,7 +320,9 @@ export class AppPublishingService{
    WHERE COALESCE(m.api_name,a.api_name)=$2 AND a.enabled=true AND a.tenant_owner_id IS NULL`,[tenant,appApi,edition]);
   const found=rows[0];
   if(!found&&edition==='GO')throw new Error('App is not in AppExchange as a GO app');
-  if(found&&(found.own||found.listed===false))throw new Error('App is not in AppExchange any more');
+  // Its own app: the company that built it already has the pages. Installing switches the app on again.
+  if(found?.own)return undefined;
+  if(found?.listed===false)throw new Error('App is not in AppExchange any more');
   if(!found?.metadata_package)return undefined;
   const required=parseRequiredObjects(found.required_fields);
   const {digest:_digest,...body}=found.metadata_package;
@@ -516,7 +519,18 @@ export class AppPublishingService{
   options:{installPrerequisites?:boolean;edition?:StoreEdition}={}){
   const edition=options.edition??'TS';
   const found=await this.manifest(actor.tenant_id,appApi,edition);
-  if(!found){await this.apps.install(actor.tenant_id,appApi,seed,actor.user_id);return {packaged:false,flowWarnings:[]};}
+  if(!found){
+   await this.apps.install(actor.tenant_id,appApi,seed,actor.user_id);
+   // Uninstalling forgot the start page of the company's own app: its live version still knows it.
+   await this.db.query(`INSERT INTO md_app_home_pages(tenant_id,app_id,form_factor,page_id)
+    SELECT m.tenant_id,m.app_id,'desktop',p.id FROM md_tenant_app_metadata m
+    JOIN md_apps a ON a.id=m.app_id AND a.tenant_owner_id=m.tenant_id
+    JOIN md_app_versions v ON v.tenant_id=m.tenant_id AND v.app_api=m.api_name AND v.published=true
+    JOIN md_page_definitions p ON p.tenant_id=m.tenant_id AND p.api_name=v.home_page AND p.enabled=true
+    WHERE m.tenant_id=$1 AND m.api_name=$2
+     AND NOT EXISTS(SELECT 1 FROM md_app_home_pages h WHERE h.tenant_id=m.tenant_id AND h.app_id=m.app_id)`,[actor.tenant_id,appApi]);
+   return {packaged:false,flowWarnings:[]};
+  }
   // The other listing, installed too: this install only adds, and what that one runs stays.
   const alongside=await editionInstalled(this.db,actor.tenant_id,found.app_id,otherEdition(edition));
   const keepPublished=alongside&&edition==='GO';
@@ -623,8 +637,12 @@ export class AppPublishingService{
  }
 
  /** Uninstall one listing. With the other one installed too only this one stops: its GO app no longer runs, or
-  * its TS builds go; the pages, records and licence stay for the other. The last one uninstalls the app. */
+  * its TS builds go; the pages, records and licence stay for the other. The last one uninstalls the app.
+  * An app built in this company is never uninstalled here: that would take it out of App Studio too. */
  async uninstall(actor:Actor,appApi:string,edition?:StoreEdition){
+  if((await this.db.query(`SELECT 1 FROM md_apps a JOIN md_tenant_app_metadata m ON m.tenant_id=$1 AND m.app_id=a.id
+   WHERE m.api_name=$2 AND a.tenant_owner_id=$1`,[actor.tenant_id,appApi])).rowCount)
+   throw new UserActionError('This app was made in your company, so it cannot be uninstalled here',409);
   const {rows:[app]}=await this.db.query<{id:string}>(`SELECT a.id FROM md_apps a
    JOIN md_app_installations i ON i.app_id=a.id AND i.tenant_id=$1
    LEFT JOIN md_tenant_app_metadata m ON m.tenant_id=$1 AND m.app_id=a.id

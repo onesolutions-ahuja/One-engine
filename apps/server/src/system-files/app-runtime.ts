@@ -196,7 +196,9 @@ export class AppRuntime {
         LEFT JOIN md_tenant_app_metadata m ON m.tenant_id=$1 AND m.app_id=a.id
         WHERE COALESCE(m.api_name,a.api_name)=$2 AND a.enabled=true AND e.active=true
           AND (a.tenant_owner_id IS NULL OR a.tenant_owner_id=$1)
-          AND (e.expires_at IS NULL OR e.expires_at>now()) FOR UPDATE OF e
+          AND (e.expires_at IS NULL OR e.expires_at>now())
+        -- The company's own app before its store listing of the same name.
+        ORDER BY (a.tenant_owner_id IS NOT NULL) DESC FOR UPDATE OF e
       `,[tenantId,appApi]);
       if(!rows[0])throw new Error('App licence or entitlement unavailable');
       const app=rows[0];
@@ -420,9 +422,9 @@ export class AppRuntime {
     const {rows}=await this.db.query<{
       id:string;api_name:string;label:string;app_type:'Application'|'ConnectorApp';description:string|null;installed:boolean;
       expires_at:Date|null;licensed:boolean;package_version:number|null;installed_version:number|null;
-      credential_name:string|null;credential_base_url:string|null;credential_auth_type:string|null;edition:'TS'|'GO'|null
+      credential_name:string|null;credential_base_url:string|null;credential_auth_type:string|null;edition:'TS'|'GO'|null;own:boolean
     }>(`
-      SELECT a.id,a.app_type,CASE WHEN pub.app_id IS NOT NULL THEN ed.edition END AS edition,COALESCE(m.api_name,a.api_name) AS api_name,COALESCE(m.label,a.label) AS label,
+      SELECT a.id,a.app_type,(a.tenant_owner_id IS NOT NULL) AS own,CASE WHEN pub.app_id IS NOT NULL THEN ed.edition END AS edition,COALESCE(m.api_name,a.api_name) AS api_name,COALESCE(m.label,a.label) AS label,
         COALESCE(m.description,p.description) AS description,
         (i.app_id IS NOT NULL AND ed.here) AS installed,
         CASE WHEN pub.app_id IS NULL THEN iv.version ELSE COALESCE(sc.store_version,CASE WHEN ed.here THEN iv.version END) END AS installed_version,
@@ -459,6 +461,8 @@ export class AppRuntime {
     return {records:rows.map(row=>({
       Id:row.id,Name:row.edition==='GO'?row.label+' GO':row.label,AppKey__c:row.api_name,
       ...(row.edition?{Edition__c:row.edition}:{}),
+      // Made in this company: it can be installed again, never uninstalled.
+      ...(row.own?{Own__c:true}:{}),
       AppType__c:row.app_type??'Application',
       Category__c:row.app_type==='ConnectorApp'?'Connector Apps':'Applications',
       Description__c:row.description??'',CredentialName__c:row.credential_name??'',

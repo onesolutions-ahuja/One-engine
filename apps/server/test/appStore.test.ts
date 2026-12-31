@@ -224,6 +224,25 @@ test('an app goes through the store and back (PostgreSQL)',{skip:!url,timeout:60
   assert.equal((await ok(maker,'GET','/platform/apps/shoptill/publish')).published,null);
   assert.equal((await ok(maker,'POST','/platform/apps/shoptill/publish',{})).version,3);
   assert.ok(await store(shopC));
+
+  // The maker cannot uninstall its own app. One uninstalled before that rule comes back as it was, listed or not.
+  const refusedOwn=await call(maker,'DELETE','/metadata/apps/shoptill');
+  assert.equal(refusedOwn.status,409);assert.match(refusedOwn.body.error,/made in your company/);
+  assert.equal((await store(maker))?.Own__c,true);assert.equal((await store(shopA))?.Own__c,undefined);
+  const own=(await db.query<{tenant_id:string;app_id:string}>(`SELECT m.tenant_id,m.app_id FROM md_tenant_app_metadata m
+   JOIN md_apps a ON a.id=m.app_id AND a.tenant_owner_id=m.tenant_id WHERE m.api_name='shoptill'`)).rows[0];
+  const makerPages=(await ok(maker,'GET','/metadata/apps/shoptill/versions')).versions;
+  for(const listed of [true,false]){
+   if(!listed)await ok(maker,'DELETE','/platform/apps/shoptill/publish');
+   for(const table of ['md_app_home_pages','md_app_installations'])
+    await db.query('DELETE FROM '+table+' WHERE tenant_id=$1 AND app_id=$2',[own.tenant_id,own.app_id]);
+   assert.equal((await ok(maker,'GET','/metadata/apps')).apps.some((row:Body)=>row.apiName==='shoptill'),false);
+   assert.equal((await ok(maker,'GET','/apps/shoptill/install-preview')).packaged,false);
+   await ok(maker,'POST','/apps/shoptill/install',{});
+   const back=(await ok(maker,'GET','/metadata/apps')).apps.filter((row:Body)=>row.apiName==='shoptill');
+   assert.equal(back.length,1);assert.equal(back[0].homePageApiName,'till_home');
+   assert.deepEqual((await ok(maker,'GET','/metadata/apps/shoptill/versions')).versions,makerPages);
+  }
  }finally{
   for(const [key,value] of Object.entries(before))if(value===undefined)delete process.env[key];else process.env[key]=value;
   rmSync(goRoot,{recursive:true,force:true});

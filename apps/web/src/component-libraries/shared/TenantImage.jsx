@@ -14,6 +14,18 @@ export function tenantImageWidth(cssWidth,pixelRatio=1){
  *  on screen. The parent is used, not the <img>, because an <img> with no CSS width is drawn at
  *  the size of whatever copy it got. Use: const [ref,width]=useTenantImageWidth(); <img ref={ref}>.
  *  null = not measured yet (wait); undefined = original; grows only, so shrinking never refetches. */
+const roomWidths=new WeakMap();
+/** Pictures of one list sit in boxes of one size. Measuring each box of a page that was just drawn made
+ * the browser lay the page out again and again (135 ms of a category change): the first is measured,
+ * the others start from it and are checked once the browser has laid them out anyway. */
+const roomOf=box=>{
+  const list=box.closest?.("[data-compiled-component]");
+  if(!list)return null;
+  let held=roomWidths.get(list);
+  if(!held){held=new Map();roomWidths.set(list,held);}
+  const key=String(box.className)+"|"+(box.parentElement?.className??"");
+  return {get:()=>held.get(key),set:width=>{held.set(key,width);}};
+};
 export function useTenantImageWidth(){
   const [node,setNode]=React.useState(null);
   const [width,setWidth]=React.useState(null);
@@ -22,6 +34,7 @@ export function useTenantImageWidth(){
   React.useEffect(()=>{
     if(!node)return;
     if(!box||typeof box.getBoundingClientRect!=="function"){setWidth(prev=>prev===null?undefined:prev);return;}
+    const room=roomOf(box),watched=typeof ResizeObserver==="function";
     const measure=()=>{
       const ratio=typeof window!=="undefined"&&window.devicePixelRatio||1;
       // Built out of sight (a page or popup kept ready): nothing to measure yet, but the picture is
@@ -33,10 +46,13 @@ export function useTenantImageWidth(){
       const next=tenantImageWidth(box.getBoundingClientRect().width,ratio);
       const first=guessed.current;
       guessed.current=false;
+      if(next)room?.set(next);
       setWidth(prev=>prev===null||first&&next?next:next&&prev&&next>prev?next:prev);
     };
-    measure();
-    if(typeof ResizeObserver!=="function")return;
+    const like=watched?room?.get():undefined;
+    if(like)setWidth(prev=>prev===null?like:prev);
+    else measure();
+    if(!watched)return;
     const observer=new ResizeObserver(measure);
     observer.observe(box);
     return ()=>observer.disconnect();

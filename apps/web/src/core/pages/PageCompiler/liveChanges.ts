@@ -22,7 +22,7 @@ export type LiveTap={batch:string;ok:boolean;changes:LiveTapChange[];
  /** The tapping screen's device key and page session (its sale), when it has them. */
  device?:string;session?:string};
 export type LiveEvent={kind:'change';change:LiveChange}|{kind:'screen';device:string}|{kind:'page';page:LivePage}
- |{kind:'page-edit';edit:LivePageEdit}|{kind:'preview';tap:LiveTap}|{kind:'settled';tap:LiveTap}|{kind:'resync'}
+ |{kind:'page-edit';edit:LivePageEdit}|{kind:'preview';tap:LiveTap;from?:unknown}|{kind:'settled';tap:LiveTap;from?:unknown}|{kind:'resync'}
  /** Someone changed roles or permissions: reload this user's permissions. */
  |{kind:'permissions'};
 type Listener=(event:LiveEvent)=>void;
@@ -174,6 +174,10 @@ async function connect():Promise<void>{
   }
  }
 }
+
+/** A tap made in this window, told to its other open pages (the sale under a popup) the moment it is
+ * made, not when the server's word of it comes back. `from`: the page that drew it itself. */
+export function relayOwnTap(kind:'preview'|'settled',tap:LiveTap,from:unknown):void{emit({kind,tap,from});}
 
 /** Listen to live changes; the stream opens with the first listener and closes after the last. */
 export function subscribeLiveChanges(listener:Listener):()=>void{

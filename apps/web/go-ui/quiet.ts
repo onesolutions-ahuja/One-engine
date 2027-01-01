@@ -17,8 +17,10 @@ const next=()=>waiting.reduce((best,work)=>work.order<best.order?work:best,waiti
 const left=(work:QuietWork)=>lastUsed?work.quietMs-(Date.now()-lastUsed):0;
 /** The page on screen first (cover.ts): nothing is built while it still gets its rows and pictures. */
 let held=false;
+/** Asked many times a second: the browser keeps this list itself, a search goes over the whole page. */
+const popupOpen=()=>{for(const dialog of document.getElementsByTagName('dialog'))if(dialog.open)return true;return false;};
 export const holdBuilding=(hold:boolean):void=>{held=hold;};
-const free=()=>!held&&document.visibilityState!=='hidden'&&!document.querySelector('dialog[open]');
+const free=()=>!held&&document.visibilityState!=='hidden'&&!popupOpen();
 const look=(ms:number)=>{window.clearTimeout(timer);timer=window.setTimeout(step,ms);};
 function step():void{
  if(running||!waiting.length)return;
@@ -45,7 +47,7 @@ if(typeof window!=='undefined')for(const name of ['pointerdown','keydown'])
 /** The app's own pages (KeptAppPages) come first; popups and second copies come after them. */
 const PAGE_ORDER=2;
 /** Pages nobody opened yet are being built. A popup that is open stops that, so then they are not waited for. */
-export const buildingPages=():boolean=>!document.querySelector('dialog[open]')
+export const buildingPages=():boolean=>!popupOpen()
  &&(waiting.some(work=>work.order<=PAGE_ORDER)||running&&now<=PAGE_ORDER);
 /** Returns: not needed any more. */
 export function whenQuiet(run:QuietWork['run'],{order=5,quietMs=3000}:{order?:number;quietMs?:number}={}):()=>void{

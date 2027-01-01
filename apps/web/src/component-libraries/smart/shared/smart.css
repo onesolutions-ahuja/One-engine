@@ -312,10 +312,14 @@
 /* Card Grid Overlay: a frosted box goes solid when the device asks for less transparency. */
 @media (prefers-reduced-transparency:reduce){.smart-card-overlay-frosted{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:var(--smart-overlay-solid,#fff)!important}}
 
-/* A popup box in a MultiPage tab (layerPopup) dims and blurs the page behind it,
+/* A popup box in a MultiPage tab (layerPopup) dims the page behind it (a blur is drawn again with every change under it),
    like a SCREEN popup, and blocks taps behind it until the popup is hidden. */
 .smart-runtime.layer-popup-popup{position:relative;isolation:isolate;z-index:100001}
 .smart-runtime.layer-popup-popup>.layer-popup-backdrop{position:fixed;inset:0;z-index:-1;
- background:rgba(15,23,42,.45);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+ background:rgba(15,23,42,.45);animation:layer-popup-dim .16s ease-out}
+.smart-runtime.layer-popup-popup>:not(.layer-popup-backdrop){animation:layer-popup-in .16s cubic-bezier(.2,.8,.2,1)}
+@keyframes layer-popup-dim{from{opacity:0}}
+@keyframes layer-popup-in{from{opacity:0;transform:translateY(10px) scale(.97)}}
+@media(prefers-reduced-motion:reduce){.smart-runtime.layer-popup-popup>*{animation:none!important}}
 /* A popup inside another popup (wizard steps) shares the outer popup's backdrop. */
 .smart-runtime.layer-popup-popup .smart-runtime.layer-popup-popup>.layer-popup-backdrop{display:none}

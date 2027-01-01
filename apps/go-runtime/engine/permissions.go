@@ -193,8 +193,20 @@ func (service *permissionService) Require(ctx context.Context, session Session, 
 
 func (service *permissionService) RequireRecord(ctx context.Context, session Session, object string, recordID string, action PermissionAction) error {
 	if service.core.postgres() {
+		// Asked of every record saved, md_record_access took two thirds of a save. Where the
+		// object's records are all alike for this user only the deleted mark and the record
+		// type are left to check, as the main server does (fastRecordAccess, record-access-fast.ts).
+		fast, err := service.core.objectAccessFast(ctx, session.tenantID, session.userID, object, action)
+		if err != nil {
+			return err
+		}
+		access := "md_record_access($1, $2, id, $5)"
+		if fast {
+			access = `(($5 = 'delete' OR NOT is_deleted) AND (record_type_id IS NULL
+  OR md_rbac_allowed($1, $2, 'RecordType:' || object_api || '.' || record_type_id, 'read')))`
+		}
 		rows, err := service.core.querierFor(ctx).query(ctx, `
-SELECT md_record_access($1, $2, id, $5) AS allowed
+SELECT `+access+` AS allowed
 FROM md_records WHERE tenant_id = $1 AND object_api = $3 AND id = $4`,
 			session.tenantID, session.userID, object, recordID, string(action))
 		if err != nil {

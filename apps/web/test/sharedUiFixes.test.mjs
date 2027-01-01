@@ -33,10 +33,12 @@ test('Grid card images leave room for the name, price and buttons',()=>{
  assert.match(read('../src/component-libraries/smart/shared/SmartRuntime.jsx'),/grid\?\(hasImageHeight\?"0 1 "\+imageHeight\+"px":"1 1 0px"\)/);
 });
 
-test('Popups open and close instantly: no animation',()=>{
+test('Popups move by style only (the graphics card does it): no script animation, no blur, still for reduced motion',()=>{
  const dialog=read('../src/core/pages/PageRuntime/FormulaScreenDialog.tsx');
  assert.doesNotMatch(dialog,/\.animate\(/);
  assert.doesNotMatch(dialog,/translateY\(55vh\)/);
+ assert.doesNotMatch(dialog,/backdrop-filter/);
+ assert.match(dialog,/prefers-reduced-motion:reduce\)\{dialog\.formula-screen-modal/);
 });
 
 test('A toggle never shows its checkbox: only the track and knob draw',()=>{

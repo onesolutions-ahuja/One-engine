@@ -571,7 +571,7 @@ func (core *engineCore) recordAccess(ctx context.Context, builder *sqlBuilder, s
 // lookup points at, relatedRecordAccess in record-access-fast.ts). text writes
 // the object's name into the statement.
 func (core *engineCore) rowAccess(ctx context.Context, session Session, object, alias, tenant, user string, text func(any) string) (string, error) {
-	fast, err := core.objectAccessFast(ctx, session.tenantID, session.userID, object)
+	fast, err := core.objectAccessFast(ctx, session.tenantID, session.userID, object, PermissionRead)
 	if err != nil {
 		return "", err
 	}
@@ -589,15 +589,15 @@ func (core *engineCore) rowAccess(ctx context.Context, session Session, object, 
 }
 
 // objectAccessFast asks the platform fast-path function once for
-// this user and object.
-func (core *engineCore) objectAccessFast(ctx context.Context, tenantID, userID, object string) (bool, error) {
-	key := tenantID + "/" + userID + "/fast:" + object + "/read"
+// this user, object and action.
+func (core *engineCore) objectAccessFast(ctx context.Context, tenantID, userID, object string, action PermissionAction) (bool, error) {
+	key := tenantID + "/" + userID + "/fast:" + object + "/" + string(action)
 	if fast, ok := core.cachedDecision(key); ok {
 		return fast, nil
 	}
 	round := core.decisionRound()
 	rows, err := core.querierFor(ctx).query(ctx,
-		`SELECT md_object_access_fast($1, $2, $3, 'read') AS fast`, tenantID, userID, object)
+		`SELECT md_object_access_fast($1, $2, $3, $4) AS fast`, tenantID, userID, object, string(action))
 	if err != nil {
 		return false, err
 	}

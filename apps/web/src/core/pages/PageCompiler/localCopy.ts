@@ -77,12 +77,16 @@ async function flush(){
    store.put({owner:item.owner,key:item.key,savedAt:Date.now(),value:item.value} satisfies LocalEntry);
   }
   await done(tx);
-  if(++writes%20===0)await trim(db,items[0].owner);
+  if(++writes%100===0)await trim(db,items[0].owner);
  }catch{/* storage full or blocked: pages simply wait for the server */}
 }
 /** Keep the newest MAX_ENTRIES entries of this user. */
 async function trim(db:IDBDatabase,owner:string){
  try{
+  // Counted first: reading every saved page to find nothing to delete held up a tap.
+  const count=db.transaction(STORE,'readonly').objectStore(STORE).index('owner').count(owner);
+  await done(count);
+  if(count.result<=MAX_ENTRIES)return;
   const request=db.transaction(STORE,'readonly').objectStore(STORE).index('owner').getAll(owner);
   await done(request);
   const entries=(request.result as LocalEntry[]).sort((a,b)=>b.savedAt-a.savedAt);

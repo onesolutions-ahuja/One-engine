@@ -59,7 +59,7 @@ test('renderer reuses the Card Grid engine and draws fields as Design areas + da
  const runtime=read('../src/component-libraries/smart/shared/SmartRuntime.jsx');
  assert.match(runtime,/const isGridKind=kind=>kind==="smart_card_grid"\|\|kind==="smart_id_card"/);
  assert.match(runtime,/else if\(isGridKind\(name\)\)\{/);
- assert.match(runtime,/<SmartIdCardFields p=\{p\} record=\{record\}/);
+ assert.match(runtime,/<SmartIdCardFields p=\{now\} record=\{record\}/);
  const fields=read('../src/component-libraries/smart_id_card/SmartIdCardFields.jsx');
  assert.match(fields,/data-design-area=\{builder\?keys\.area:undefined\}/);
  assert.match(fields,/data-md-bind=\{builder\?keys\.source:undefined\}/);

@@ -7,8 +7,8 @@
  * Controlled React popovers keep using useDismissOnOutside.
  */
 export function installPopoverDismissal(doc: Document = document): () => void {
-  const popupDetails = () => Array.from(doc.querySelectorAll<HTMLDetailsElement>('details[open]'))
-    .filter(details => Array.from(details.children).some(child =>
+  const popupDetails = () => Array.from(doc.getElementsByTagName('details'))
+    .filter(details => details.open).filter(details => Array.from(details.children).some(child =>
       child.tagName !== 'SUMMARY' &&
       ['absolute', 'fixed'].includes(doc.defaultView?.getComputedStyle(child).position ?? '')
     ) || details.hasAttribute('data-dismiss-on-outside'));

@@ -81,10 +81,9 @@ export default function WorkspaceFormulaScreen({render,canvasOf,place='',appId='
   }),{order:again?1:3,quietMs:again?500:2500});
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[nextName,appId]);
- return <>{all.map(request=>{
-  const {screen,waiting=false}=request;
-  const close=()=>{
-   if(waiting)return;
+ const close=React.useRef((request:Request)=>{
+   const {screen}=request;
+   if(request.waiting)return;
    change(current=>current.filter(item=>item.screen.instance!==screen.instance));
    if(!screen.parentKey||screen.print)return;
    // The popup saved records under its own page session: the page that opened it (cart totals,
@@ -96,15 +95,25 @@ export default function WorkspaceFormulaScreen({render,canvasOf,place='',appId='
    const changed=watched?watched.notice(isLiveConnected()):{};
    watched?.closed(tell);
    if(changed)tell(changed);
-  };
-  // Builder Preview of a Phone/Tablet layout: open inside the device screen.
-  const host=typeof document!=='undefined'
-   ?document.querySelector<HTMLElement>('[data-formula-screen-host]'):null;
-  const content=<React.Suspense fallback={null}>{render({...request,frameDevice:host?.dataset.device,
-   ...(waiting?{onBuilt:()=>builtDone(screen.instance)}:{})})}</React.Suspense>;
-  return createPortal(<FormulaScreenDialog screen={screen} waiting={waiting} onClose={close} canvas={canvasOf?.(screen.page)}
-    frameDevice={host?.dataset.device}>
-    {keeps&&!screen.print?<TabPage data-page-hidden={waiting?'true':undefined}>{content}</TabPage>:content}
-   </FormulaScreenDialog>,host??document.body,screen.instance);
- })}</>;
+ }).current;
+ const finished=React.useRef(builtDone).current;
+ // Builder Preview of a Phone/Tablet layout: open inside the device screen. Looked for once a draw:
+ // it is not on a till, and 40 popups each searching the whole page took ~25 ms of every opening.
+ const host=all.length&&typeof document!=='undefined'
+  ?document.querySelector<HTMLElement>('[data-formula-screen-host]'):null;
+ return <>{all.map(request=><OnePopup key={request.screen.instance} request={request} render={render} keeps={keeps}
+  canvas={canvasOf?.(request.screen.page)} host={host} device={host?.dataset.device} onClose={close} onBuilt={finished}/>)}</>;
 }
+
+/** One popup, open or kept ready: drawn again only when it changes itself, not when another opens. */
+const OnePopup=React.memo(function OnePopup({request,render,keeps,canvas,host,device,onClose,onBuilt}:{request:Request;
+ render:(request:RenderRequest)=>React.ReactNode;keeps:boolean;canvas:ReturnType<CanvasOf>;host:HTMLElement|null;device?:string;
+ onClose:(request:Request)=>void;onBuilt:(instance:string)=>void}){
+ const {screen,waiting=false}=request;
+ const content=<React.Suspense fallback={null}>{render({...request,frameDevice:device,
+  ...(waiting?{onBuilt:()=>onBuilt(screen.instance)}:{})})}</React.Suspense>;
+ return createPortal(<FormulaScreenDialog screen={screen} waiting={waiting} onClose={()=>onClose(request)} canvas={canvas}
+   frameDevice={device}>
+   {keeps&&!screen.print?<TabPage data-page-hidden={waiting?'true':undefined}>{content}</TabPage>:content}
+  </FormulaScreenDialog>,host??document.body,screen.instance);
+});

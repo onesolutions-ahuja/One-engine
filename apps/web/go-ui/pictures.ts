@@ -26,9 +26,18 @@ function look():void{
   icon.decode().catch(()=>undefined);
  }
 }
-/** Now, and again for what is built or changed later. */
+/** Nobody touched the screen for this long: looking through all pages takes a moment (~30 ms on a till). */
+const QUIET_MS=1_500;
+/** Now, and again once something was built or changed, when nobody is tapping. */
 export function readyPictures():void{
  look();
  const idle=typeof requestIdleCallback==='function'?requestIdleCallback:(run:()=>void)=>window.setTimeout(run,0);
- window.setInterval(()=>{if(document.visibilityState!=='hidden')idle(look);},2_000);
+ let changed=false,touched=0;
+ for(const name of ['pointerdown','keydown','wheel','touchstart'])
+  window.addEventListener(name,()=>{touched=Date.now();},{capture:true,passive:true});
+ new MutationObserver(()=>{changed=true;}).observe(document.body,{subtree:true,childList:true});
+ window.setInterval(()=>{
+  if(!changed||document.visibilityState==='hidden'||Date.now()-touched<QUIET_MS)return;
+  changed=false;idle(look);
+ },2_000);
 }

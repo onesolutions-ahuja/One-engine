@@ -135,7 +135,9 @@ export type SourceLoadResult={records:Record<string,unknown>[];total:number;
 export type SourceLoad=((source:CompiledDataSource,state:State,window:{offset:number;limit:number;fresh?:boolean;cursor?:string})=>
  Promise<SourceLoadResult|null>)&{invalidate?(objectApiNames?:readonly string[]):void;
  /** The rows as an open screen already holds them, or null. */
- held?(source:ViewedSource,state:State):SourceLoadResult|null};
+ held?(source:ViewedSource,state:State):SourceLoadResult|null;
+ /** The filters the list asks for now when all of them must hold, else null. */
+ filtersOf?(source:ViewedSource,state:State):ReadonlyArray<{field:string;operator:string;value:string|string[]}>|null};
 
 /** Rows per page while scrolling. */
 export const SOURCE_PAGE_SIZE=50;
@@ -154,6 +156,13 @@ const emptySnapshot:SourceSnapshot=Object.freeze({records:[],total:0,loading:tru
 export type LocalCopyOptions={owner():string|undefined;context():unknown;
  read<T>(owner:string|undefined,key:string):Promise<T|undefined>;write(owner:string|undefined,key:string,value:unknown):void;
  fingerprint(value:unknown):string};
+/** Values of a row, also one hop away (Product.Category of a stock row), from records this page holds;
+ * undefined: not here. `read`: fetch the records those rows point at. */
+export type RowValues={value(object:string,row:Readonly<Record<string,unknown>>,field:string):unknown;
+ read(object:string,rows:ReadonlyArray<Record<string,unknown>>,fields:readonly string[]):Promise<void>};
+/** A long list is fetched whole once (quietly) up to this many rows, so its categories open at once. */
+const WHOLE_LIST_LIMIT=1000;
+const WHOLE_LIST_WAIT_MS=2000;
 /** All a list's filter can read under this name: a page variable, what was picked in the component
  * of that name (a category tab, a search box) and a value an action gave it. */
 function stateInput(state:Readonly<Record<string,unknown>>,key:string):unknown{
@@ -165,7 +174,7 @@ type Saved={records:Record<string,unknown>[];total:number;hasMore:boolean;predic
  serverFilters?:SourceSnapshot['serverFilters'];relatedFilter?:SourceSnapshot['relatedFilter']};
 
 export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,getState:()=>State,
- objects?:Parameters<typeof withDependentObjects>[1],local?:LocalCopyOptions){
+ objects?:Parameters<typeof withDependentObjects>[1],local?:LocalCopyOptions,rowValues?:RowValues){
  const snapshots=new Map<string,SourceSnapshot>();
  const listeners=new Map<string,Set<Listener>>();
  const requests=new Map<string,number>();
@@ -202,7 +211,74 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
   const state=getState() as Record<string,unknown>;
   return JSON.stringify([source.id,source.sortField,source.sortDirection,source.rangeFilters,source.stateInputs.map(key=>stateInput(state,key))]);
  };
+ /** Whole lists (every row of the widest choice, "All") read quietly when they are longer than a page. */
+ const whole=new Map<string,SourceSnapshot>();
+ let wholeTimer:ReturnType<typeof setTimeout>|undefined;
+ const isWhole=(snapshot:SourceSnapshot)=>!snapshot.loading&&!snapshot.error&&!snapshot.hasMore&&snapshot.records.length===snapshot.total;
+ /** The fields across a lookup its filter reads (Product.Category). */
+ const getWholeFields=(id:string):string[]=>{
+  const source=sources.get(id),own=source?source.objectApiName+'.':'';
+  return [...new Set((source?.filterFormula??'').match(/@?[A-Za-z]\w*(?:\.[A-Za-z]\w*)+/g)??[])]
+   .filter(name=>name.startsWith('@'+own)).map(name=>name.slice(own.length+1)).filter(name=>name.includes('.'));
+ };
+ const readWhole=(id:string)=>{
+  if(!rowValues||!load.filtersOf||!getWholeFields(id).length&&!snapshots.get(id)?.hasMore)return;
+  clearTimeout(wholeTimer);
+  wholeTimer=setTimeout(()=>{
+   const source=sources.get(id),filters=source&&load.filtersOf!(source,getState());
+   if(!active||!source||!filters)return;
+   if(inFlight.size){readWhole(id);return;}
+   const fields=getWholeFields(id),now=whole.get(id)??snapshots.get(id);
+   // Every row is here: only what they point at may be missing (nothing is asked for what is held).
+   if(now&&isWhole(now)){void rowValues.read(source.objectApiName,now.records,fields).catch(()=>undefined);return;}
+   const choice=choiceKey(source);
+   void readRows(source,WHOLE_LIST_LIMIT).then(async result=>{
+    if(!result||result.records.length<result.total)return;
+    await rowValues.read(source.objectApiName,result.records,fields);
+    if(choice===choiceKey(source))whole.set(id,{...emptySnapshot,records:result.records,total:result.total,loading:false,serverFilters:result.serverFilters});
+   }).catch(()=>undefined);
+  },WHOLE_LIST_WAIT_MS);
+ };
+ /** The rows of a choice not made before, out of a wider one this page has whole (Wine out of All):
+  * shown with the tap; the server is asked behind it as ever. Null: something is not known here. */
+ const fromHeld=(id:string):SourceSnapshot|null=>{
+  const source=sources.get(id);
+  if(!source||!rowValues||!load.filtersOf)return null;
+  let wanted:ReturnType<NonNullable<SourceLoad['filtersOf']>>=null;
+  try{wanted=load.filtersOf(source,getState());}catch{return null;}
+  if(!wanted)return null;
+  const asked=new Map(wanted.map(filter=>[JSON.stringify([filter.field,filter.operator,filter.value]),filter]));
+  const wider=[whole.get(id),...[...chosen.values()].filter(item=>item.id===id).map(item=>item.snapshot)];
+  for(const from of wider){
+   if(!from||!isWhole(from)||!from.serverFilters)continue;
+   const extra=new Map(asked);
+   if(!from.serverFilters.every(filter=>extra.delete(JSON.stringify([filter.field,filter.operator,filter.value]))))continue;
+   if([...extra.values()].some(({operator,value})=>typeof value!=='string'||operator!=='eq'&&operator!=='contains'))continue;
+   let known=true;
+   const rows=from.records.filter(row=>known&&[...extra.values()].every(filter=>{
+    const value=rowValues.value(source.objectApiName,row,filter.field);
+    if(value===undefined||typeof value==='object'&&value!==null){known=false;return false;}
+    const said=String(value??'');
+    return filter.operator==='eq'?said===filter.value:said.toLowerCase().includes(String(filter.value).toLowerCase());
+   }));
+   if(!known)continue;
+   const records=rows.slice(0,source.complete?rows.length:SOURCE_PAGE_SIZE);
+   return {...emptySnapshot,records,total:rows.length,loading:false,hasMore:records.length<rows.length,
+    serverFilters:wanted as SourceSnapshot['serverFilters'],version:(snapshots.get(id)?.version??0)+1};
+  }
+  return null;
+ };
+ /** What this page has of the choice made now: as it was shown before, or out of a wider one. */
+ const showChoice=(id:string):void=>{
+  const known=chosen.get(choiceKey(sources.get(id)!)),current=snapshots.get(id);
+  const next=known?(known.snapshot===current?null:{...known.snapshot,version:(current?.version??0)+1}):fromHeld(id);
+  if(next&&!(current&&!current.loading&&sameRows(current.records,next.records)&&current.total===next.total))publish(id,next,true);
+ };
  const forgetChosen=(written?:ReadonlySet<string>)=>{
+  for(const id of whole.keys()){
+   const source=baseSources.get(id)!;
+   if(!written||written.has(source.objectApiName.toLowerCase())||unknownReads(source)||filterHopWritten(source,written))whole.delete(id);
+  }
   if(!written){chosen.clear();return;}
   for(const [key,{id}] of chosen){
    const source=baseSources.get(id)!;
@@ -284,8 +360,13 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    if(latest&&!latest.loading&&!latest.loadingMore&&!latest.error&&sameRows(latest.records,next.records)
      &&latest.total===next.total&&latest.hasMore===next.hasMore&&latest.predictable===next.predictable
      &&JSON.stringify(latest.serverFilters??null)===JSON.stringify(next.serverFilters??null)
-     &&JSON.stringify(latest.relatedFilter??null)===JSON.stringify(next.relatedFilter??null))return;
+     &&JSON.stringify(latest.relatedFilter??null)===JSON.stringify(next.relatedFilter??null)){
+    // As it was: the same rows, kept as the answer to this choice (they may have been the local copy's).
+    if(source.stateInputs.length&&key===choiceKey(source)){chosen.set(key,{id,snapshot:latest});readWhole(id);}
+    return;
+   }
    publish(id,next);
+   if(source.stateInputs.length)readWhole(id);
    if(source.stateInputs.length&&key===choiceKey(source)){
     chosen.delete(key);chosen.set(key,{id,snapshot:next});
     if(chosen.size>CHOSEN_LIMIT)chosen.delete(chosen.keys().next().value as string);
@@ -434,7 +515,7 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    return work;
   },
   /** The page closed: hidden lists not read yet are not needed. */
-  stop(){active=false;if(quiet!==undefined)clearTimeout(quiet);quiet=undefined;},
+  stop(){active=false;clearTimeout(wholeTimer);if(quiet!==undefined)clearTimeout(quiet);quiet=undefined;},
   cold,
   reload,loadMore,
   /** The source as it is read now (with its view). */
@@ -451,6 +532,13 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    sources.set(id,next);
    return reload(id);
   },
+  /** Lists on screen that read these state keys, as far as this page has their rows (each key typed in a
+   * search box); stateChanged follows and asks the server. */
+  showHeld(keys:readonly string[]):void{
+   const changed=new Set(keys.map(key=>key.toLowerCase()));
+   for(const source of compiled.dataSources)
+    if(!cold(source.id)&&!hidden(source.id)&&source.stateInputs.some(key=>changed.has(key.toLowerCase())))showChoice(source.id);
+  },
   /** Only sources whose filter reads a changed state key reload. */
   stateChanged(keys:readonly string[]):Promise<void>{
    const changed=new Set(keys.map(key=>key.toLowerCase()));
@@ -460,8 +548,7 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    for(const {id} of later){unread.add(id);stale.delete(id);snapshots.delete(id);requests.set(id,(requests.get(id)??0)+1);}
    if(later.length)readHidden();
    return Promise.all(due.filter(source=>!later.includes(source)).map(source=>{
-    const known=chosen.get(choiceKey(sources.get(source.id)!)),current=snapshots.get(source.id);
-    if(known&&known.snapshot!==current)publish(source.id,{...known.snapshot,version:(current?.version??0)+1});
+    showChoice(source.id);
     return reload(source.id);
    })).then(()=>undefined);
   },

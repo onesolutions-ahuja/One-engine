@@ -8,18 +8,28 @@ dialog.formula-print-preview{position:fixed;left:0;top:0;margin:0;padding:0;bord
 .formula-print-preview *{scrollbar-width:none}
 .formula-print-preview *::-webkit-scrollbar{display:none}`;
 import {forgetLockedScreen,type PopupScreen} from './screenFormula';
+import {openQuickPopup,quickPopups,shadeLeaves} from './quickPopup';
 import {SheetCloseButton,useSwipeToClose} from './sheetChrome';
 
 const modalStyles=`dialog.formula-screen-modal{padding:0;border:0;border-radius:var(--formula-screen-radius,12px);overflow:auto;
  max-width:94vw;max-height:94vh;box-shadow:0 24px 64px rgba(0,0,0,.35);background:#fff}
 dialog.formula-screen-modal::backdrop{background:rgba(15,23,42,.45)}
+.formula-screen-shade{position:fixed;inset:0;width:auto;height:auto;margin:0;padding:0;border:0;background:rgba(15,23,42,.45);animation:formula-screen-dim .16s ease-out}
+.formula-screen-shade.formula-screen-leaving{animation:formula-screen-clear .1s ease-in forwards}
 /* The popup page scrolls inside, so the round X at the top-left always stays in view. */
 dialog.formula-screen-modal[open]:not(.formula-screen-page),.formula-screen-frame-backdrop>.formula-screen-card{display:flex;flex-direction:column;overflow:hidden}
 .formula-screen-scroll{flex:1 1 auto;min-height:0;overflow:auto;border-radius:inherit}
-dialog.formula-screen-modal.formula-screen-ready::backdrop{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
-dialog.formula-screen-modal,.formula-screen-card{will-change:transform,opacity}
+@keyframes formula-screen-in{from{opacity:0;transform:translateY(10px) scale(.97)}}
+@keyframes formula-screen-out{to{opacity:0;transform:translateY(6px) scale(.98)}}
+@keyframes formula-screen-dim{from{opacity:0}}
+@keyframes formula-screen-clear{to{opacity:0}}
+dialog.formula-screen-modal[open]:not(.formula-screen-page),.formula-screen-card{animation:formula-screen-in .16s cubic-bezier(.2,.8,.2,1)}
+dialog.formula-screen-modal[open]:not(.formula-screen-page)::backdrop,.formula-screen-frame-backdrop{animation:formula-screen-dim .16s ease-out}
+dialog.formula-screen-modal[open].formula-screen-leaving,.formula-screen-card.formula-screen-leaving{animation:formula-screen-out .1s ease-in forwards;pointer-events:none}
+dialog.formula-screen-modal[open].formula-screen-leaving::backdrop{animation:formula-screen-clear .1s ease-in forwards}
+@media(prefers-reduced-motion:reduce){dialog.formula-screen-modal[open],dialog.formula-screen-modal[open]::backdrop,.formula-screen-card,.formula-screen-frame-backdrop,.formula-screen-shade{animation:none!important}}
 dialog.formula-screen-modal.formula-screen-page{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border-radius:0;box-shadow:none}
-dialog.formula-screen-modal.formula-screen-page::backdrop{background:#fff;backdrop-filter:none;-webkit-backdrop-filter:none}
+dialog.formula-screen-modal.formula-screen-page::backdrop{background:#fff}
 .formula-screen-page{display:flex;flex-direction:column;background:#fff}
 .formula-screen-page>.formula-screen-bar{flex:0 0 auto;display:flex;align-items:center;height:48px;padding:0 8px;
  border-bottom:1px solid rgba(15,23,42,.1);background:#fff}
@@ -51,9 +61,15 @@ export function formulaScreenWidth(canvas?:{canvasWidth?:number;canvasHeight?:nu
  return `min(94vw, ${Math.round(width)}px, calc((94vh - 4px) * ${(width/height).toFixed(4)}))`;
 }
 
-/** Popups open and close instantly: no animation. The name stays so callers do not change. */
-export function genie(el:HTMLElement|null|undefined,_closing:boolean,done?:()=>void){
- el?.classList.add('formula-screen-ready');
+/** As long as formula-screen-out above. */
+const LEAVE_MS=100;
+const moves=()=>typeof window!=='undefined'&&typeof window.matchMedia==='function'
+ &&document.visibilityState==='visible'&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** A popup opens with a short motion (its style, run by the graphics card, so a busy page does not
+ * hold it up) and leaves with a shorter one. */
+export function genie(el:HTMLElement|null|undefined,closing:boolean,done?:()=>void){
+ el?.classList.toggle('formula-screen-leaving',closing);
+ if(closing&&el&&done&&moves()){window.setTimeout(done,LEAVE_MS);return;}
  done?.();
 }
 
@@ -75,8 +91,8 @@ export function matchSheetRadius(box:HTMLElement|null|undefined){
  if(radius>0)box.style.setProperty('--formula-screen-radius',Math.min(radius,48)+'px');
 }
 /**
- * Formula SCREEN(...,popup) host. Popups are true modals: the rest of the page is
- * blurred and inert until the popup closes (Close button, Escape or CLOSESCREEN()).
+ * Formula SCREEN(...,popup) host. The rest of the page is dimmed and
+ * out of reach until the popup closes (Close button, Escape or CLOSESCREEN()).
  * Print previews keep the non-modal dialog used by the print stylesheet.
  */
 export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice,waiting=false}:{
@@ -104,6 +120,7 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice,
   // fallback the closed popup stayed mounted (stale record) and the next SCREEN stacked a second one.
   let done=false;
   const finish=()=>{if(done)return;done=true;onClose();};
+  shadeLeaves(ref.current);
   genie(popupBox(),true,finish);
   window.setTimeout(finish,700);
  };
@@ -126,6 +143,7 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice,
   if(!dialog||inFrame||waiting)return;
   // An invisible print render is a plain open dialog (never modal: it must not block the till).
   if(screen.print){if(!dialog.open)dialog.setAttribute('open','');return ()=>{try{dialog.close();}catch{/* closed */}};}
+  if(!locked&&!fullPage&&!dialog.open&&quickPopups())return openQuickPopup(dialog,()=>close.current());
   try{if(!dialog.open)dialog.showModal();}catch{dialog.setAttribute('open','');}
   return ()=>{try{dialog.close();}catch{/* already closed */}};
  },[inFrame,waiting]);

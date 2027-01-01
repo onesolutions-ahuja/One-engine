@@ -54,7 +54,7 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
  /** What the list's filter reads and is not here yet (lateSignInValues.ts). */
  ready?:(source:CompiledDataSource)=>Promise<void>|undefined,
  /** All rows of an Object with these values, when an open screen holds them (pageCodeRuntime heldRows). */
- heldRows?:(source:CompiledDataSource,pairs:Array<[string,unknown]>)=>Record<string,unknown>[]|null):SourceLoad&{held(source:ViewedSource,state:State):SourceLoadResult|null;invalidate(objectApiNames?:readonly string[]):void;
+ heldRows?:(source:CompiledDataSource,pairs:Array<[string,unknown]>)=>Record<string,unknown>[]|null):SourceLoad&{filtersOf(source:ViewedSource,state:State):ReadonlyArray<ServerFilter>|null;held(source:ViewedSource,state:State):SourceLoadResult|null;invalidate(objectApiNames?:readonly string[]):void;
  search(source:CompiledDataSource,state:State,term:string):Promise<Record<string,unknown>[]>;
  groups(source:ViewedSource,state:State,request:GroupsRequest):Promise<GroupsAnswer>}{
  const sessionParents=new Map<string,{parents:string[];scope:Scope}>();
@@ -159,6 +159,15 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
   const rows=heldRows(source,query.filters.map(filter=>[filter.field,filter.value]));
   return rows&&rows.length<=50?{records:rows,total:rows.length,serverFilters:query.filters,paged:true,predictable:true}:null;
  };
+ /** The filters this list asks the server for now, when every one of them must hold (else null). */
+ const filtersOf=(source:ViewedSource,state:State):ReadonlyArray<ServerFilter>|null=>{
+  if(source.scope.kind!=='none'||source.rangeFilters?.filters.length||ready?.(source))return null;
+  const {sessionId,recordId}=context();
+  const fields=objects.find(object=>object.apiName===source.objectApiName)?.fields??[];
+  const query=pageComponentRecordQuery(source.filters,fields,{pageState:state,sessionId,recordId},source.filterLogic,source.filterFormula);
+  if(query.blocked||!query.serverFilterable||query.filter||query.filterLogic&&/\b(?:OR|NOT)\b/i.test(query.filterLogic))return null;
+  return query.filters??[];
+ };
  // A chart's totals per bar over ALL rows the list matches (same filters, parent scope and
  // record access), by the database. Throws when that is not possible (no server route, or a
  // filter only the browser can run): the chart then groups its loaded rows instead.
@@ -199,7 +208,7 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
    filter:related.filter??query.filter,filters:query.filters,filterLogic:query.filterLogic});
   return page.records;
  };
- return Object.assign(load,{search,groups,held,invalidate(objectApiNames?:readonly string[]){
+ return Object.assign(load,{search,groups,held,filtersOf,invalidate(objectApiNames?:readonly string[]){
   for(const [key,entry] of sessionParents)
    if(!objectApiNames||entry.parents.some(name=>objectApiNames.includes(name)))sessionParents.delete(key);
  }});

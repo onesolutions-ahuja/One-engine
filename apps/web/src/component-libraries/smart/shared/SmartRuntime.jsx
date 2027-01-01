@@ -206,8 +206,58 @@ const selectedCard=(selection,record)=>{
  return value!==null&&value!==undefined&&value!==""&&
   rowValue!==null&&rowValue!==undefined&&String(value)===String(rowValue);
 };
-function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=false}){
+/** What a card does not draw: the lists, the page and the formulas its texts come from (the texts
+ * themselves are compared), and everything the page hands over anew with each draw. */
+const NOT_LOOKS=new Set(["records","record","items","properties","pageState","__codeLookup","__formulaCode","formulaCollectionSources",
+ "namedCollections","dataCollection","objects","reports","flows","viewRevision","recordPagination","loading","children","pagePick","stateChannel",
+ "contactChoices","givenValue","value","__formulaDisabled","actionError"]);
+const sameLook=(a,b)=>{
+ const keys=Object.keys(b);
+ if(keys.length!==Object.keys(a).length)return false;
+ return keys.every(key=>{
+  const one=a[key],two=b[key];
+  if(Object.is(one,two)||NOT_LOOKS.has(key))return Object.prototype.hasOwnProperty.call(a,key);
+  if(typeof one==="function")return typeof two==="function";
+  if(!one||!two||typeof one!=="object"||typeof two!=="object")return false;
+  try{return JSON.stringify(one)===JSON.stringify(two);}catch{return false;}
+ });
+};
+/** The grid's own settings, the same object for as long as they say the same: its cards then only
+ * compare their own texts and picture. */
+function useCardLook(p,grid){
+ const held=React.useRef(p);
+ if(!grid||p.builderPreview||p.previewOnly)return p;
+ if(held.current!==p&&!sameLook(held.current,p))held.current=p;
+ return held.current;
+}
+/** One card: works out its texts, then draws only when one of them, its picture or its mark changed
+ * (an item rung up used to draw every product of the page again). */
+function SmartCard({p,look=p,record,onButtonClick,onCustomButton,onSelect,selected=false}){
  const image=boundImage(p,record);
+ const headerResult=scopedDisplayExpression(p,"textSource",p.textSource??p.title??p.label??"",record);
+ const badgeResult=scopedDisplayExpression(p,"badgeText",p.badgeText??"",record);
+ const customLabels=["customButton1","customButton2"].map(key=>p[key+"Visible"]===false?"":gridText(p,key+"Label",record));
+ const does=React.useRef(null);
+ does.current={onButtonClick,onCustomButton,onSelect};
+ const stable=React.useRef(null);
+ stable.current??={onButtonClick:()=>does.current.onButtonClick?.(),onCustomButton:key=>does.current.onCustomButton?.(key),
+  onSelect:()=>does.current.onSelect?.()};
+ const SmartCardFace=smartCardFace();
+ return <SmartCardFace p={look} now={p} record={record} image={image} headerText={headerResult.value} headerError={headerResult.error}
+  badgeText={badgeResult.value} badgeError={badgeResult.error} description={gridText(p,"cardDescription",record)}
+  value={gridText(p,"cardValue",record)} buttonText={gridText(p,"cardButtonText",record)}
+  label1={customLabels[0]} label2={customLabels[1]} selected={selected}
+  onButtonClick={onButtonClick?stable.current.onButtonClick:null} onCustomButton={onCustomButton?stable.current.onCustomButton:null}
+  onSelect={onSelect?stable.current.onSelect:null}/>;
+}
+/** An ID card's ten fields are worked out inside it; the builder draws everything. */
+const sameFace=(a,b)=>{
+ if(b.p.kind==="smart_id_card"||b.p.builderPreview===true||b.p.previewOnly===true||a.p!==b.p)return false;
+ return Object.keys(b).every(key=>key==="now"||key==="record"||Object.is(a[key],b[key]));
+};
+function SmartCardFaceView({p,now,record,image,headerText,headerError,badgeText,badgeError,
+ description,value,buttonText,label1,label2,onButtonClick,onCustomButton,onSelect,selected}){
+ const headerResult={value:headerText,error:headerError},badgeResult={value:badgeText,error:badgeError};
  const imageError=image==='FORMULAERROR';
  // Distinguish an unset tenant brand from an unbound image in Builder previews.
  const tenantLogoReference=/^=?\s*@ThisTenant\.Company\.Logo$/i.test(String(p.imageSource??p.src??"").trim());
@@ -215,17 +265,12 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
   ?"Tenant logo unavailable — Company Settings › Branding":"Image Here";
  const preview=p.previewOnly===true||p.builderPreview===true||p.preview===true;
  const sample=Boolean(p.builderPreview===true&&record?.__builderSample===true);
- const headerResult=scopedDisplayExpression(p,"textSource",p.textSource??p.title??p.label??"",record);
  const header=text(headerResult.value)||(sample?"Product Name":preview?"Text here":"");
- const badgeResult=scopedDisplayExpression(p,"badgeText",p.badgeText??"",record);
  const badge=text(badgeResult.value);
  // Card Grid uses the same record-scoped, permission-aware formula evaluation as other Data fields.
  React.useEffect(()=>{
   if(p.kind==='smart_image')p.onFormulaDisplay?.({textSource:header,imageSource:image,badgeText:badge});
  },[p.kind,p.onFormulaDisplay,header,image,badge]);
- const description=gridText(p,"cardDescription",record);
- const value=gridText(p,"cardValue",record);
- const buttonText=gridText(p,"cardButtonText",record);
  const customButtons=["customButton1","customButton2"].filter(key=>
   p[key+"Visible"]!==false&&Boolean(p.builderPreview||p.actionFlows?.[key]||
    typeof p[key+"Label"]==="string"&&p[key+"Label"].trim()));
@@ -399,7 +444,7 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
       }}
       onClick={event=>{event.stopPropagation();onButtonClick?.();}}>{buttonText}</button>}
     {(part==="value"?[]:customButtons).map(key=>{
-     const label=gridText(p,key+"Label",record)||(key==="customButton1"?"+":"−");
+     const label=(key==="customButton1"?label1:label2)||(key==="customButton1"?"+":"−");
      return <button key={key} data-md-bind={p.builderPreview?(key+"Label"):undefined} data-design-area={p.builderPreview?(key==="customButton1"?"Button":"Button 2"):undefined} type="button" className="smart-card-button smart-card-custom-action"
       style={{...smartCustomButtonAppearance(p,key),...smartPartOrderStyle(p[key+"Placement"],"right"),...smartPartOffsetStyle(p,key)}} disabled={!p.actionFlows?.[key]||!onCustomButton||p.previewOnly||p.builderPreview}
       aria-label={label}
@@ -500,8 +545,8 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
   {idCard?<div className="smart-id-card-body" style={{order:1,flex:"1 1 auto",minWidth:0,minHeight:0,
     display:"flex",flexDirection:"column",overflow:"auto",scrollbarWidth:"thin"}}>
    {headerNode}
-   <SmartIdCardFields p={p} record={record} sample={sample}
-    resolve={(key,source)=>scopedDisplayExpression(p,key,source,record)}
+   <SmartIdCardFields p={now} record={record} sample={sample}
+    resolve={(key,source)=>scopedDisplayExpression(now,key,source,record)}
     offsetStyle={key=>smartPartOffsetStyle(p,key)}
     padding={cardPadding} focusedText={focusedText} errorColor={formulaDisplayErrorColor}/>
   </div>:overlay?overlayNode:headerNode}
@@ -527,6 +572,9 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
    }}>{badge}</span>}
  </article>;
 }
+/** Made with the first card: React is there by then (this file is also read without it). */
+let faceMemo=null;
+const smartCardFace=()=>faceMemo??=React.memo(SmartCardFaceView,sameFace);
 /**
  * A simple dropdown, not a search/lookup. The initial value is always the
  * zero-based first option; options use the same authorised Object/Collection rows
@@ -1270,6 +1318,7 @@ export default function SmartRuntime(rawProperties){
   void Promise.resolve(p.onAction({event,value})).catch(()=>{});
  };
  const gridRows=isGridKind(name)?recordsOf(p):null;
+ const cardLook=useCardLook(p,isGridKind(name));
  React.useEffect(()=>{
   if(givenCard===null||p.builderPreview||p.previewOnly)return;
   let wanted=givenCard;
@@ -1598,7 +1647,7 @@ export default function SmartRuntime(rawProperties){
      if(actionable)fire("click",payload);
     };
     const legacyWrapper=actionable&&!hasButton&&!hasCustomButton&&!selectable;
-    const card=<SmartCard p={p} record={r} selected={isSelected}
+    const card=<SmartCard p={p} look={cardLook} record={r} selected={isSelected}
       onSelect={!legacyWrapper&&(selectable||!hasButton&&hasCustomButton&&actionable)?selectRecord:null}
       onButtonClick={actionable?selectRecord:null}
       onCustomButton={key=>fire(key,{record:r,recordId})}/>;

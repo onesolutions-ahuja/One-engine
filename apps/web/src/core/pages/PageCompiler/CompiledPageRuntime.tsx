@@ -45,7 +45,7 @@ import {createCompiledPageStore,createCompiledDataLayer,SOURCE_PAGE_SIZE,type Co
 import {compiledSourceLoader,type GroupsAnswer,type GroupsRequest,type ListView} from './compiledSourceLoader';
 import {showMirroredTabs} from '../PageRuntime/multiPageScreens';
 import {listenPageMessages,mirroredPageApplier,sendPageValue,runOnPage,PAGE_RUN_EVENT,type PageValueMessage} from '../PageRuntime/pageRemote';
-import {isLiveConnected,subscribeLiveChanges} from './liveChanges';
+import {isLiveConnected,relayOwnTap,subscribeLiveChanges,type LiveTapChange} from './liveChanges';
 import {startPermissionRefresh} from '../PageRuntime/permissionRefresh';
 import {createLinkedRecords,createLinkedValues,followLinked,linkedReads,type LinkedNews,type LinkedRecords} from './linkedRecords';
 import {connectPageLive,drawOwnTap,newTapLedger,waitingFor,type TapLedger} from './pageLiveWiring';
@@ -154,6 +154,10 @@ function mentionValuesOf(runtime:Runtime,componentId:string):Map<string,unknown>
  all.set(componentId,mine);
  return mine;
 }
+const lookupTarget=(objects:readonly ObjectMetadata[],object:string,name:string):string|undefined=>{
+ const field=objects.find(item=>item.apiName===object)?.fields?.find(item=>item.apiName===name);
+ return field?.relationship?.targetObject??field?.dataType?.match(/^Lookup\(([^)]+)\)$/i)?.[1];
+};
 const sessionStorageKey=(pageSessionKey:string)=>'metadrive-page-session:'+pageSessionKey;
 
 function pageSessionId(pageSessionKey:string,override?:string):string{
@@ -220,16 +224,43 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     return opening?opening.then(()=>known(source)):known(source);
    },(source,pairs)=>known(source)?null:rowsHeldFor(source.components,source.objectApiName,pairs));
   // Local copy: last rows drawn at once on open (per user; session and followed till in the key).
+  const own:{runtime:Runtime|null}={runtime:null};
   const localContext=()=>[sessionId,mirrorDeviceKey(),tillDeviceKey()];
   const data=createCompiledDataLayer(compiled,sourceLoader,store.get,objects,
-   {owner:currentSessionUserId,context:localContext,read:readLocal,write:writeLocal,fingerprint});
+   {owner:currentSessionUserId,context:localContext,read:readLocal,write:writeLocal,fingerprint},
+   {value:(object,row,field)=>{
+     const at=field.indexOf('.');
+     if(at<0)return row[field];
+     const lookup=row[field.slice(0,at)],target=lookupTarget(objects,object,field.slice(0,at)),rest=field.slice(at+1);
+     if(!target||rest.includes('.')||typeof lookup!=='string'||!own.runtime)return undefined;
+     const record=pointedAt.get(own.runtime)?.get(target)?.get(lookup);
+     // A record held without a value in this field: blank, not unknown.
+     return record?record[rest]??null:undefined;
+    },
+    read:async(object,rows,fields)=>{
+     for(const name of new Set(fields.filter(field=>field.includes('.')).map(field=>field.split('.')[0]))){
+      const target=lookupTarget(objects,object,name);
+      if(!target||!own.runtime)continue;
+      const have=pointedAt.get(own.runtime)?.get(target);
+      const ids=[...new Set(rows.map(row=>row[name]).filter((id):id is string=>typeof id==='string'&&!have?.has(id)))];
+      for(let start=0;start<ids.length;start+=100)keepPointedAt(own.runtime,target,
+       (await loadFlowScreenRecordPage(target,{limit:100,filters:[{field:'Id',operator:'in',value:ids.slice(start,start+100)}]})).records as Record<string,unknown>[]);
+     }
+    }});
   // Published app pages and Builder Preview run their generated code.
   const endpoint=script?.app?'/apps/'+encodeURIComponent(script.app.appId)
    :script?.previewId?'/pages/'+encodeURIComponent(compiled.apiName):'';
   const code=script?.code&&endpoint?createPageCodeRuntime(script.code,{request,endpoint,
    build:script.app?{buildId:script.app.buildId}:{previewId:script.previewId},
    sessionId:()=>sessionId,state:store.get,page:compiled.apiName,recordId:()=>recordId,company:ensureTenantBrand,live:isLiveConnected,
+   readRows:async(object,criteria)=>{
+    const found=await loadFlowScreenRecordPage(object,{limit:100,forceRefresh:true,
+     filters:criteria.map(([field,value])=>Array.isArray(value)?{field,operator:'in' as const,value:value.map(String)}
+      :{field,operator:'eq' as const,value:String(value)})});
+    return found.total>found.records.length?null:found.records as Record<string,unknown>[];
+   },
    fieldsOf:object=>objects.find(item=>item.apiName===object)?.fields.map(field=>field.apiName),
+   lookupTarget:(object,field)=>lookupTarget(objects,object,field),
    local:{key:()=>currentSessionUserId()?'sets|'+compiled.apiName+'|'+fingerprint([script!.code!.recordSets.map((set:{key:string})=>set.key),localContext()]):null,
     read:key=>readLocal(currentSessionUserId(),key),write:(key,value)=>writeLocal(currentSessionUserId(),key,value)},
    // Rows of an Object the page shows now (a product grid): held rows follow them.
@@ -248,7 +279,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   };
   const idsByName=new Map([...stateNames].filter(([,name])=>name).map(([id,name])=>[String(name).toLowerCase(),id]));
   const givenKey=(name:string)=>COMPONENT_VALUES+'.'+name.toLowerCase();
-  return {
+  const built:Runtime={
    publishState(componentId:string,value:unknown,settled=false){
     const name=stateNames.get(componentId);
     const next=name?componentStateFromEvent(value):null;
@@ -261,6 +292,8 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     // A Search Box already waited for the last key (`settled`): lists reload now, not 250 ms later.
     if(typeof value==='string'){
      const changed=store.select('collection',name,next);
+     // Rows this page has already: shown with each key; the server is asked after the pause.
+     if(changed.length&&!settled)data.showHeld(changed);
      if(changed.length&&settled)void data.stateChanged(changed);
      else if(changed.length)typing.set(componentId,window.setTimeout(()=>void data.stateChanged(changed),250));
     }
@@ -345,6 +378,8 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     window.dispatchEvent(new CustomEvent('metadrive:page-flow-mutated',{
      detail:{...detail,pageSessionKey,sessionId,origin:compiledOrigin}}));
    }};
+  own.runtime=built;
+  return built;
  // One runtime per compiled page version; metadata edits recompile.
  },[compiled,script,components,objects,sendRequest,pageSessionKey,sessionIdOverride,recordId,person]);
  const shownBefore=useRef<{runtime:Runtime;of:string}|null>(null);
@@ -514,7 +549,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    }:undefined},undefined,undefined,runtime.ownTaps,pageGate);
   const stopHeld=runtime.linked.watch(news=>dropPointedAt(runtime,news)),stopLinked=runtime.linked.start();
   return ()=>{
-   runtime.data.stop();window.clearTimeout(clock);
+   runtime.data.stop();runtime.code?.stop();window.clearTimeout(clock);
    stopHeld();stopLinked();
    stopLive();
    stopBrand();stopPermissionRefresh();stopTill();
@@ -1115,6 +1150,18 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
     }
     throw Error(step.name+' is not a device step');
    };
+   // The other pages open in this window (the sale under this popup) draw the tap with this one.
+   let foretold:readonly LiveTapChange[]=[];
+   const relay=(update:{changes:readonly LiveTapChange[];optimistic?:string;replaces?:string;failed?:boolean})=>{
+    const batch=update.optimistic??update.replaces;
+    if(!batch)return;
+    if(update.optimistic){foretold=update.changes;if(foretold.length)relayOwnTap('preview',{batch,ok:true,changes:[...foretold]},runtime.ownTaps);return;}
+    if(!foretold.length)return;
+    // Something foretold was not saved (the server took another way): those pages read again.
+    const done=new Set(update.changes.map(change=>savedIdOf(String(change.record.Id))));
+    const kept=!update.failed&&foretold.every(change=>change.operation==='create'||done.has(savedIdOf(String(change.record.Id))));
+    relayOwnTap('settled',{batch,ok:kept,changes:kept?[...update.changes]:[]},runtime.ownTaps);
+   };
    const codeIo:Parameters<NonNullable<typeof runtime.code>['run']>[3]={
      show:update=>{
       const stateChanges=Object.entries(update.state).map(([key,value])=>({key,value}));
@@ -1122,6 +1169,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
       // Failed: every list reads SQL again, so the predicted change disappears.
       if(update.failed){
        if(update.replaces){runtime.ownTaps.waiting.delete(update.replaces);runtime.ownTaps.answered.add(update.replaces);}
+       relay(update);
        saved({});return;
       }
       // Lists are told about their own Object only. Totals and lookups over other
@@ -1131,6 +1179,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
       void drawOwnTap({apiName:runtime.compiled.apiName,pageSessionKey:runtime.pageSessionKey,
        dataSources:runtime.compiled.dataSources,data:runtime.data},
        update,runtime.ownTaps,listObjects);
+      relay(update);
       if(!update.optimistic){
        const savedIds:Record<string,string[]>={};
        for(const change of update.changes)(savedIds[change.objectApiName]??=[]).push(String(change.record.Id));

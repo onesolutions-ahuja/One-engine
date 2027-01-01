@@ -23,6 +23,8 @@ import {USER_FIELDS,type PageReference} from '../../../../../server/src/expressi
 import {hasExcelWildcardCriteria} from '../../../../../server/src/expression-engine/FormulaWildcard.js';
 import {isOptimisticId,optimisticIdPrefix,rememberSavedId,savedIdOf,withSavedIds} from '../PageRuntime/optimisticIds';
 import {startTap} from './pageTimings';
+import {createReadAhead} from './readAhead';
+import {createDrawnAnswers,type DrawnAnswers} from './drawnAnswers';
 import {noteOwnBatch} from './liveChanges';
 import {assertOnlineFor} from '../../security/offlineAccess';
 import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,onFormulaCompilerReady,sessionValue,tenantValue,companySettingsKnown,permissionValue} from './formulaText';
@@ -52,6 +54,9 @@ type ServerResult={ok:boolean;stale?:boolean;error?:string;needs?:{name:string;a
  * `object`/`criteria` say which read could not be answered (the miss the speed test shows). */
 export class NotHeld extends Error {
  readonly notHeld=true;
+ /** All the records of `object` the same step needs, when it is more than the one in `criteria`. */
+ ids?:string[];
+ via?:readonly [object:string,lookup:string];
  constructor(message:string,readonly object='',readonly criteria?:unknown){super(message);}
 }
 /** A value that arrives a moment after the page opens (Company settings, this device's Till). */
@@ -107,6 +112,8 @@ export type PageCodeHost={
  sessionId():string;
  state():Readonly<Record<string,unknown>>;
  readComponent?(component:string,property:string):unknown;
+ /** All rows of an Object with these values (null: more than a page of them). */
+ readRows?(object:string,criteria:ReadonlyArray<readonly [string,unknown]>):Promise<Record<string,unknown>[]|null>;
  /** Resolves when the Company settings have arrived (or could not be read). */
  company?():Promise<unknown>;
  /** Page name for speed timings (pageTimings.ts). */
@@ -117,6 +124,8 @@ export type PageCodeHost={
  recordId?():string;
  /** The fields of an Object (what a borrowed row must have). */
  fieldsOf?(object:string):readonly string[]|undefined;
+ /** The Object a lookup field points at (CartLine, Product -> Product). */
+ lookupTarget?(object:string,field:string):string|undefined;
  /** This page hears saves made elsewhere (the live stream is open). When it does not, a tap's
   * answer brings every held set again, not only those over what the tap changed. */
  live?():boolean;
@@ -148,6 +157,8 @@ const shareable=(set:PageCodeSet|undefined,byKey:ReadonlyMap<string,PageCodeSet>
  }
  return Boolean(set);
 };
+/** The sets of every page open now, kept up to date by their own pages. */
+const openSets=new Set<HeldSets>();
 class HeldSets extends Map<string,{rows:Row[];complete:boolean}>{
  private readonly byKey:ReadonlyMap<string,PageCodeSet>;
  /** Shared per app and session: another app or another sign-in never sees these rows. */
@@ -172,6 +183,20 @@ class HeldSets extends Map<string,{rows:Row[];complete:boolean}>{
    sharedSets.set(this.scope()+key,{...value,scope:this.scope(),set,pairs:pairs??[['',null]]});
   }
   return this;
+ }
+ /** A record another open page of this session holds, with this field: a record is the same record
+  * in any set, so unlike `heldRows` the set it is in does not matter. */
+ recordElsewhere(object:string,id:string,field:string):Row|undefined{
+  for(const other of openSets){
+   if(other===this||other.scope()!==this.scope())continue;
+   for(const [key,held] of other){
+    const set=other.byKey.get(key);
+    if(set?.object!==object||!set.fields?.includes(field))continue;
+    const row=held.rows.find(item=>item.Id===id);
+    if(row)return row;
+   }
+  }
+  return undefined;
  }
  private criteriaOf?:(set:PageCodeSet)=>Criteria;
  /**
@@ -252,23 +277,71 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  let everything=0;
  const reads=new Map<string,Set<string>>();
  const componentChanges=new Map<string,number>();
+ /** What a component's formulas answered when it was last drawn, so a change of rows it reads
+  * redraws it only when one of them answers something else now (a tap used to draw ~20 parts of a
+  * till page again with the very same texts, three times over). */
+ const answers=new Map<string,DrawnAnswers>();
+ /** Something these read changed: looked at when they are next asked (never on a hidden page). */
+ const toCheck=new Set<string>();
+ const answersOf=(componentId:string):DrawnAnswers=>{
+  let drawn=answers.get(componentId);
+  if(!drawn){drawn=createDrawnAnswers();answers.set(componentId,drawn);}
+  return drawn;
+ };
+ const checked=(componentId:string):void=>{
+  if(!toCheck.delete(componentId))return;
+  const before=reading;reading=reads.get(componentId)??null;
+  let same=false;
+  try{same=answersOf(componentId).same();}finally{reading=before;}
+  if(same)return;
+  answers.delete(componentId);
+  componentChanges.set(componentId,(componentChanges.get(componentId)??0)+1);
+ };
  let reading:Set<string>|null=null;
+ /** What taps missed before, read in quiet moments (readAhead.ts). */
+ let ahead:ReturnType<typeof createReadAhead>|undefined;
  const touch=(object:string)=>{reading?.add(object.toLowerCase());};
- const changed=(objects?:Iterable<string>)=>{
+ /** Records of these Objects (all without a list) were saved, here or elsewhere. */
+ const forgetAhead=(objects?:Iterable<string>)=>ahead?.forget(objects&&new Set([...objects].map(name=>name.toLowerCase())));
+ /** These records were saved, or are about to be. */
+ const savedAhead=(object:string,records:Iterable<readonly [string,Row|null]>)=>ahead?.saved(object,[...records].map(([id,row])=>
+  [savedId(id),row&&{...heldValues(object,savedId(id)),...Object.fromEntries(Object.entries(row).map(([field,value])=>[field,mapValue(value)]))}] as const));
+ /** All this page knows of a record; a field without a value is not in its row, so it is given here. */
+ const heldValues=(object:string,id:string):Row=>{
+  const known:Row={};
+  for(const set of code.recordSets)if(set.object.toLowerCase()===object.toLowerCase()){
+   const row=sets.get(set.key)?.rows.find(item=>item.Id===id);
+   if(row)for(const field of set.fields??[])known[field]=row[field]??'';
+  }
+  return known;
+ };
+ const changed=(given?:Iterable<string>)=>{
+  const objects=given&&[...given];
   version++;
+  // Drawing again (a total came, a list was read) is not a saved record: those are forgotten where
+  // they are told of (forgetAhead). Without the live stream nobody tells.
+  if(host.live?.()!==true)forgetAhead(objects);
   if(objects){
-   const names=new Set([...objects].map(name=>name.toLowerCase()));
+   const names=new Set(objects.map(name=>name.toLowerCase()));
    for(const [id,objectsRead] of reads)
-    if([...objectsRead].some(name=>names.has(name)))componentChanges.set(id,(componentChanges.get(id)??0)+1);
+    if([...objectsRead].some(name=>names.has(name)))toCheck.add(id);
   }else everything++;
   listeners.forEach(listener=>listener());
  };
  /** Run a component's formula noting what it reads. */
- const tracked=<A extends unknown[],R>(componentId:string,run:(...args:A)=>R)=>(...args:A):R=>{
-  let objectsRead=reads.get(componentId);
-  if(!objectsRead){objectsRead=new Set();reads.set(componentId,objectsRead);}
-  const before=reading;reading=objectsRead;
-  try{return run(...args);}finally{reading=before;}
+ const tracked=(componentId:string,run:(row:Row,rows?:readonly Row[])=>unknown)=>{
+  const own=(row:Row,rows?:readonly Row[]):unknown=>{
+   let objectsRead=reads.get(componentId);
+   if(!objectsRead){objectsRead=new Set();reads.set(componentId,objectsRead);}
+   const before=reading;reading=objectsRead;
+   try{
+    const value=run(row,rows);
+    answersOf(componentId).note(own,run,row,rows,value);
+    return value;
+   }catch(error){answersOf(componentId).failed(own,run,row,rows,error);throw error;}
+   finally{reading=before;}
+  };
+  return own;
  };
  // A formula text that was not converted at publish redraws once the converter has loaded.
  onFormulaCompilerReady(changed);
@@ -577,6 +650,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     return this.matching(object,[...merged.values()],criteria)
      .sort((a,b)=>String(a.CreatedAt??'').localeCompare(String(b.CreatedAt??'')));
    }
+   const read=this.mode==='tap'?ahead?.rows(object,criteria):undefined;
+   if(read){
+    const merged=new Map(read.map(row=>[String(row.Id),row]));
+    for(const [id,row] of this.overlay.get(object)??[]){if(row)merged.set(id,row);else merged.delete(id);}
+    return this.matching(object,[...merged.values()],criteria);
+   }
    return notHeld('Rows of '+object+' are not on this page',object,criteria);
   }
   /**
@@ -603,7 +682,16 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    const own=criteria.filter(([field])=>!field.includes('.')),across=criteria.filter(([field])=>field.includes('.'));
    const found=rows.filter(row=>rowMatches(row,own));
    if(!across.length)return found;
-   return found.filter(row=>rowMatches({...row,...Object.fromEntries(across.map(([field])=>[field,this.across(object,row,field)]))},across));
+   try{return found.filter(row=>rowMatches({...row,...Object.fromEntries(across.map(([field])=>[field,this.across(object,row,field)]))},across));}
+   catch(error){
+    // The other rows point at records too: all of them are read in one go.
+    if(error instanceof NotHeld&&this.mode==='tap'){
+     const lookups=across.map(([field])=>field.split('.')).filter(([lookup,,...more])=>!more.length&&host.lookupTarget?.(object,lookup)===error.object);
+     if(lookups.length===1)error.via=[object,lookups[0][0]];
+     error.ids=[...new Set(lookups.flatMap(([lookup])=>found.map(row=>savedId(String(row[lookup]??'')))))].filter(isRecordId);
+    }
+    throw error;
+   }
   }
   /** One value across a lookup of a held row. */
   private across(object:string,row:Row,path:string):unknown{
@@ -619,6 +707,13 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
      // A field without a value is not in the row; one the page's code never names is not sent at all.
      if(record){touch(set.object);return record[field]??'';}
     }
+   }
+   // The record it points at: read ahead (readAhead.ts), or named so that it will be next time.
+   const target=more.length?undefined:host.lookupTarget?.(object,lookup);
+   if(target&&isRecordId(id)){
+    const read=this.mode==='tap'?sets.recordElsewhere(target,id,field)??ahead?.row(target,id):undefined;
+    if(read){touch(target);return read[field]??'';}
+    return notHeld(object+'.'+path+' is not on this page',target,[['Id',id]]);
    }
    return notHeld(object+'.'+path+' is not on this page',object,[[path,'']]);
   }
@@ -660,7 +755,9 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     const row=sets.get(set.key)?.rows.find(item=>item.Id===id);
     if(row)return row;
    }
-   return notHeld('Row '+id+' of '+object+' is not on this page',object);
+   const read=this.mode==='tap'?ahead?.row(object,id):undefined;
+   if(read)return read;
+   return notHeld('Row '+id+' of '+object+' is not on this page',object,isRecordId(id)?[['Id',id]]:undefined);
   }
   async create(object:string,given:unknown){
    const pairs=toPairs(given);
@@ -717,7 +814,34 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   async service(name:string):Promise<never>{return notHeld(name+' runs on the server');}
  }
 
+ /** The records a set got last: the newest two, and the two added last (an older sale paid now). */
+ const lastOf=(key:string):string[]=>{
+  const rows=sets.get(key)?.rows??[];
+  const newest=[...rows].sort((a,b)=>String(b.CreatedAt??'').localeCompare(String(a.CreatedAt??''))).slice(0,2);
+  return [...new Set([...newest,...rows.slice(-2)].map(row=>savedId(String(row.Id))))].filter(id=>isRecordId(id)&&!isOptimisticId(id));
+ };
+ if(host.readRows)ahead=createReadAhead({name:host.page??'',read:host.readRows,
+  busy:()=>waitingTaps.length>0||Boolean(setsLoading),
+  saving:()=>waitingTaps.length>0,
+  setOf:id=>{
+   const found=code.recordSets.filter(set=>lastOf(set.key).includes(id));
+   return found.sort((a,b)=>sets.get(a.key)!.rows.length-sets.get(b.key)!.rows.length)[0]?.key;
+  },
+  recordsOf:key=>lastOf(key),
+  pointedAt:(object,lookup)=>[...new Set(code.recordSets.filter(set=>set.object===object)
+   .flatMap(set=>(sets.get(set.key)?.rows??[]).map(row=>savedId(String(row[lookup]??'')))))].filter(isRecordId),
+  async attempt(key){
+   const action=code.actions[key];
+   if(!action)return null;
+   try{await action.run(new Scope('tap',{record:{},recordId:''},{},'ffffffff'));}
+   catch(error){
+    if(error instanceof NotHeld&&!(error instanceof StillArriving)&&error.object&&Array.isArray(error.criteria))
+     return {object:error.object,criteria:error.criteria as Criteria,ids:error.ids,via:error.via};
+   }
+   return null;
+  }});
  const display=new Scope('display');
+ openSets.add(sets);
  sets.borrow(set=>toPairs(set.criteria(display)),object=>host.fieldsOf?.(object));
  const formulaCache=new Map<string,(row:Row,rows?:readonly Row[])=>unknown>();
  /** A component's formulas, worked out once: the page file never changes while the page is open. */
@@ -784,6 +908,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  /** The read of a few Objects under way (readObjects), and what is asked for after it. */
  let partRead:Promise<void>|null=null,partNext:Promise<void>|null=null;
  const partNames=new Set<string>();
+ /** The page has opened: its sets were read once. */
+ let setsRead=false;
  const api={
   code,
   /** The page reads @ThisPage.Till: this device must be set up as a Till. */
@@ -798,7 +924,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   version:()=>version,
   /** This component's own version: changes only when something it reads changed. */
   // Both counts only grow, so their sum changes whenever either does (negative: never equal to version).
-  versionFor:(componentId:string)=>reads.has(componentId)?-(1+everything+(componentChanges.get(componentId)??0)):version,
+  versionFor:(componentId:string)=>{
+   // No formula of its own (a frame, a plain button): rows that change are nothing to it.
+   if(!reads.has(componentId)&&formulaKeys.get(componentId)?.length)return version;
+   checked(componentId);
+   return -(1+everything+(componentChanges.get(componentId)??0));
+  },
   /** A compiled display formula for this component property, or null. */
   formula(key:string):((row:Row,rows?:readonly Row[])=>unknown)|null{
    const run=code.formulas[key];
@@ -854,6 +985,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    for(const id of componentIds)componentChanges.set(id,(componentChanges.get(id)??0)+1);
    listeners.forEach(listener=>listener());
   },
+  /** The page is closed. */
+  stop(){ahead?.stop();openSets.delete(sets);},
   hasAction:(key:string)=>Object.prototype.hasOwnProperty.call(code.actions,key),
   /** Load every record set for the current state (one request). */
   loadSets(rowObject='',options?:{shownOnly?:boolean;shown?:Record<string,string[]>}):Promise<void>{
@@ -863,6 +996,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    // one read at a time, and everything asked meanwhile is ONE more read, made after it so it has
    // what was saved or set in between. A new page session does not wait for the old one's rows.
    const session=host.sessionId();
+   // Asked for again later (the connection was away, something was saved): what was read ahead is as old.
+   if(setsRead)forgetAhead();else ahead?.look(0);
    if(fullRead?.session===session){
     if(nextRead?.session===session)return nextRead.done;
     const queued={session,done:fullRead.done.catch(()=>undefined).then(()=>{
@@ -874,7 +1009,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    }
    const read={session,done:readSets(rowObject)};
    fullRead=read;
-   const over=()=>{if(fullRead===read)fullRead=null;};
+   const over=()=>{if(fullRead===read)fullRead=null;if(!nextRead)setsRead=true;};
    read.done.then(over,over);
    return read.done;
   },
@@ -904,6 +1039,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    * record sets over them, keeping what is on screen until the new values arrive. */
   async liveChanged(objects:readonly string[],withoutRows:readonly string[]=objects){
    const names=new Set(objects.map(name=>name.toLowerCase()));
+   // The others came with their rows (applyLiveRows).
+   if(withoutRows.length)forgetAhead(withoutRows);
    // Held rows were patched from the change itself (applyLiveRows); only changes that
    // came without rows (bulk saves) read the held sets again.
    const reread=new Set(withoutRows.map(name=>name.toLowerCase()));
@@ -918,10 +1055,11 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   rowSavedAs(from:string,to:string){
    const own=(row:Row)=>Object.values(row).includes(from)?Object.fromEntries(Object.entries(row).map(([key,value])=>[key,value===from?to:value])):row;
    for(const [key,held] of [...sets])if(held.rows.some(row=>own(row)!==row))sets.set(key,{...held,rows:held.rows.map(own)});
-   changed();
+   forgetAhead();changed();
   },
   applyLiveRows(object:string,rows:ReadonlyArray<Row>,gone:readonly string[]=[]){
    const name=object.toLowerCase();
+   savedAhead(object,[...rows.map(row=>[String(row.Id??''),row] as const),...gone.map(id=>[id,null] as const)]);
    const removed=new Set(gone);
    let any=false;
    const scope=new Scope('display');
@@ -966,7 +1104,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    await previous;
    try{
     return await runTap(action,key,ev,rowObject,io,release);
-   }finally{release();}
+   }finally{release();ahead?.look();}
   },
  };
  /** Read the sets over these Objects only (saved by a popup, a Flow, another screen). One read at
@@ -974,6 +1112,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  function readObjects(objects:readonly string[]):Promise<void>{
   // A full read is under way: one more after it has everything.
   if(fullRead?.session===host.sessionId())return api.loadSets();
+  forgetAhead(objects);
   objects.forEach(object=>partNames.add(object));
   if(partNext)return partNext;
   const run=()=>{
@@ -1055,6 +1194,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
       tap=new Scope('tap',event,record,batch);
       continue;
      }
+     if(!(error instanceof StillArriving))ahead?.missed(key,Boolean(record.Id)||Boolean(event.recordId));
      note(key,error.object?'unheld:'+error.object:'unheld',error.object||undefined,error.criteria);
     }
     break;
@@ -1078,7 +1218,9 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    // other UI steps (PRINT, ...) still wait for the saved rows.
    // Not a popup for a row this tap creates: its Id is only provisional until the save,
    // so that popup opens after the save, with the saved Id (else it shows an empty record).
-   const early=predicted?earlyScreens(tap.effects,tap.changes):[];
+   // A tap that ends by closing its popup (Clear sale) closes it at once too; the save goes on behind.
+   const closes=predicted&&!tap.unsure&&closesAtOnce(tap.effects);
+   const early=!predicted?[]:closes?closeFirst(untilClosed(tap.effects)):earlyScreens(tap.effects,tap.changes);
    // The prediction goes with the save: the server shows it at once on this login's other
    // screens (a customer display), then replaces it with the saved rows.
    noteOwnBatch(batch);
@@ -1100,13 +1242,15 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    if(predicted){
     // Only what reads the rows this tap changes draws again (a tap used to redraw the whole page).
     applyOverlay(tap);
+    for(const [object,rows] of tap.overlay)savedAhead(object,rows);
     drawPrediction=()=>{
      drawPrediction=()=>{};
      if(tap.overlay.size)changed(tap.overlay.keys());
      io.show({changes:tap.changes,state:{...tap.stateChanges},optimistic:batch});
     };
     // The popup first, the page under it right after: the popup is what the tap asked for.
-    if(early.length&&early.every(effect=>effect.args.some(arg=>String(arg).trim().toLowerCase()==='popup'))){
+    // A popup that closes goes first too, then the page under it is drawn.
+    if(closes||early.length&&early.every(effect=>effect.args.some(arg=>String(arg).trim().toLowerCase()==='popup'))){
      void io.effects(early).catch(reportedAs('Popup did not open'));
      afterDrawing(()=>drawPrediction());
     }else{
@@ -1137,12 +1281,14 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     // Undo the screen change: the held rows and lists go back to what SQL has
     // (taps made after this one keep their predictions until their own answers).
     if(predicted){
-     sets.clear();for(const [k,v] of before)sets.set(k,v);reapplyWaiting(seq);changed();
+     sets.clear();for(const [k,v] of before)sets.set(k,v);reapplyWaiting(seq);forgetAhead();changed();
      // `before` is from when this tap was made: what other taps saved since is read again.
      if(savedTaps!==savedBefore)void api.loadSets().catch(reportedAs('Record sets did not load'));
     }
     io.show({changes:[],state:{},failed:true,replaces:predicted?batch:undefined});
-    if(early.length)await io.effects([{name:'CLOSESCREEN',args:[]}]).catch(()=>undefined);
+    // Its popup is closed already: what went wrong is said over the page.
+    if(closes)await io.effects([{name:'INFO',args:[result.error||'The save failed; nothing was saved','','','OK']}]).catch(()=>undefined);
+    else if(early.length)await io.effects([{name:'CLOSESCREEN',args:[]}]).catch(()=>undefined);
     throw Error(result.error||'The save failed; nothing was saved');
    }
    // The server took the other branch (it read what this page does not hold): close what the
@@ -1161,6 +1307,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    if(predicted)noteSavedIds(tap.changes,result.changes);
    // An older answer arriving after a newer one never replaces the newer saved rows.
    const redraw=new Set(result.changes.map(change=>change.objectApiName));
+   for(const [object,rows] of tap.overlay)savedAhead(object,rows);
+   for(const change of result.changes)savedAhead(change.objectApiName,[[String(change.record.Id??''),change.operation==='delete'?null:change.record]]);
    for(const [setKey,value] of Object.entries(result.sets))if(seq>(answeredSeq.get(setKey)??0)){
     answeredSeq.set(setKey,seq);
     readSeqOf.set(setKey,Math.max(sentAfter,readSeqOf.get(setKey)??0));
@@ -1218,6 +1366,23 @@ const nowSaved=(effect:Effect):Effect=>({...effect,args:effect.args.map(arg=>typ
 export function sameEffect(a:Effect,b:Effect):boolean{
  if(a.name!==b.name||a.args.length!==b.args.length)return false;
  return a.args.every((arg,index)=>String(arg??'').trim().toLowerCase()===String(b.args[index]??'').trim().toLowerCase());
+}
+/** The steps up to the one that closes this popup. What comes after it (PRINT, a message) waits for the save. */
+const untilClosed=(effects:readonly Effect[]):Effect[]=>effects.slice(0,effects.findIndex(closesPopup)+1);
+/** Turning a tab of another page (a customer display) is a trip to the server: the popup closes before it. */
+export const closeFirst=(effects:readonly Effect[]):Effect[]=>{
+ const display=(effect:Effect)=>effect.name==='SCREEN'&&Boolean(effect.args[3])&&String(effect.args[1]??'').trim().toLowerCase()!=='current';
+ return effects.every(effect=>display(effect)||closesPopup(effect))
+  ?[...effects.filter(closesPopup),...effects.filter(effect=>!closesPopup(effect))]:[...effects];
+};
+const closesPopup=(effect:Effect):boolean=>effect.name==='CLOSESCREEN'&&String(effect.args[0]??'').trim().toLowerCase()!=='second';
+/** Steps that close this popup, with nothing before it but turning a tab; after it only what waits for the save anyway. */
+export function closesAtOnce(effects:readonly Effect[]):boolean{
+ return effects.filter(closesPopup).length===1
+  &&untilClosed(effects).every(effect=>effect.name==='CLOSESCREEN'||effect.name==='SCREEN'
+   &&!effect.args.some(arg=>/^(?:popup|fullscreen|forced|second)$/i.test(String(arg).trim())))
+  &&effects.slice(untilClosed(effects).length).every(effect=>effect.name==='CLOSESCREEN'||effect.name==='PRINT'||effect.name==='INFO'
+   ||effect.name==='SCREEN'&&!effect.args.some(arg=>/^(?:popup|fullscreen|forced|second)$/i.test(String(arg).trim())));
 }
 /** Popups a prediction may open at once: SCREEN steps that name no row this tap creates. */
 export function earlyScreens(effects:readonly Effect[],changes:readonly RecordChange[]):Effect[]{

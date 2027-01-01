@@ -341,6 +341,8 @@ export function connectPageLive(target:PageLiveTarget,
   // for this user, the page reads its rows again (onPermissionsChanged below).
   if(event.kind==='permissions'){void refreshPermissions(true);return;}
   if(event.kind==='preview'||event.kind==='settled'){
+   // This page's own tap: it drew it already.
+   if(event.from===ledger)return;
    // The device this display follows tapped on a sale the display is not on yet (a new
    // sale): it moves to that sale first, then the tap draws there.
    if(event.tap.device&&event.tap.session&&target.follow?.(event.tap.device,event.tap.session)){ledger.waiting.clear();ledger.real.clear();}

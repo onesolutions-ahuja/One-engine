@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type { PropertyPanelModel } from '../../SmartRibbon';
 import RibbonColorPalette from '../../RibbonColorPalette';
-import { readRules, writeRules, type FormatRule, type FormatRules } from './conditionalFormatting';
+import { readRules, writeRules, type FormatRule, type FormatRules } from './formattingRules';
 
 type Model = NonNullable<Extract<PropertyPanelModel, { kind: 'design' }>['conditional']>;
 

@@ -22,6 +22,12 @@ test('a refused call is over too, and the answer is passed on unchanged',async()
  assert.equal(await onItsWay('/records/Product',Promise.resolve(7)),7);
  await assert.rejects(onItsWay('/records/Product',Promise.reject(Error('no'))),/no/);
 });
+test('lines that stay open all day do not keep the app covered',()=>{
+ const open=new Promise<number>(()=>undefined);
+ for(const path of ['/live-changes','/device-presence'])assert.equal(onItsWay(path,open),open);
+ const code=readFileSync(new URL('../go-ui/cover.ts',import.meta.url),'utf8');
+ assert.match(code,/live-changes\|device-presence/);
+});
 test('the cover is in the page itself, before any code',()=>{
  const html=readFileSync(new URL('../go-ui/index.html',import.meta.url),'utf8');
  assert.ok(html.indexOf('id="go-cover"')<html.indexOf('id="root"'));

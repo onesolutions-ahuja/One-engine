@@ -42,6 +42,27 @@ test('a full basket is read in one trip, and all lines of a sale instead of one 
  basket.stop();
 });
 
+test('the lines whose product is a kitchen item: the lines of the sale are read, the tap picks',async()=>{
+ const A='11111111-1111-4111-8111-111111111111',reads:unknown[]=[];
+ const of=(criteria:[string,unknown][])=>{
+  const ahead=createReadAhead({name:'k1',busy:()=>false,read:async(object,asked)=>{reads.push([object,asked]);return [{Id:'l1'}];},
+   attempt:async()=>ahead.rows('CartLine',criteria)?null:{object:'CartLine',criteria}});
+  return ahead;
+ };
+ const pay=of([['Cart',A],['Status','Open'],['Product.Kitchen',true]]);
+ pay.missed('pay:complete',false);
+ await wait(400);
+ assert.deepEqual(reads,[['CartLine',[['Cart',A]]]]);
+ pay.stop();
+ // Nothing names a record: that would be half the shop.
+ reads.length=0;
+ const all=of([['Status','Open'],['Product.Kitchen',true]]);
+ all.missed('pay:complete',false);
+ await wait(400);
+ assert.deepEqual(reads,[]);
+ all.stop();
+});
+
 test('the next sale: all that was needed before is read at once, for the new sale, while the page still opens',async()=>{
  const kept=new Map<string,string>(),had=(globalThis as {window?:unknown}).window;
  (globalThis as {window?:unknown}).window={localStorage:{getItem:(key:string)=>kept.get(key)??null,setItem:(key:string,value:string)=>{kept.set(key,value);}}};

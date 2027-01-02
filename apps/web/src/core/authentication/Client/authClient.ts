@@ -1,3 +1,4 @@
+import {noteCall} from '../../pages/PageRuntime/quiet';
 import { currentFormFactor } from '../../workspace/Responsive/useFormFactor';
 import {renamedAppId,shortAppEntry} from '../../workspace/Navigation/shortAppEntry';
 import {guestSessionHeaders} from '../GuestAccess/guestAccess';
@@ -144,7 +145,14 @@ export function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return request;
 }
 
-async function performApiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+/** Counted, so that screens are built ahead only while nothing else is on its way (quiet.ts).
+ * The stream of live changes never ends: not counted. */
+function performApiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const answer = sendApiRequest<T>(path, init);
+  return path.startsWith('/live-changes') ? answer : noteCall(answer);
+}
+
+async function sendApiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   assertRecordSaveAllowed(path, init);
   const send = (token: string | undefined) => fetch(`${apiBase}${path}`, {
     ...init,

@@ -14,6 +14,8 @@ import {SheetCloseButton,useSwipeToClose} from './sheetChrome';
 const modalStyles=`dialog.formula-screen-modal{padding:0;border:0;border-radius:var(--formula-screen-radius,12px);overflow:auto;
  max-width:94vw;max-height:94vh;box-shadow:0 24px 64px rgba(0,0,0,.35);background:#fff}
 dialog.formula-screen-modal::backdrop{background:rgba(0,0,0,.4)}
+/* Opened as a popover (quickPopup.ts) it has the shade: the browser's own backdrop made the page twice as dark. */
+dialog.formula-screen-modal[popover]::backdrop{display:none}
 .formula-screen-shade{position:fixed;inset:0;width:auto;height:auto;margin:0;padding:0;border:0;background:rgba(0,0,0,.4);animation:formula-screen-dim .25s ease-out}
 .formula-screen-shade.formula-screen-leaving{animation:formula-screen-clear .2s ease-in forwards;pointer-events:none}
 .formula-screen-shade.formula-screen-under{animation:formula-screen-clear .25s ease-out forwards}

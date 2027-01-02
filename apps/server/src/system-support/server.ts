@@ -3863,8 +3863,23 @@ export async function bootstrapFreshTenant(db:SqlPersistence,env:NodeJS.ProcessE
   });
   return true;
 }
+/**
+ * A developer's PC on the live database (npm run local): the live server does the upkeep.
+ * No migrations or seeding, no expired-field purge, no sending of waiting emails and callouts,
+ * and only this PC can reach it.
+ */
+export const isLocalMode=(env:NodeJS.ProcessEnv=process.env):boolean=>env.METADRIVE_LOCAL==='true';
+async function startLocalServer(db:SqlPersistence){
+  try{await db.verifySchema();}
+  catch(error){await db.close();throw error;}
+  const port=Number(process.env.PORT??10000);
+  if(!Number.isInteger(port)||port<1||port>65535){await db.close();throw new Error('Invalid PORT');}
+  console.info('Local mode: no migrations, clean-up or sending on port',port);
+  return createSystemServer(db).listen(port,'127.0.0.1');
+}
 export async function startSystemServer() {
   const db=new SqlPersistence(process.env.DATABASE_URL??'');
+  if(isLocalMode())return startLocalServer(db);
   try { await applySystemMigrations(db); await db.verifySchema();
     await retireRemovedApps(db); // Discontinue catalog listings without removing tenant records.
     await backfillAppAssets(db).then(count=>{if(count)console.info('App pictures stored:',count);})

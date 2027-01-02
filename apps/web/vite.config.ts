@@ -1,3 +1,4 @@
+import { createReadStream, existsSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
@@ -17,7 +18,23 @@ const formulaEngineSourcePlugin = {
   }
 };
 
+// The component library is built apart (build-component-library.mjs); the live server sends it from dist.
+const componentLibraryPlugin = {
+  name: 'component-library-from-dist',
+  configureServer(server: import('vite').ViteDevServer) {
+    const folder = resolve(webRoot, 'dist/component-library');
+    server.middlewares.use('/component-library', (request, response, next) => {
+      const file = resolve(folder, '.' + decodeURIComponent((request.url ?? '/').split('?')[0]));
+      if (!file.startsWith(folder + sep) || !existsSync(file)) { next(); return; }
+      response.setHeader('content-type', file.endsWith('.json') ? 'application/json' : 'text/javascript');
+      createReadStream(file).pipe(response);
+    });
+  }
+};
+
 const apiProxyTarget = process.env.METADRIVE_API_PROXY_TARGET ?? 'http://127.0.0.1:10000';
+// npm run local: the server finds the company by its web address, so calls carry that address.
+const localOrigin = process.env.METADRIVE_LOCAL_ORIGIN;
 // The custom-domain Pages deployment is rooted at /, not /metadrive/.
 // Keep the project-path default for repositories without a custom domain; this repository is uneengine.
 const pagesBase = process.env.GITHUB_PAGES_BASE_PATH ?? '/uneengine/';
@@ -33,7 +50,7 @@ const frontendBuild = {
 };
 
 export default defineConfig({
-  plugins: [formulaEngineSourcePlugin, react(), {
+  plugins: [formulaEngineSourcePlugin, componentLibraryPlugin, react(), {
     name: 'frontend-release-manifest',
     apply: 'build',
     generateBundle() {
@@ -61,10 +78,15 @@ export default defineConfig({
     },
     proxy: {
       '/health': { target: apiProxyTarget },
+      '/services/': { target: apiProxyTarget },
       '/api': {
         target: apiProxyTarget,
         configure(proxy) {
-          proxy.on('proxyReq', (proxyRequest) => proxyRequest.removeHeader('origin'));
+          proxy.on('proxyReq', (proxyRequest) => {
+            if (!localOrigin) { proxyRequest.removeHeader('origin'); return; }
+            proxyRequest.setHeader('origin', localOrigin);
+            proxyRequest.setHeader('referer', localOrigin + '/');
+          });
         }
       }
     }

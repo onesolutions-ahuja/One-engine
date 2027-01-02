@@ -120,18 +120,28 @@ async function openPageTab(page:string,multiPage:string,tab:number,context:PageA
   }
  }catch{/* another site is open in it */}
  const device=tillDeviceKey();
+ // Asked before on this device and no other screen shows it: it opens here at once, and the
+ // question goes along behind (a screen paired since is known to the next tap).
+ const askedKey='md.screen.elsewhere:'+device+'|'+key;
+ const known=(()=>{try{return window.localStorage.getItem(askedKey);}catch{return null;}})();
+ const goHere=()=>{
+  const route=resolvePageActionRoute({navigationTargetType:'App Page',navigationPageApiName:page},context);
+  if(!route)throw Error('Page '+page+' is not in this app');
+  rememberRequestedTab(page,multiPage,tab);
+  onNavigate(route);
+ };
+ const early=openHere&&!second&&known==='0';
+ if(early)goHere();
  // Loaded here only: the sign-in client is not needed to open ordinary screens.
  const {apiRequest}=await import('../../authentication/Client/authClient');
  const {screens}=/^[A-Za-z0-9_-]{16,128}$/.test(device)
   ?await apiRequest<{screens:number}>('/screens/tab',{method:'POST',body:JSON.stringify({deviceKey:device,page,multiPage,tab})})
+   .then(answer=>{try{window.localStorage.setItem(askedKey,String(answer.screens));}catch{/* private window */}return answer;})
    .catch(()=>({screens:0}))
   :{screens:0};
  // The tab is stored for this device either way: displays that mirror it pick it up.
- if(second||screens>0||!openHere)return {navigated:true};
- const route=resolvePageActionRoute({navigationTargetType:'App Page',navigationPageApiName:page},context);
- if(!route)throw Error('Page '+page+' is not in this app');
- rememberRequestedTab(page,multiPage,tab);
- onNavigate(route);
+ if(early||second||screens>0||!openHere)return {navigated:true};
+ goHere();
  return {navigated:true};
 }
 

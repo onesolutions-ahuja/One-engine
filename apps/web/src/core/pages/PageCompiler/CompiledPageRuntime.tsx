@@ -196,6 +196,12 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   &&components.some(item=>/\.Visible\s*=/i.test(JSON.stringify((item.properties?.actionFlows as Record<string,unknown>|undefined)?.pageLoad??''))),[components]);
  const [opening,setOpening]=useState(()=>opensBox&&!waiting&&!pageGate?.paused);
  const openingRef=useRef<HTMLStyleElement|null>(null);
+ // A page kept ready runs its Page Load again each time it opens: the same then, before the first draw.
+ useEffect(()=>opensBox&&!waiting?pageGate?.subscribe(()=>{
+  if(pageGate.paused)return;
+  openingRef.current?.setAttribute('data-page-opening','');
+  setOpening(true);
+ }):undefined,[opensBox,waiting,pageGate]);
  useEffect(()=>{
   if(opening){const timer=window.setTimeout(()=>setOpening(false),OPENING_MS);return ()=>window.clearTimeout(timer);}
   // Popups of later taps move; what was there as the page opened does not.
@@ -1188,6 +1194,8 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
      show:update=>{
       const stateChanges=Object.entries(update.state).map(([key,value])=>({key,value}));
       if(stateChanges.length)applyState(stateChanges);
+      // Foretold: the page knows what it opens with, no need to wait for the server.
+      if(action.event==='pageLoad')runtime.pageLoaded();
       // Failed: every list reads SQL again, so the predicted change disappears.
       if(update.failed){
        if(update.replaces){runtime.ownTaps.waiting.delete(update.replaces);runtime.ownTaps.answered.add(update.replaces);}
@@ -1259,7 +1267,8 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   if(startKey)started.current=startKey;
   if(loadReady)loaded.current=true;
   if(startKey)void actionRef.current({event:'start',value:{}}).catch((error:unknown)=>{reportPageError('Start action failed',error);});
-  if(loadReady)void actionRef.current({event:'pageLoad',value:{}}).catch((error:unknown)=>{reportPageError('Page Load failed',error);});
+  if(loadReady)void actionRef.current({event:'pageLoad',value:{}}).catch((error:unknown)=>{reportPageError('Page Load failed',error);})
+   .then(()=>runtime.pageLoaded());
  };
  useEffect(()=>gate?.subscribe(()=>{if(!gate.paused)opened.current();}),[gate]);
  // @Pages.<this page>.SubName from another page or the followed till: the page's Public Sub

@@ -1,4 +1,6 @@
 import {apiRequest,ApiRequestError,currentSessionUserId,setAccessToken,setSessionUserId} from '../Client/authClient';
+import {getAuthenticatedFormulaBindingContext} from '../../components/RegisteredComponent/fieldExpressionRuntime';
+import {refreshPermissions} from '../../pages/PageRuntime/permissionRefresh';
 import {forgetLockedScreen} from '../../pages/PageRuntime/screenFormula';
 import {noteSignIn} from '../../pages/PageRuntime/readyScreens';
 import {restoreTillWork,setActiveTillUser,setTillLocked,stashTillWork} from './tillDevice';
@@ -39,6 +41,9 @@ export async function staffSignIn(userId:string,secret:string,next?:string,opens
   if(session.staff.userId)setSessionUserId(session.staff.userId);
   setTillLocked(false);forgetLockedScreen();
   if(opensNext){
+   // The same person unlocking: the page has their details already, so it opens at once. They are
+   // read again behind it, and a right changed meanwhile redraws the page (the server checks each save).
+   if(samePerson(session.staff)){void refreshPermissions();return 'staff';}
    // Same token: a full reload ("Restoring session…") would only re-read what /auth/me gives here.
    try{await apiRequest('/auth/me');return 'staff';}catch{/* reload below */}
   }
@@ -59,6 +64,12 @@ export async function staffSignIn(userId:string,secret:string,next?:string,opens
  // No page to open in-app (or the read above failed): reload, landing on `next`.
  openAfterSignIn(next);
  return 'reloading';
+}
+
+/** Are the signed-in details here (the last /auth/me) those of this Staff Member? */
+function samePerson(staff:{id:string;userId?:string}):boolean{
+ const user=getAuthenticatedFormulaBindingContext()?.user;
+ return Boolean(staff.id&&staff.userId&&user?.StaffId===staff.id&&user.Id===staff.userId);
 }
 
 /** Only a path on this site (/…): never another site. */

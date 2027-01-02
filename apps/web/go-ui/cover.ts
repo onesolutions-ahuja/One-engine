@@ -33,9 +33,9 @@ export function finished(behind:Behind,waiting:Waiting,now:number):boolean{
 }
 
 let calls=0;
-/** A call the page waits for. The stream of live changes never ends, so it does not count. */
+/** A call the page waits for. Live changes and "this device is on" never end, so they do not count. */
 export function onItsWay<T>(path:string,answer:Promise<T>):Promise<T>{
- if(/^\/live-changes/.test(path))return answer;
+ if(/^\/(?:live-changes|device-presence)(?:\/|$)/.test(path))return answer;
  calls++;
  const over=()=>{calls--;};
  answer.then(over,over);

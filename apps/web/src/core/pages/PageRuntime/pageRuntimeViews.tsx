@@ -1447,9 +1447,9 @@ function LightningAppRuntime({
   },[page,pageReady,pages,apps,appId,requestedLayout,viewportWidth,pageDefinitionCache,previewPage,printPreview,compiledPageProp,libraryComponents,runPublishedCode]);
   // Kept ready (Publish GO): its popups are built ahead too, and this page when all it needs is here.
   useEffect(()=>{
-    if(!page||!pageReady||previewPage||printPreview||!keepsReady())return;
+    if(!page||!pageReady||previewPage||printPreview||!keepsReady(appId))return;
     try{notePopups(popupsIn(JSON.stringify(page.components)));}catch{/* no popups */}
-  },[page,pageReady,previewPage,printPreview]);
+  },[page,pageReady,previewPage,printPreview,appId]);
   const [buildNow,setBuildNow]=useState(false);
   const canBuild=pageReady&&!libraryPending;
   useEffect(()=>{if(ahead&&canBuild)startTransition(()=>setBuildNow(true));},[ahead,canBuild]);

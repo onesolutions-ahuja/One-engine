@@ -5,7 +5,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildAhead,openKept,popupName,popupsIn,type KeptPage} from '../src/core/pages/PageRuntime/readyScreens';
+import {buildAhead,nowNamed,openKept,popupName,popupsIn,type KeptPage} from '../src/core/pages/PageRuntime/readyScreens';
 import {createTabGate} from '../src/core/pages/PageRuntime/keptTabs';
 import {handOver} from '../src/core/pages/PageCompiler/pageStartAction';
 import {connectPageLive} from '../src/core/pages/PageCompiler/pageLiveWiring';
@@ -13,6 +13,17 @@ import {onSavedId,rememberSavedId,savedIdOf,withSavedIds} from '../src/core/page
 import {standsStill} from '../src/core/pages/PageRuntime/keptTabs';
 
 const none:readonly KeptPage<string>[]=[];
+test('who works here is told after the lock page opened: the same page stays; after a sign-in it does not',()=>{
+ const start=openKept(none,'home','/','u|');
+ const told=openKept(nowNamed(start,'u|','u|ann',false),'home','/','u|ann');
+ assert.deepEqual(told.map(item=>[item.id,item.who,item.builtAs]),[[start[0].id,'u|ann','u|']]);
+ assert.equal(nowNamed(told,'u|','u|ann',false)[0],told[0],'once');
+ // Signed out, or Bob: never Ann's page.
+ for(const who of ['u|','u|bob'])assert.equal(openKept(nowNamed(told,'u|',who,true),'home','/',who).some(item=>item===told[0]),false);
+ // A PIN typed here, or another user: an untouched page.
+ assert.equal(nowNamed(start,'u|','u|ann',true),start);
+ assert.equal(nowNamed(start,'u|','v|ann',false),start);
+});
 test('the page built ahead is the one that opens; the next person gets an untouched one',()=>{
  let pages=buildAhead(none,'till','/till','ann');
  pages=buildAhead(pages,'stock','/stock','ann');

@@ -54,6 +54,9 @@ export function openQuickPopup(dialog:HTMLDialogElement,escape:()=>void):()=>voi
  // A tap beside the popup does nothing, and the field being typed in keeps the focus.
  shade.addEventListener('pointerdown',event=>event.preventDefault());
  shade.addEventListener('mousedown',event=>event.preventDefault());
+ // One popup makes way for the next (age check, then payment): the page behind stays dimmed between them.
+ const last=[...document.querySelectorAll<HTMLElement>('.formula-screen-shade.formula-screen-leaving:not(.formula-screen-under)')].pop();
+ if(last){shade.style.setProperty('--shade-from',getComputedStyle(last).opacity);last.style.visibility='hidden';}
  document.body.append(shade);
  dialog.setAttribute('popover','manual');
  shade.showPopover();dialog.showPopover();
@@ -61,11 +64,14 @@ export function openQuickPopup(dialog:HTMLDialogElement,escape:()=>void):()=>voi
  dialog.setAttribute('open','');
  const mine:Open={dialog,shade,escape};
  if(!stack.length){document.addEventListener('keydown',onKey,true);document.addEventListener('focusin',onFocus,true);}
+ // One grey layer, under the top popup: two made the page darker, and lighter again as the lower one closed.
+ stack.at(-1)?.shade.classList.add('formula-screen-under');
  stack.push(mine);
  focusIn(dialog);
  return ()=>{
   const at=stack.indexOf(mine);
   if(at>=0)stack.splice(at,1);
+  stack.at(-1)?.shade.classList.remove('formula-screen-under');
   if(!stack.length){document.removeEventListener('keydown',onKey,true);document.removeEventListener('focusin',onFocus,true);}
   const had=dialog.contains(document.activeElement);
   dialog.removeAttribute('open');
@@ -77,5 +83,10 @@ export function openQuickPopup(dialog:HTMLDialogElement,escape:()=>void):()=>voi
 }
 /** The shade leaves with its popup. */
 export function shadeLeaves(dialog:Element|null|undefined):void{
- stack.find(item=>item.dialog===dialog)?.shade.classList.add('formula-screen-leaving');
+ const at=stack.findIndex(item=>item.dialog===dialog);
+ if(at<0)return;
+ stack[at].shade.classList.add('formula-screen-leaving');
+ // Below another popup it goes quietly; on top, the grey goes back under the one below.
+ if(at<stack.length-1)dialog?.classList.add('formula-screen-covered');
+ else stack[at-1]?.shade.classList.remove('formula-screen-under');
 }

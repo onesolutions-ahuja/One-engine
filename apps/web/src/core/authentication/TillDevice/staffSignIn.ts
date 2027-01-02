@@ -1,5 +1,6 @@
 import {apiRequest,ApiRequestError,currentSessionUserId,setAccessToken,setSessionUserId} from '../Client/authClient';
 import {forgetLockedScreen} from '../../pages/PageRuntime/screenFormula';
+import {noteSignIn} from '../../pages/PageRuntime/readyScreens';
 import {restoreTillWork,setActiveTillUser,setTillLocked,stashTillWork} from './tillDevice';
 
 /**
@@ -32,6 +33,7 @@ export async function staffSignIn(userId:string,secret:string,next?:string,opens
   if(error instanceof ApiRequestError&&error.status===403)throw Error(error.message||'This person cannot sign in here');
   throw error;
  }
+ noteSignIn();
  // A Staff Member: the same token goes on, but they work as their own user, whoever is signed in.
  if(session.staff){
   if(session.staff.userId)setSessionUserId(session.staff.userId);

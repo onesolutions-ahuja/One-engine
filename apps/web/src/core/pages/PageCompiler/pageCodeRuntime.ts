@@ -229,6 +229,47 @@ class HeldSets extends Map<string,{rows:Row[];complete:boolean}>{
    const whole=other.pairs.every(([field,value])=>pairs.some(([f,v])=>f===field&&same(v,value)));
    if(whole||id&&other.rows.some(row=>row.Id===id))return other.rows.filter(row=>rowMatches(row,pairs));
   }
+  return this.heldTogether(object,pairs,reads);
+ }
+ /** Rows an open page's lists show (whole records). */
+ listed?:(object:string)=>readonly Row[];
+ /** The same when no one set has every field: the rest comes from what else the open pages hold of
+  * those records. The sale's total was in one set and its points in another, and Pay opened with
+  * no total at all until the save was done. */
+ private heldTogether(object:string,pairs:Criteria,reads:readonly string[]):Row[]|null{
+  const wanted=[...new Set([...reads,...pairs.map(([field])=>field)])];
+  const id=pairs.find(([field])=>field==='Id')?.[1];
+  const has=(row:Row,field:string)=>Object.prototype.hasOwnProperty.call(row,field);
+  const open=[...openSets].filter(other=>other!==this&&other.scope()===this.scope());
+  const fill=(found:Row,fields?:readonly string[]):Row|null=>{
+   const row={...found};
+   for(const field of wanted){
+    if(has(row,field)||fields?.includes(field))continue;
+    let known=false;
+    for(const other of open){
+     for(const [key,held] of other){
+      const set=other.byKey.get(key);
+      if(set?.object!==object)continue;
+      const same=held.rows.find(item=>item.Id===row.Id);
+      if(same&&(has(same,field)||set.fields?.includes(field))){row[field]=same[field]??null;known=true;break;}
+     }
+     if(known)break;
+     const listed=other.listed?.(object).find(item=>item.Id===row.Id);
+     if(listed){row[field]=listed[field]??null;known=true;break;}
+    }
+    if(!known)return null;
+   }
+   return row;
+  };
+  for(const other of sharedSets.values()){
+   if(other.scope!==this.scope()||other.set.object!==object||!other.complete||other.set.parent)continue;
+   const whole=other.pairs.every(([field,value])=>pairs.some(([f,v])=>f===field&&same(v,value)));
+   if(!whole&&!(id&&other.rows.some(row=>row.Id===id)))continue;
+   const candidates=id?other.rows.filter(row=>row.Id===id):other.rows;
+   if(candidates.length>50)continue;
+   const rows=candidates.map(row=>fill(row,other.set.fields));
+   if(rows.every(row=>row!==null))return (rows as Row[]).filter(row=>rowMatches(row,pairs));
+  }
   return null;
  }
 }
@@ -979,6 +1020,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   },
   /** Rows of a list that an open screen of this session already holds in full (else null). */
   heldRows:(object:string,pairs:Criteria,uses:(field:string)=>boolean)=>sets.heldRows(object,pairs,uses),
+  /** What this page's lists show, for a popup over it. */
+  listRows(listed:(object:string)=>readonly Row[]){sets.listed=listed;},
   /** Time went on: what these components say of it (a clock, NOW()) is drawn again. */
   tick(componentIds:readonly string[]){
    version++;

@@ -12,7 +12,8 @@ export const keepsReady=():boolean=>go()?.keepsReady===true&&!onPairedScreenPage
 export const whenQuiet:NonNullable<Go['whenQuiet']>=(run,when)=>go()?.whenQuiet?.(run,when)??(()=>undefined);
 
 /** One built page. `who`: the person it is open for, or, not opened yet, was built for. */
-export type KeptPage<Route>={id:number;name:string;route:Route;who:string;opened:boolean};
+export type KeptPage<Route>={id:number;name:string;route:Route;who:string;opened:boolean;
+ /** The name it was built with, when `who` became known later: a new one would start the page again. */builtAs?:string};
 const added=<Route>(pages:readonly KeptPage<Route>[],page:Omit<KeptPage<Route>,'id'>)=>
  [...pages,{...page,id:pages.reduce((top,item)=>Math.max(top,item.id),0)+1}];
 /**
@@ -26,6 +27,18 @@ export function openKept<Route>(pages:readonly KeptPage<Route>[],name:string,rou
  const ready=mine.find(item=>item.name===name);
  return ready?mine.map(item=>item===ready?{...item,route,who,opened:true}:item):added(mine,{name,route,who,opened:true});
 }
+/** Somebody signed in on this device since the app started (staffSignIn.ts). */
+let signedInHere=false;
+export const noteSignIn=():void=>{signedInHere=true;};
+export const someoneSignedIn=():boolean=>signedInHere;
+/**
+ * The app opens before the server has told who works here (`user|`, then `user|staff`). That person
+ * was there all along, so the open page is theirs: built anew, the lock went away and came back.
+ * Never after a sign-in on this device: then it is another person, who gets an untouched page.
+ */
+export const nowNamed=<Route>(pages:readonly KeptPage<Route>[],before:string,who:string,signedIn:boolean):readonly KeptPage<Route>[]=>
+ signedIn||before===who||!before.endsWith('|')||before==='|'||!who.startsWith(before)?pages
+  :pages.map(item=>item.who===before?{...item,who,builtAs:item.builtAs??item.who}:item);
 /** A page built before it is asked for. */
 export const buildAhead=<Route>(pages:readonly KeptPage<Route>[],name:string,route:Route,who:string):readonly KeptPage<Route>[]=>
  pages.some(item=>item.name===name&&!item.opened)?pages:added(pages,{name,route,who,opened:false});

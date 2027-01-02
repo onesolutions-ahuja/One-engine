@@ -18,6 +18,8 @@ const formulaEngineSourcePlugin = {
 };
 
 const apiProxyTarget = process.env.METADRIVE_API_PROXY_TARGET ?? 'http://127.0.0.1:10000';
+// npm run local: the server finds the company by its web address, so calls carry that address.
+const localOrigin = process.env.METADRIVE_LOCAL_ORIGIN;
 // The custom-domain Pages deployment is rooted at /, not /metadrive/.
 // Keep the project-path default for repositories without a custom domain; this repository is uneengine.
 const pagesBase = process.env.GITHUB_PAGES_BASE_PATH ?? '/uneengine/';
@@ -64,7 +66,11 @@ export default defineConfig({
       '/api': {
         target: apiProxyTarget,
         configure(proxy) {
-          proxy.on('proxyReq', (proxyRequest) => proxyRequest.removeHeader('origin'));
+          proxy.on('proxyReq', (proxyRequest) => {
+            if (!localOrigin) { proxyRequest.removeHeader('origin'); return; }
+            proxyRequest.setHeader('origin', localOrigin);
+            proxyRequest.setHeader('referer', localOrigin + '/');
+          });
         }
       }
     }

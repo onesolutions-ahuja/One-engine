@@ -9,6 +9,7 @@
     "apps/*"
   ],
   "scripts": {
+    "local": "node scripts/local.mjs",
     "dev:web": "npm run dev --workspace apps/web",
     "dev:server": "npm run dev --workspace apps/server",
     "build": "npm run build --workspace apps/web && npm run build --workspace apps/server",

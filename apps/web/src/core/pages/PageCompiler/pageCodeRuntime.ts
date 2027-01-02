@@ -1,3 +1,4 @@
+import {createLateState} from './lateState';
 import {reportPageError,reportedAs} from '../PageRuntime/pageErrorReporter';
 import {formulaShape} from '../../../component-libraries/shared/formulaCodeLookup.js';
 /**
@@ -633,7 +634,10 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     const record=this.current(object,id,true);
     const value=record?.[field];
     return value===undefined||value===null?'':value;
-   }catch{return found;}
+   }catch{
+    // Just opened: the page under this popup holds the record (the total to pay said £0.00 at first).
+    return this.mode==='display'?sets.recordElsewhere(object,id,field)?.[field]??found:found;
+   }
   }
   private related(row:unknown,path:string){
    const values=(row as {__mentionValues?:Record<string,unknown>}|null)?.__mentionValues;
@@ -1215,13 +1219,15 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   if(localKey)host.local!.write(localKey,{sets:Object.fromEntries(sets),
    coverage:Object.fromEntries([...shownCoverage].map(([key,ids])=>[key,[...ids]]))});
  }
+ /** Which tap set each value last: an answer that comes late leaves those alone. */
+ const late=createLateState();
  async function runTap(action:PageCode['actions'][string],key:string,ev:Row,rowObject:string,io:TapIo,release:()=>void):Promise<void>{
   {
    const batch=((++batches)%0x10000000).toString(16).padStart(8,'0');
    const record=(ev.record&&typeof ev.record==='object'?ev.record:ev) as Row;
    const event={...ev,record,recordId:ev.recordId??record.Id};
    let tap=new Scope('tap',event,record,batch);
-   const timing=startTap(host.page??'',key);
+   const timing=startTap(host.page??'',key),order=late.begin();
    let predicted=false;
    const before=new Map(sets),savedBefore=savedTaps;
    // Nothing in it for the server to save or read (IF(company setting, SCREEN(a), SCREEN(b))): it runs here only.
@@ -1251,6 +1257,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    // sent: the change still shows at once, and the server's copy is never behind the screen's.
    if(!action.server&&(!action.data||nothingSaved)&&(predicted||!action.reads.length)){
     if(!predicted)throw Error('This action needs the server');
+    late.shown(order,tap.stateChanges);
     io.show({changes:[],state:{...tap.stateChanges}});
     timing.shown(true);
     release();
@@ -1283,6 +1290,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    }
    let drawPrediction=()=>{};
    if(predicted){
+    late.shown(order,tap.stateChanges);
     // Only what reads the rows this tap changes draws again (a tap used to redraw the whole page).
     applyOverlay(tap);
     for(const [object,rows] of tap.overlay)savedAhead(object,rows);
@@ -1371,7 +1379,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    forgetAggregates(result.changes.map(change=>change.objectApiName));
    for(const object of predicted?tap.overlay.keys():[])redraw.add(object);
    if(redraw.size)changed(redraw);
-   io.show({changes:result.changes,state:result.state,replaces:predicted?batch:undefined});
+   io.show({changes:result.changes,state:late.answered(order,result.state,predicted?tap.stateChanges:undefined),replaces:predicted?batch:undefined});
    timing.shown(false);timing.saved();
    // Skip the popups already opened from the prediction (same screen, same arguments).
    const opened=[...early];

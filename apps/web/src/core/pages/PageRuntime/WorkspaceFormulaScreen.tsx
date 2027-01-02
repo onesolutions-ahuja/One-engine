@@ -59,7 +59,7 @@ export default function WorkspaceFormulaScreen({render,canvasOf,place='',appId='
   };
  },[]);
  // Kept ready (Publish GO): the popups this app's pages open, each on its tab, one at a time.
- const [keeps]=React.useState(keepsReady);
+ const keeps=React.useMemo(()=>keepsReady(appId),[appId]);
  const noted=React.useSyncExternalStore(onNotedPopups,()=>notedPopups().length,()=>0);
  const next=keeps&&appId&&noted?notedPopups().slice(0,READY_POPUPS).find(target=>{
   const page=canvasOf?.(target.page);

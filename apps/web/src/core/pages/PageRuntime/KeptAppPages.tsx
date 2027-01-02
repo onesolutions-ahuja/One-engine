@@ -4,7 +4,7 @@ import type {AppRoute} from '../../workspace/Navigation/appRouting';
 import {currentSessionUserId} from '../../authentication/Client/authClient';
 import {sessionValue} from '../PageCompiler/formulaText';
 import {TabPage} from './keptTabs';
-import {APP_LOCK_EVENT,buildAhead,keepsReady,nowNamed,openKept,someoneSignedIn,whenQuiet,type KeptPage} from './readyScreens';
+import {APP_LOCK_EVENT,buildAhead,keepsReady,markReady,nowNamed,openKept,someoneSignedIn,whenQuiet,type KeptPage} from './readyScreens';
 
 type LaunchFlow=(flowApiName:string,inputs?:Record<string,unknown>,context?:{requestId?:string})=>void;
 type PageGiven={onStandaloneModeChange:(standalone:boolean)=>void;onNavigate:(route:AppRoute)=>void;onLaunchFlow:LaunchFlow;
@@ -17,7 +17,7 @@ const person=()=>{try{return (currentSessionUserId()??'')+'|'+String(sessionValu
 const nameOf=(route:AppPageRoute,lock:number)=>[route.kind,route.appId,route.pageApiName??'',route.kind==='app-home'?lock:0].join('|');
 
 /**
- * The open page of an app. An app published with Publish GO has all its pages ready, like a program
+ * The open page of an app. An app that keeps its screens ready (readyScreens.ts) has all its pages ready, like a program
  * on the computer: each is built once, out of sight, while nobody uses the screen (keptTabs.tsx:
  * standing still), and only shown when it is opened. A page somebody worked on is theirs: the next
  * person gets an untouched one. Elsewhere: one page.
@@ -35,7 +35,8 @@ export function KeptAppPages({route,pages,onStandaloneModeChange,flows,onNavigat
  const navigate=useCallback((to:AppRoute)=>now.current.onNavigate(to),[]);
  const launch=useCallback<LaunchFlow>((...given)=>void now.current.onLaunchFlow(...given),[]);
  const given=(setMode:(standalone:boolean)=>void):PageGiven=>({onStandaloneModeChange:setMode,availableFlows,onNavigate:navigate,onLaunchFlow:launch});
- const [keeps]=useState(keepsReady);
+ const [keeps]=useState(()=>keepsReady(route.appId));
+ useEffect(()=>keeps?markReady():undefined,[keeps]);
  const [kept,setKept]=useState<readonly KeptPage<AppPageRoute>[]>([]);
  const [lock,setLock]=useState(0);
  const modes=useRef(new Map<number,boolean>());

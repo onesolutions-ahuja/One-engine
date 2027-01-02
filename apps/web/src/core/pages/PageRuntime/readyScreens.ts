@@ -1,15 +1,41 @@
 /**
  * An app published with Publish GO keeps its screens ready: pages and popups are built out of sight
- * when nobody uses the screen, and only shown when they are opened. Which ones, and which copy a
- * person gets, is decided here; KeptAppPages and WorkspaceFormulaScreen draw them.
+ * when nobody uses the screen, and only shown when they are opened. So does the same kind of app on
+ * the website: one that runs its published version and works with popups (a till). Which ones, and
+ * which copy a person gets, is decided here; KeptAppPages and WorkspaceFormulaScreen draw them.
  */
+import {buildAfterCalls,whenQuiet as onceQuiet} from './quiet';
+/** The website: popups before the other pages (order 2), since a popup reads nothing until it opens. */
+const quietHere:typeof onceQuiet=(run,when={})=>{
+ buildAfterCalls();
+ return onceQuiet(run,when.order===3?{...when,order:1.5}:when);
+};
 import {onPairedScreenPage} from '../../authentication/PairedScreen/pairedScreen';
 
 type Go={keepsReady?:boolean;whenQuiet?:(run:()=>void|Promise<unknown>,when?:{order?:number;quietMs?:number})=>()=>void};
 const go=()=>typeof window==='undefined'?undefined:(window as {__go?:Go}).__go;
+const READY_APPS='md.ready.apps';
+type App={apiName:string;runPublishedCode?:boolean};
+type Page={pageType?:string;status?:string;activationAssignments?:readonly {appId?:string|null}[]};
+/** Remembered on this device: the first page is drawn before the apps are known. */
+export function rememberReadyApps(apps:readonly App[],pages:readonly Page[]):void{
+ const ready=apps.filter(app=>app.runPublishedCode===true&&pages.some(page=>page.pageType==='In-Screen Page'
+  &&page.status==='Active'&&page.activationAssignments?.some(rule=>rule.appId===app.apiName))).map(app=>app.apiName);
+ try{window.localStorage.setItem(READY_APPS,JSON.stringify(ready));}catch{/* no storage: built on the tap, as before */}
+}
+const readyHere=(appId:string):boolean=>{
+ try{return Boolean(appId)&&(JSON.parse(window.localStorage.getItem(READY_APPS)??'[]') as string[]).includes(appId);}catch{return false;}
+};
 /** Not on a customer screen: it shows one page, and what the till does comes first there. */
-export const keepsReady=():boolean=>go()?.keepsReady===true&&!onPairedScreenPage();
-export const whenQuiet:NonNullable<Go['whenQuiet']>=(run,when)=>go()?.whenQuiet?.(run,when)??(()=>undefined);
+export const keepsReady=(appId=''):boolean=>(go()?.keepsReady===true||typeof window!=='undefined'&&readyHere(appId))&&!onPairedScreenPage();
+export const whenQuiet:NonNullable<Go['whenQuiet']>=(run,when)=>(go()?.whenQuiet??quietHere)(run,when);
+/** The website's own mark while such an app is open: a Smart MultiPage builds its tabs ahead too. The answer takes it away. */
+export function markReady():()=>void{
+ if(go())return ()=>undefined;
+ const mark:Go={keepsReady:true,whenQuiet:quietHere};
+ (window as {__go?:Go}).__go=mark;
+ return ()=>{if(go()===mark)delete (window as {__go?:Go}).__go;};
+}
 
 /** One built page. `who`: the person it is open for, or, not opened yet, was built for. */
 export type KeptPage<Route>={id:number;name:string;route:Route;who:string;opened:boolean;

@@ -133,8 +133,12 @@ export function createReadAhead(host:ReadAheadHost){
    else
    for(const key of taps){
     for(let count=0;count<LOOKUPS&&!host.busy();count++){
-     const missed=await host.attempt(key);
-     if(!missed||!missed.criteria.length||!missed.criteria.every(([field,value])=>!field.includes('.')&&plain(value)))break;
+     const found=await host.attempt(key);
+     // One across a lookup (the lines whose product is a kitchen item): the lines are read, the tap picks.
+     const missed=found&&{...found,criteria:found.criteria.filter(([field])=>!field.includes('.'))};
+     if(!missed||!missed.criteria.length||!missed.criteria.every(([,value])=>plain(value)))break;
+     // Only across lookups and a word like Open would be half the shop.
+     if(missed.criteria.length<found.criteria.length&&!missed.criteria.some(([,value])=>recordId(value)))break;
      const at=keyOf(missed.object,missed.criteria);
      if(held.has(at))break;
      const {object,criteria}=missed;

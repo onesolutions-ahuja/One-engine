@@ -2,6 +2,7 @@
 // Tenant-scoped bootstrap: core metadata first, optional admin metadata afterwards.
 import { useEffect, useRef, useState } from 'react';
 import { rememberAppLocks } from '../../authentication/TillDevice/tillDevice';
+import { rememberReadyApps } from '../../pages/PageRuntime/readyScreens';
 import { cachedLanding, currentSessionUserId, rememberLanding, setSessionUserId, takeLandingPrefetch } from '../../authentication/Client/authClient';
 import { cachedAppRuntimeMetadata, readAppRuntimeMetadata, rememberAppRuntimeMetadata } from '../AppShell/appRuntimeMetadata';
 import { takeBootAppRuntime } from '../AppShell/bootAppRuntime';
@@ -329,7 +330,7 @@ export function useSetupMetadata(ctx: any) {
           setObjects(displayObjects);
           if(displayObjects.length)setObject(current=>reconcileSelectedObject(current,displayObjects));
           setPages(displayPages);
-          setApps(displayApps);rememberAppLocks(displayApps);
+          setApps(displayApps);rememberAppLocks(displayApps);rememberReadyApps(displayApps,displayPages);
           setCurrentAppId(current=>reconcileCurrentAppId(current,displayApps));
           setSetupPermissions(firstSession.user.permissions);
           setCurrentProfileId(firstSession.user.profileId);

@@ -124,50 +124,39 @@ func (service *permissionService) AllowedMany(ctx context.Context, session Sessi
 			return answers, nil
 		}
 		checks = missing
-		resources := make([]string, len(checks))
-		actions := make([]string, len(checks))
-		for index, check := range checks {
-			resources[index] = check.Resource
-			actions[index] = string(check.Action)
-		}
 		// The platform's one decision (rbac-engine.ts): the user's rights
 		// AND, while a Staff Member works on the session, their set's.
-		// Till.Refund and Till_Refund are the same custom permission.
-		staffCheck, arguments := "", []any{session.tenantID, session.userID, resources, actions}
-		if session.staffID != "" {
-			staffCheck = `
-  AND (st.permission_set IS NULL OR md_staff_allowed($1, st.permission_set, q.resource, q.action))`
-			arguments = append(arguments, session.staffID)
+		// Till.Refund and Till_Refund are the same custom permission: both
+		// names are asked, either allows, either denies.
+		resources, actions, asked := make([]string, 0, len(checks)), make([]string, 0, len(checks)), make([]int, 0, len(checks))
+		for index, check := range checks {
+			resources, actions, asked = append(resources, check.Resource), append(actions, string(check.Action)), append(asked, index)
+			if strings.HasPrefix(check.Resource, "CustomPermission:") && strings.Contains(check.Resource, ".") {
+				resources, actions, asked = append(resources, strings.ReplaceAll(check.Resource, ".", "_")), append(actions, string(check.Action)), append(asked, index)
+			}
 		}
-		staffJoin := ""
+		statement, arguments := rbacDecisionsSQL, []any{session.tenantID, session.userID, resources, actions}
 		if session.staffID != "" {
-			staffJoin = `
-CROSS JOIN (SELECT md_staff_permission_set($1, $5::uuid) AS permission_set) st`
+			statement, arguments = rbacStaffDecisionsSQL, append(arguments, session.staffID)
 		}
 		round := service.core.decisionRound()
-		rows, err := service.core.querierFor(ctx).query(ctx, `
-SELECT q.ordinal::integer AS ordinal,
-  (d.allow_granted OR COALESCE(o.allow_granted, false))`+staffCheck+` AS allow_granted,
-  (d.deny_granted OR COALESCE(o.deny_granted, false)) AS deny_granted
-FROM unnest($3::text[], $4::text[]) WITH ORDINALITY AS q(resource, action, ordinal)
-CROSS JOIN LATERAL md_rbac_decision($1, $2, q.resource, q.action) d
-LEFT JOIN LATERAL md_rbac_decision($1, $2, replace(q.resource, '.', '_'), q.action) o
-  ON q.resource LIKE 'CustomPermission:%.%'`+staffJoin+`
-ORDER BY q.ordinal`, arguments...)
+		rows, err := service.core.querierFor(ctx).query(ctx, statement, arguments...)
 		if err != nil {
 			return nil, err
 		}
+		allow, deny := make([]bool, len(checks)), make([]bool, len(checks))
 		for _, row := range rows {
 			ordinal := int(rowInt(row, "ordinal")) - 1
-			if ordinal < 0 || ordinal >= len(checks) {
+			if ordinal < 0 || ordinal >= len(asked) {
 				continue
 			}
-			answers[checks[ordinal]] = rowBool(row, "allow_granted") && !rowBool(row, "deny_granted")
+			allow[asked[ordinal]] = allow[asked[ordinal]] || rowBool(row, "allow_granted")
+			deny[asked[ordinal]] = deny[asked[ordinal]] || rowBool(row, "deny_granted")
+		}
+		for index, check := range checks {
+			answers[check] = allow[index] && !deny[index]
 		}
 		for _, check := range checks {
-			if _, ok := answers[check]; !ok {
-				answers[check] = false
-			}
 			key := session.tenantID + "/" + session.userID + "/" + session.staffID + "/" + check.Resource + "/" + string(check.Action)
 			service.core.storeDecision(key, answers[check], round)
 		}

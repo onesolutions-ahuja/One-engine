@@ -16,6 +16,17 @@ test('it is a plain read: no transaction is opened for it',()=>{
  for(const staff of [true,false])assert.match(rbacDecisionsSql(staff),/^SELECT /);
 });
 
+test('the Go server decides with the same statement',()=>{
+ const go=readFileSync(new URL('../../go-runtime/engine/rbacdecisions.go',import.meta.url),'utf8').replaceAll('\r\n','\n');
+ const sql=(name:string)=>new RegExp('const '+name+' = `([^`]*)`').exec(go)?.[1];
+ assert.equal(sql('rbacDecisionsSQL'),rbacDecisionsSql(false));
+ // Go hands over the Staff Member; their set is read in the same statement, none = no extra limit.
+ assert.equal(sql('rbacStaffDecisionsSQL'),rbacDecisionsSql(true)
+  .replace(', staff_rules AS MATERIALIZED (',', staff_set AS MATERIALIZED (\n  SELECT md_staff_permission_set($1,$5::uuid) AS id\n ), staff_rules AS MATERIALIZED (')
+  .replace('r.permission_set_id=$5::uuid','r.permission_set_id=(SELECT id FROM staff_set)')
+  .replace(' AND s.allowed AS allow_granted',' AND ((SELECT id FROM staff_set) IS NULL OR s.allowed) AS allow_granted'));
+});
+
 test('checks decided together are decided as one by one',{skip:!url,timeout:600_000},async t=>{
  const {Pool}=await import('pg');
  const {SqlPersistence}=await import('../src/system-files/sql-persistence.js');

@@ -40,6 +40,8 @@ test('Popups move by style only (the graphics card does it): no script animation
  assert.doesNotMatch(dialog,/\.animate\(/);
  assert.doesNotMatch(dialog,/translateY\(55vh\)/);
  assert.doesNotMatch(dialog,/backdrop-filter/);
+ // One grey layer: a popover popup has its shade, so not the browser's backdrop as well.
+ assert.match(dialog,/dialog\.formula-screen-modal\[popover\]::backdrop\{display:none\}/);
  assert.match(dialog,/prefers-reduced-motion:reduce\)\{dialog\.formula-screen-modal/);
 });
 

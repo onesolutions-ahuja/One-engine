@@ -316,10 +316,18 @@
    like a SCREEN popup, and blocks taps behind it until the popup is hidden. */
 .smart-runtime.layer-popup-popup{position:relative;isolation:isolate;z-index:100001}
 .smart-runtime.layer-popup-popup>.layer-popup-backdrop{position:fixed;inset:0;z-index:-1;
- background:rgba(15,23,42,.45);animation:layer-popup-dim .16s ease-out}
-.smart-runtime.layer-popup-popup>:not(.layer-popup-backdrop){animation:layer-popup-in .16s cubic-bezier(.2,.8,.2,1)}
+ background:rgba(0,0,0,.4);animation:layer-popup-dim .25s ease-out}
+.smart-runtime.layer-popup-popup>:not(.layer-popup-backdrop){animation:layer-popup-in .25s cubic-bezier(.215,.61,.355,1)}
+/* Closed: down again (SmartRuntime keeps it that long), and taps go to the page already. */
+.smart-runtime.layer-popup-popup.layer-popup-leaving,.smart-runtime.layer-popup-popup.layer-popup-leaving *{pointer-events:none!important}
+.smart-runtime.layer-popup-popup.layer-popup-leaving>.layer-popup-backdrop{animation:layer-popup-clear .2s ease-in forwards}
+.smart-runtime.layer-popup-popup.layer-popup-leaving>:not(.layer-popup-backdrop){animation:layer-popup-out .2s cubic-bezier(.47,0,.745,.715) forwards}
+/* There as the page opens (a locked till): part of the page, it does not come up over it. */
+.smart-runtime.layer-popup-popup[data-still]:not(.layer-popup-leaving)>*{animation:none}
 @keyframes layer-popup-dim{from{opacity:0}}
-@keyframes layer-popup-in{from{opacity:0;transform:translateY(10px) scale(.97)}}
+@keyframes layer-popup-clear{to{opacity:0}}
+@keyframes layer-popup-in{from{transform:translateY(100vh)}}
+@keyframes layer-popup-out{to{transform:translateY(100vh)}}
 @media(prefers-reduced-motion:reduce){.smart-runtime.layer-popup-popup>*{animation:none!important}}
 /* A popup inside another popup (wizard steps) shares the outer popup's backdrop. */
 .smart-runtime.layer-popup-popup .smart-runtime.layer-popup-popup>.layer-popup-backdrop{display:none}

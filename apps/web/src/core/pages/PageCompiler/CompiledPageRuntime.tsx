@@ -85,6 +85,8 @@ type Runtime={compiled:CompiledPage;byId:ReadonlyMap<string,CompiledComponent>;s
  data:CompiledDataLayer;request:Request;objects:ObjectMetadata[];pageSessionKey:string;recordId:string;
  /** The page as real code (v2), when the page file carries it. */
  code:PageCodeRuntime|null;
+ /** Its Page Load is done: what it shows first is known (a locked till). */
+ pageLoaded():void;
  /** This screen's own taps still waiting for their answers (drawn in order, never stepping back). */
  ownTaps:TapLedger;
  /** Records saved here or anywhere: rows that show a value of one of them read it again. */
@@ -188,10 +190,24 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
  // the same page session keeps its state (e.g. what the start action set).
  const carried=useRef<CarriedPageState|null>(null);
  const pageGate=useTabGate();
+ // A page with popup boxes of its own whose Page Load opens one (Till locked) shows nothing until that
+ // is done: the staff list was on screen half a second and then the lock came over it.
+ const opensBox=useMemo(()=>components.some(item=>item.properties?.layerPopup===true)
+  &&components.some(item=>/\.Visible\s*=/i.test(JSON.stringify((item.properties?.actionFlows as Record<string,unknown>|undefined)?.pageLoad??''))),[components]);
+ const [opening,setOpening]=useState(()=>opensBox&&!waiting&&!pageGate?.paused);
+ const openingRef=useRef<HTMLStyleElement|null>(null);
+ useEffect(()=>{
+  if(opening){const timer=window.setTimeout(()=>setOpening(false),OPENING_MS);return ()=>window.clearTimeout(timer);}
+  // Popups of later taps move; what was there as the page opened does not.
+  const timer=window.setTimeout(()=>openingRef.current?.removeAttribute('data-page-opening'),300);
+  return ()=>window.clearTimeout(timer);
+ },[opening]);
  const runtime=useMemo<Runtime>(()=>{
   let sessionId=pageSessionId(pageSessionKey,sessionIdOverride);
   // Opened over a tap that is still saving (Pay): on screen at once, read once that save is done.
   let opening=saveBehindPopup();
+  // Rows kept from last time are from before that save (the total with an item less).
+  const keptRows:typeof readLocal=(owner,key)=>opening?Promise.resolve(undefined):readLocal(owner,key);
   const request=requestAfter(opening,sendRequest);
   void opening?.then(()=>{opening=null;});
   markPageOpen(compiled.apiName);
@@ -227,7 +243,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   const own:{runtime:Runtime|null}={runtime:null};
   const localContext=()=>[sessionId,mirrorDeviceKey(),tillDeviceKey()];
   const data=createCompiledDataLayer(compiled,sourceLoader,store.get,objects,
-   {owner:currentSessionUserId,context:localContext,read:readLocal,write:writeLocal,fingerprint},
+   {owner:currentSessionUserId,context:localContext,read:keptRows,write:writeLocal,fingerprint},
    {value:(object,row,field)=>{
      const at=field.indexOf('.');
      if(at<0)return row[field];
@@ -262,7 +278,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    fieldsOf:object=>objects.find(item=>item.apiName===object)?.fields.map(field=>field.apiName),
    lookupTarget:(object,field)=>lookupTarget(objects,object,field),
    local:{key:()=>currentSessionUserId()?'sets|'+compiled.apiName+'|'+fingerprint([script!.code!.recordSets.map((set:{key:string})=>set.key),localContext()]):null,
-    read:key=>readLocal(currentSessionUserId(),key),write:(key,value)=>writeLocal(currentSessionUserId(),key,value)},
+    read:key=>keptRows(currentSessionUserId(),key),write:(key,value)=>writeLocal(currentSessionUserId(),key,value)},
    // Rows of an Object the page shows now (a product grid): held rows follow them.
    // `CartLine.Product`: the products those rows point at.
    shownRows:rows=>{
@@ -270,6 +286,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     return [...new Set(compiled.dataSources.filter(source=>source.objectApiName===object)
      .flatMap(source=>data.get(source.id).records.map(row=>String(row[field]??''))).filter(Boolean))];
    }}):null;
+  code?.listRows(object=>compiled.dataSources.filter(source=>source.objectApiName===object).flatMap(source=>data.get(source.id).records));
   data.prime();
   const stateNames=new Map([...componentInstanceNames(components)].map(([id,name])=>[id,componentStateName(name)]));
   const typing=new Map<string,number>();
@@ -358,7 +375,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     if(!source)throw Error('This chart has no Object data source');
     return sourceLoader.groups(source,store.get(),request);
    },
-   pageSessionKey,recordId,ownTaps:newTapLedger(),linked:createLinkedRecords(objects,pageSessionKey),
+   pageSessionKey,recordId,pageLoaded:()=>setOpening(false),ownTaps:newTapLedger(),linked:createLinkedRecords(objects,pageSessionKey),
    heldRecord:(componentId:string,object:string,id:string)=>rowsHeldFor([componentId],object,[['Id',id]])?.[0],
    sessionId:()=>sessionId,
    subscribeSession(listener){sessionListeners.add(listener);return ()=>{sessionListeners.delete(listener);};},
@@ -562,9 +579,14 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    window.removeEventListener('metadrive:page-collection-selected',onSelected);
   };
  },[runtime,pageGate,waiting]);
- return <CompiledRuntimeContext.Provider value={runtime}>{children}</CompiledRuntimeContext.Provider>;
+ // Beside the page, not around it: the page fits itself to the box it is in.
+ return <CompiledRuntimeContext.Provider value={runtime}>
+  {opensBox&&<style ref={openingRef} data-page-opening="">{opening?'[data-page-opening]~*{visibility:hidden!important}':''}</style>}
+  {children}</CompiledRuntimeContext.Provider>;
 }
 
+/** A page is never kept back longer than this (a slow line). */
+const OPENING_MS=3000;
 /** Redraw when (and only when) this component's own readers fire. */
 function useComponentState(runtime:Runtime,id:string){
  const gate=useTabGate();
@@ -1227,7 +1249,8 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  useEffect(()=>{
   if(!loadReady||loaded.current||gate?.paused)return;
   loaded.current=true;
-  void actionRef.current({event:'pageLoad',value:{}}).catch((error:unknown)=>{reportPageError('Page Load failed',error);});
+  void actionRef.current({event:'pageLoad',value:{}}).catch((error:unknown)=>{reportPageError('Page Load failed',error);})
+   .then(()=>runtime.pageLoaded());
  },[loadReady]);
  // A tab opened again starts and loads as it did when it was built (its counts and totals are of now).
  const opened=useRef(()=>{});

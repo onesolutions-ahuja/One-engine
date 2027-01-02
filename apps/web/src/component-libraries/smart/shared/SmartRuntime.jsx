@@ -1259,6 +1259,21 @@ export default function SmartRuntime(rawProperties){
   shownBefore.current=shown;
   return !shown;
  })();
+ // A popup box that closes goes down first (smart.css, .2s), then it is gone.
+ const layerBox=live&&p.layerPopup===true;
+ const layerGone=React.useRef(true),layerRoot=React.useRef(null),[,layerDrawn]=React.useState(0);
+ React.useLayoutEffect(()=>{
+  if(!layerBox)return;
+  if(!hiddenNow){
+   if(layerGone.current&&layerRoot.current&&document.querySelector("[data-page-opening]"))layerRoot.current.dataset.still="";
+   layerGone.current=false;
+   return;
+  }
+  if(layerGone.current)return;
+  const timer=window.setTimeout(()=>{layerGone.current=true;layerDrawn(count=>count+1);},200);
+  return ()=>window.clearTimeout(timer);
+ },[layerBox,hiddenNow]);
+ const layerLeaving=layerBox&&hiddenNow&&!layerGone.current;
  const disableWhen=p.disabledFormula;
  // The page frame (RegisteredComponent) already worked it out: use that, never run it twice.
  const disabledByFormula=live&&!blankFormula(disableWhen)&&(typeof p.__formulaDisabled==="boolean"?p.__formulaDisabled:(()=>{
@@ -1734,13 +1749,14 @@ export default function SmartRuntime(rawProperties){
  // Blank always shows; FALSE, 0 or blank text hides at runtime. The builder always shows it.
  // Page code may already have run it (a total such as COUNTIFS): then it arrives as TRUE/FALSE/0.
  // Marker only: the page frame around a hidden component must not catch taps meant for what is under it.
- if(hiddenNow)return <span data-smart-hidden="true" hidden/>;
+ if(hiddenNow&&!layerLeaving)return <span data-smart-hidden="true" hidden/>;
  // A popup box in a MultiPage tab (layerPopup) is modal like a SCREEN popup:
  // it dims and blurs the page behind and blocks taps behind it while it shows.
  const layerPopupBackdrop=p.layerPopup===true&&!p.builderPreview&&!p.designMode;
  // Geometry-only technical host; the native Smart surface owns all visible styling.
  // An ID card is a Card Grid surface too: it shares the grid sizing/scroll CSS.
- return <div className={"smart-runtime "+name+(name==="smart_id_card"||name==="smart_profile_grid"?" smart_card_grid":"")+(ios?" smart-ios":"")+((name==="smart_tabs"||name==="smart_navigation")&&p.wrapText===true?" smart-wrap-text":"")+(layerPopupBackdrop?" layer-popup-popup":"")}
+ return <div className={"smart-runtime "+name+(name==="smart_id_card"||name==="smart_profile_grid"?" smart_card_grid":"")+(ios?" smart-ios":"")+((name==="smart_tabs"||name==="smart_navigation")&&p.wrapText===true?" smart-wrap-text":"")+(layerPopupBackdrop?" layer-popup-popup":"")+(layerLeaving?" layer-popup-leaving":"")}
+  ref={layerRoot}
   data-builder-preview={p.builderPreview?"true":undefined} style={{
    display:"flex",flexDirection:"column",boxSizing:"border-box",border:0,
    background:"transparent",boxShadow:"none",padding:0,margin:0,

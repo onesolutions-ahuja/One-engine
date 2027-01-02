@@ -19,7 +19,9 @@ test('Popups take the corner radius of their own sheet and reserve no scrollbar 
  const dialog=read('../src/core/pages/PageRuntime/FormulaScreenDialog.tsx');
  assert.match(dialog,/export function matchSheetRadius\(/);
  assert.match(dialog,/dialog\.formula-screen-modal\{padding:0;border:0;border-radius:var\(--formula-screen-radius,12px\);overflow:auto;\n/);
- assert.match(dialog,/\[0,150,600\]\.map\(delay=>window\.setTimeout\(\(\)=>matchSheetRadius\(popupBox\(\)\),delay\)\)/);
+ assert.match(dialog,/\[0,150,600\]\.map\(delay=>window\.setTimeout\(\(\)=>\{const corners=matchSheetRadius\(popupBox\(\)\);/);
+ // Remembered for the next opening, so the corners do not change just after the popup is there.
+ assert.match(dialog,/if\(corners\)cornersOf\.set\(screen\.page,corners\);\},delay\)\)/);
 });
 
 test('Tab scroll arrows: a round chevron centred on the tabs, no grey box on plain tabs',()=>{

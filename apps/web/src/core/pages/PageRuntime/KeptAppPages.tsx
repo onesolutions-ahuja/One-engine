@@ -4,7 +4,7 @@ import type {AppRoute} from '../../workspace/Navigation/appRouting';
 import {currentSessionUserId} from '../../authentication/Client/authClient';
 import {sessionValue} from '../PageCompiler/formulaText';
 import {TabPage} from './keptTabs';
-import {APP_LOCK_EVENT,buildAhead,keepsReady,openKept,whenQuiet,type KeptPage} from './readyScreens';
+import {APP_LOCK_EVENT,buildAhead,keepsReady,nowNamed,openKept,someoneSignedIn,whenQuiet,type KeptPage} from './readyScreens';
 
 type LaunchFlow=(flowApiName:string,inputs?:Record<string,unknown>,context?:{requestId?:string})=>void;
 type PageGiven={onStandaloneModeChange:(standalone:boolean)=>void;onNavigate:(route:AppRoute)=>void;onLaunchFlow:LaunchFlow;
@@ -42,8 +42,10 @@ export function KeptAppPages({route,pages,onStandaloneModeChange,flows,onNavigat
  const setters=useRef(new Map<number,(standalone:boolean)=>void>());
  const built=useRef(new Map<number,()=>void>());
  const who=keeps?person():'';
+ const [startedAs]=useState(who);
  const name=nameOf(route,lock);
- const shown=keeps?openKept(kept.filter(item=>item.route.kind!=='app-home'||item.name===nameOf(item.route,lock)),name,route,who):kept;
+ const mine=nowNamed(kept,startedAs,who,someoneSignedIn());
+ const shown=keeps?openKept(mine.filter(item=>item.route.kind!=='app-home'||item.name===nameOf(item.route,lock)),name,route,who):kept;
  const list=shown.length===kept.length&&shown.every((item,at)=>item===kept[at])?kept:shown;
  if(list!==kept)setKept(list);
  const open=list.find(item=>item.opened&&item.name===name)?.id??0;
@@ -89,5 +91,5 @@ export function KeptAppPages({route,pages,onStandaloneModeChange,flows,onNavigat
   return setter;
  };
  return <>{list.map(item=><TabPage key={item.id} data-page-hidden={item.id===open?undefined:'true'}>{render(item.route,{...given(setterOf(item.id)),
-  person:item.who,...(item.opened?{}:{ahead:true,onBuilt:()=>builtDone(item.id)})})}</TabPage>)}</>;
+  person:item.builtAs??item.who,...(item.opened?{}:{ahead:true,onBuilt:()=>builtDone(item.id)})})}</TabPage>)}</>;
 }

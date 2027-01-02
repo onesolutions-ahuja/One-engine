@@ -13,3 +13,4 @@ apps/server/.tmp-*
 
 # Private login of this PC (npm run local)
 .env.local
+apps/web/public/component-sandbox.js

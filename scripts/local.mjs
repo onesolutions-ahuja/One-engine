@@ -5,7 +5,7 @@
  *   METADRIVE_LOCAL_ORIGIN=https://unesolutions.co.uk
  * The server starts in local mode (server.ts, isLocalMode): it leaves the upkeep to the live server.
  */
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('..',import.meta.url));
@@ -20,6 +20,10 @@ const env={...process.env,METADRIVE_LOCAL:'true',PORT:apiPort,METADRIVE_DB_POOL_
 // The pages never see the database login.
 const webEnv={...env};
 for(const name of ['DATABASE_URL','METADRIVE_DB_CA_CERT','METADRIVE_CREDENTIAL_KEYS'])delete webEnv[name];
+for(const script of ['build-sandbox.mjs','build-component-library.mjs']){
+ const built=spawnSync(process.execPath,[script],{cwd:root+'apps/web',env:webEnv,stdio:['ignore','ignore','inherit']});
+ if(built.status!==0){console.error('Could not build '+script);process.exit(1);}
+}
 const run=(folder,args,own)=>spawn(process.execPath,args,{cwd:root+folder,env:own,stdio:'inherit'});
 const parts=[run('apps/server',['--import','tsx','src/system-support/entrypoint.ts'],env),
  run('apps/web',[root+'node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',webPort,'--strictPort'],webEnv)];

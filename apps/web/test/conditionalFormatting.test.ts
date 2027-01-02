@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {runFormulaText} from '../src/core/pages/PageCompiler/formulaText';
-import {parseRulesFormula,readRules,rulesFormula,writeRules} from '../src/core/builders/PageBuilder/editor/properties/conditionalFormatting';
+import {parseRulesFormula,readRules,rulesFormula,writeRules} from '../src/core/builders/PageBuilder/editor/properties/formattingRules';
 import ConditionalFormatting from '../src/core/builders/PageBuilder/editor/properties/ConditionalFormatting';
 
 const run=(formula:string,row:Record<string,unknown>)=>runFormulaText(formula,row,{rowObject:'Booking'}).value;

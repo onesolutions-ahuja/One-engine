@@ -8,7 +8,7 @@
  */
 import {spawn,spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {connect} from 'node:net';
+import {createServer} from 'node:net';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('..',import.meta.url));
 const file=process.env.METADRIVE_LOCAL_FILE??root+'apps/server/.env.local';
@@ -19,20 +19,26 @@ const apiPort=process.env.PORT??'10000',webPort=process.env.METADRIVE_LOCAL_WEB_
 const env={...process.env,METADRIVE_LOCAL:'true',PORT:apiPort,METADRIVE_DB_POOL_MAX:process.env.METADRIVE_DB_POOL_MAX??'5',
  METADRIVE_LOCAL_ORIGIN:process.env.METADRIVE_LOCAL_ORIGIN??'https://unesolutions.co.uk',
  METADRIVE_API_PROXY_TARGET:'http://127.0.0.1:'+apiPort};
-// The database answers only on its own server: a private tunnel to it, closed again with this program.
-let tunnel=null;
+// The database answers only on its own server, on a socket that trusts its own program user: each
+// connection goes through SSH as that user. Nothing is set up or left behind on the server.
+const lines=new Set();
 if(process.env.METADRIVE_LOCAL_SSH_HOST){
- const port=process.env.METADRIVE_LOCAL_TUNNEL_PORT??'15432',address=new URL(env.DATABASE_URL);
- tunnel=spawn('ssh',['-N','-i',process.env.METADRIVE_LOCAL_SSH_KEY??'','-o','BatchMode=yes','-o','ExitOnForwardFailure=yes',
-  '-o','ServerAliveInterval=30','-L','127.0.0.1:'+port+':127.0.0.1:'+(address.port||'5432'),process.env.METADRIVE_LOCAL_SSH_HOST],{stdio:'inherit'});
- process.on('exit',()=>tunnel.kill());
- let open=false;
- for(let tries=0;tries<40&&!open&&tunnel.exitCode===null;tries++){
-  await new Promise(done=>setTimeout(done,500));
-  open=await new Promise(done=>{const socket=connect(Number(port),'127.0.0.1');socket.once('connect',()=>{socket.destroy();done(true);});socket.once('error',()=>done(false));});
- }
- if(!open||tunnel.exitCode!==null){console.error('No tunnel to the database server');process.exit(1);}
- address.hostname='127.0.0.1';address.port=port;env.DATABASE_URL=address.toString();
+ const address=new URL(env.DATABASE_URL),socket=address.searchParams.get('host')??'',user=decodeURIComponent(address.username),
+  file=socket+'/.s.PGSQL.'+(address.port||'5432');
+ if(!/^\/[\w./-]+$/.test(socket)||!/^\w+$/.test(user)){console.error('DATABASE_URL has no socket on the server');process.exit(1);}
+ const door=createServer(client=>{
+  const line=spawn('ssh',['-T','-i',process.env.METADRIVE_LOCAL_SSH_KEY??'','-o','BatchMode=yes','-o','ServerAliveInterval=30',
+   process.env.METADRIVE_LOCAL_SSH_HOST,'sudo -n -u '+user+' nc -U '+file],{stdio:['pipe','pipe','inherit']});
+  lines.add(line);
+  const end=()=>{lines.delete(line);line.kill();client.destroy();};
+  for(const part of [client,line.stdin,line.stdout,line])part.on('error',end);
+  client.on('close',end);line.on('exit',end);
+  client.pipe(line.stdin);line.stdout.pipe(client);
+ });
+ await new Promise(done=>door.listen(0,'127.0.0.1',done));
+ process.on('exit',()=>{for(const line of lines)line.kill();});
+ address.searchParams.delete('host');address.hostname='127.0.0.1';address.port=String(door.address().port);
+ env.DATABASE_URL=address.toString();
 }
 // The pages never see the database login.
 const webEnv={...env};
@@ -45,7 +51,6 @@ const run=(folder,args,own)=>spawn(process.execPath,args,{cwd:root+folder,env:ow
 const parts=[run('apps/server',['--import','tsx','src/system-support/entrypoint.ts'],env),
  run('apps/web',[root+'node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',webPort,'--strictPort'],webEnv)];
 let stopping=false;
-const stop=code=>{if(stopping)return;stopping=true;for(const part of parts)part.kill();process.exitCode=code;};
-if(tunnel)parts.push(tunnel);
+const stop=code=>{if(stopping)return;stopping=true;for(const part of parts)part.kill();process.exit(code);};
 for(const part of parts)part.on('exit',code=>stop(code??0));
 process.on('SIGINT',()=>stop(0));process.on('SIGTERM',()=>stop(0));
